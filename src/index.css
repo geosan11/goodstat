@@ -1,0 +1,47 @@
+@import "tailwindcss";
+
+/* Monochrome base; colour is reserved for status (ok / pending / live). */
+:root {
+  --bg: #ffffff;
+  --surface: #f4f4f5;
+  --fg: #0a0a0a;
+  --muted: #6b6b70;
+  --line: #e4e4e7;
+  --ok: #15803d;
+  --warn: #b45309;
+  --live: #dc2626;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0a0a0a; --surface: #171717; --fg: #fafafa; --muted: #a1a1aa; --line: #27272a;
+    --ok: #4ade80; --warn: #fbbf24; --live: #f87171;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0a0a0a; --surface: #171717; --fg: #fafafa; --muted: #a1a1aa; --line: #27272a;
+  --ok: #4ade80; --warn: #fbbf24; --live: #f87171;
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-fg: var(--fg);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-ok: var(--ok);
+  --color-warn: var(--warn);
+  --color-live: var(--live);
+}
+
+html, body { background: var(--bg); color: var(--fg); }
+body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; }
+
+.card { border: 1px solid var(--line); border-radius: 0.875rem; padding: 1rem; background: var(--bg); }
+.input { margin-top: 0.25rem; display: block; width: 100%; border: 1px solid var(--line); border-radius: 0.625rem; background: var(--surface); color: var(--fg); padding: 0.625rem 0.75rem; font-size: 1rem; }
+.input:focus { outline: 2px solid var(--fg); outline-offset: 1px; }
+.btn { border-radius: 0.625rem; background: var(--fg); color: var(--bg); padding: 0.625rem 1rem; font-weight: 800; }
+.btn:disabled { opacity: 0.5; }
+.btn-ghost { border: 1px solid var(--line); border-radius: 0.625rem; padding: 0.5rem 0.875rem; font-weight: 700; }

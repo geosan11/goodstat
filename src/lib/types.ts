@@ -1,0 +1,127 @@
+// Shared domain types. Mirrors supabase/migrations/0001_initial_schema.sql.
+
+export type Position = 'PG' | 'SG' | 'SF' | 'PF' | 'C'
+export type PlanTier = 'free' | 'pro'
+export type TeamRole = 'owner' | 'member'
+export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
+export type GameStatus = 'scheduled' | 'live' | 'completed'
+export type Side = 'home' | 'away'
+
+export type EventType =
+  | 'fg2_made' | 'fg2_miss' | 'fg3_made' | 'fg3_miss' | 'ft_made' | 'ft_miss'
+  | 'reb_off' | 'reb_def' | 'ast' | 'stl' | 'blk' | 'tov' | 'pf'
+
+export const EVENT_TYPES: readonly EventType[] = [
+  'fg2_made', 'fg2_miss', 'fg3_made', 'fg3_miss', 'ft_made', 'ft_miss',
+  'reb_off', 'reb_def', 'ast', 'stl', 'blk', 'tov', 'pf',
+]
+
+export interface Profile {
+  id: string
+  handle: string | null
+  display_name: string | null
+  position: Position | null
+  height_cm: number | null
+  jersey_number: number | null
+  bio: string | null
+  avatar_url: string | null
+  plan_tier: PlanTier
+  created_at: string
+  updated_at: string
+}
+
+export interface Team {
+  id: string
+  owner_id: string
+  name: string
+  short_name: string | null
+  city: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface TeamMember {
+  team_id: string
+  user_id: string
+  role: TeamRole
+  joined_at: string
+  updated_at: string
+}
+
+export interface TeamInvite {
+  id: string
+  team_id: string
+  invited_by: string
+  invitee_email: string | null
+  invitee_handle: string | null
+  invitee_user_id: string | null
+  status: InviteStatus
+  created_at: string
+  responded_at: string | null
+  updated_at: string
+}
+
+export interface Game {
+  id: string
+  created_by: string
+  /** null = pickup game */
+  team_id: string | null
+  title: string | null
+  court_name: string | null
+  played_at: string
+  status: GameStatus
+  home_score: number
+  away_score: number
+  created_at: string
+  updated_at: string
+}
+
+export interface GamePlayer {
+  id: string
+  game_id: string
+  user_id: string | null
+  guest_name: string | null
+  side: Side
+  jersey_number: number | null
+  created_at: string
+  updated_at: string
+}
+
+export interface GameEvent {
+  id: string
+  /** Client-generated id; makes replaying a batched offline sync idempotent. */
+  client_id: string
+  game_id: string
+  game_player_id: string
+  recorded_by: string
+  event_type: EventType
+  period: number | null
+  occurred_at: string
+  voided: boolean
+  created_at: string
+  updated_at: string
+}
+
+/** Local-only marker for rows written on this device and not yet pushed. */
+export interface LocalFlags {
+  _dirty?: 0 | 1
+}
+
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events'
+export type SyncOp = 'upsert' | 'delete' | 'rpc'
+
+export interface SyncQueueItem {
+  seq?: number
+  table: SyncTable
+  op: SyncOp
+  record_id: string
+  payload: Record<string, unknown>
+  created_at: string
+  attempts: number
+  last_error: string | null
+}
+
+export interface SyncMeta {
+  key: string
+  value: string
+}
