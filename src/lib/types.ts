@@ -1,7 +1,8 @@
-// Shared domain types. Mirrors supabase/migrations/0001_initial_schema.sql.
+// Shared domain types. Mirrors supabase/migrations/0001 + 0002.
 
 export type Position = 'PG' | 'SG' | 'SF' | 'PF' | 'C'
 export type PlanTier = 'free' | 'pro'
+export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
 export type TeamRole = 'owner' | 'member'
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
 export type GameStatus = 'scheduled' | 'live' | 'completed'
@@ -26,6 +27,10 @@ export interface Profile {
   bio: string | null
   avatar_url: string | null
   plan_tier: PlanTier
+  subscription_status: SubscriptionStatus
+  paystack_customer_code: string | null
+  paystack_subscription_code: string | null
+  subscription_updated_at: string | null
   created_at: string
   updated_at: string
 }
@@ -89,7 +94,7 @@ export interface GamePlayer {
 
 export interface GameEvent {
   id: string
-  /** Client-generated id; makes replaying a batched offline sync idempotent. */
+  /** Client-generated UUID; makes replaying a batched offline sync idempotent. */
   client_id: string
   game_id: string
   game_player_id: string
@@ -108,7 +113,7 @@ export interface LocalFlags {
 }
 
 export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events'
-export type SyncOp = 'upsert' | 'delete' | 'rpc'
+export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
   seq?: number

@@ -1,5 +1,21 @@
 import type { EventType, GameEvent } from './types'
 
+export const EVENT_LABELS: Record<EventType, string> = {
+  ft_made: '+1',
+  ft_miss: 'FT Miss',
+  fg2_made: '+2',
+  fg2_miss: '2PT Miss',
+  fg3_made: '+3',
+  fg3_miss: '3PT Miss',
+  reb_off: 'OREB',
+  reb_def: 'REB',
+  ast: 'AST',
+  stl: 'STL',
+  blk: 'BLK',
+  pf: 'FOUL',
+  tov: 'TOV',
+}
+
 export interface BoxScore {
   game_player_id: string
   pts: number
@@ -11,6 +27,7 @@ export interface BoxScore {
   blk: number
   tov: number
   pf: number
+  fg2m: number
   fgm: number
   fga: number
   tpm: number
@@ -37,16 +54,16 @@ export interface SeasonAverages {
 const pct = (made: number, att: number) => (att === 0 ? null : Math.round((made / att) * 1000) / 10)
 const avg = (total: number, n: number) => (n === 0 ? 0 : Math.round((total / n) * 10) / 10)
 
-function emptyBox(id: string): BoxScore {
+export function emptyBox(id: string): BoxScore {
   return {
     game_player_id: id, pts: 0, reb: 0, reb_off: 0, reb_def: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0,
-    fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, fg_pct: null, tp_pct: null, ft_pct: null,
+    fg2m: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, fg_pct: null, tp_pct: null, ft_pct: null,
   }
 }
 
 function apply(b: BoxScore, t: EventType) {
   switch (t) {
-    case 'fg2_made': b.pts += 2; b.fgm++; b.fga++; break
+    case 'fg2_made': b.pts += 2; b.fg2m++; b.fgm++; b.fga++; break
     case 'fg2_miss': b.fga++; break
     case 'fg3_made': b.pts += 3; b.fgm++; b.fga++; b.tpm++; b.tpa++; break
     case 'fg3_miss': b.fga++; b.tpa++; break
@@ -81,6 +98,30 @@ export function boxScores(events: Pick<GameEvent, 'game_player_id' | 'event_type
   }
   for (const b of out.values()) finish(b)
   return out
+}
+
+/** Sum multiple player box scores into a single team or game total row. */
+export function sumBoxScores(boxes: BoxScore[], id = 'totals'): BoxScore {
+  const tot = emptyBox(id)
+  for (const b of boxes) {
+    tot.pts += b.pts
+    tot.reb += b.reb
+    tot.reb_off += b.reb_off
+    tot.reb_def += b.reb_def
+    tot.ast += b.ast
+    tot.stl += b.stl
+    tot.blk += b.blk
+    tot.tov += b.tov
+    tot.pf += b.pf
+    tot.fg2m += b.fg2m
+    tot.fgm += b.fgm
+    tot.fga += b.fga
+    tot.tpm += b.tpm
+    tot.tpa += b.tpa
+    tot.ftm += b.ftm
+    tot.fta += b.fta
+  }
+  return finish(tot)
 }
 
 export function teamPoints(events: Pick<GameEvent, 'game_player_id' | 'event_type' | 'voided'>[], sidePlayerIds: Set<string>): number {

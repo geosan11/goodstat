@@ -21,8 +21,9 @@ export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'te
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
+  voidEvents?(clientIds: string[]): Promise<void>
   rpc(fn: string, args: Record<string, unknown>): Promise<void>
-  remove(table: SyncTable, ids: string[]): Promise<void>
+  remove(table: SyncTable, ids: string[], payloads?: Record<string, unknown>[]): Promise<void>
   /** Rows with updated_at strictly greater than `since`, ascending, at most `limit`. */
   pull(table: SyncTable, since: string, limit: number): Promise<Record<string, unknown>[]>
 }
@@ -35,11 +36,26 @@ export function supabaseRemote(): Remote | null {
       const { error } = await sb.from(table).upsert(rows, { onConflict, ignoreDuplicates: table === 'game_events' })
       if (error) throw new Error(error.message)
     },
+    async voidEvents(clientIds) {
+      const { error } = await sb.from('game_events').update({ voided: true }).in('client_id', clientIds)
+      if (error) throw new Error(error.message)
+    },
     async rpc(fn, args) {
       const { error } = await sb.rpc(fn, args)
       if (error) throw new Error(error.message)
     },
-    async remove(table, ids) {
+    async remove(table, ids, payloads) {
+      if (table === 'team_members' && payloads) {
+        for (const p of payloads) {
+          const { error } = await sb
+            .from('team_members')
+            .delete()
+            .eq('team_id', String(p.team_id))
+            .eq('user_id', String(p.user_id))
+          if (error) throw new Error(error.message)
+        }
+        return
+      }
       const { error } = await sb.from(table).delete().in('id', ids)
       if (error) throw new Error(error.message)
     },
@@ -55,7 +71,7 @@ const conflictKey = (t: SyncTable) => (t === 'team_members' ? 'team_id,user_id' 
 
 export interface PushResult { pushed: number; failed: number; requests: number }
 
-/** Collapse the queue: keep only the latest queued state per record. */
+/** Collapse the queue: keep only the latest queued state per record+op. */
 export function compactQueue(items: SyncQueueItem[]): SyncQueueItem[] {
   const latest = new Map<string, SyncQueueItem>()
   for (const it of [...items].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0))) {
@@ -78,7 +94,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
   const compacted = compactQueue(items)
   for (const table of PUSH_ORDER) {
     const mine = compacted.filter((i) => i.table === table)
-    for (const op of ['upsert', 'delete', 'rpc'] as const) {
+    for (const op of ['upsert', 'void', 'delete', 'rpc'] as const) {
       const group = mine.filter((i) => i.op === op)
       if (op === 'rpc') {
         for (const it of group) {
@@ -96,8 +112,14 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
       for (const batch of chunk(group, batchSize)) {
         result.requests++
         try {
-          if (op === 'upsert') await remote.upsert(table, batch.map((b) => b.payload), conflictKey(table))
-          else await remote.remove(table, batch.map((b) => b.record_id))
+          if (op === 'upsert') {
+            await remote.upsert(table, batch.map((b) => b.payload), conflictKey(table))
+          } else if (op === 'void') {
+            const clientIds = batch.map((b) => String(b.payload.client_id))
+            if (remote.voidEvents) await remote.voidEvents(clientIds)
+          } else {
+            await remote.remove(table, batch.map((b) => b.record_id), batch.map((b) => b.payload))
+          }
           result.pushed += batch.length
         } catch (e) {
           result.failed += batch.length
@@ -108,7 +130,6 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
   }
 
   if (result.failed === 0) {
-    // Remove everything that was queued when we started (including superseded entries).
     const maxSeq = Math.max(...items.map((i) => i.seq ?? 0))
     await db.sync_queue.where('seq').belowOrEqual(maxSeq).delete()
     await clearDirty(compacted)
@@ -124,7 +145,7 @@ async function markFailed(table: SyncTable, it: SyncQueueItem, e: unknown) {
 
 async function clearDirty(items: SyncQueueItem[]) {
   for (const it of items) {
-    if (it.op !== 'upsert') continue
+    if (it.op !== 'upsert' && it.op !== 'void') continue
     switch (it.table) {
       case 'team_members': {
         const key = memberKey(String(it.payload.team_id), String(it.payload.user_id))
@@ -150,10 +171,9 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
       await db.team_members.bulkPut(rows.map((r) => ({ ...r, key: memberKey(String(r.team_id), String(r.user_id)) })) as never[])
       return
     case 'game_events': {
-      // Server rows are keyed by server id; map onto the local row with the same client_id.
       for (const r of rows) {
         const local = await db.game_events.where('client_id').equals(String(r.client_id)).first()
-        if (local && local._dirty) continue // unpushed local change wins until pushed
+        if (local && local._dirty) continue
         await db.game_events.put({ ...(local ? { id: local.id } : {}), ...r, id: local?.id ?? String(r.id) } as never)
       }
       return

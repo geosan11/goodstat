@@ -1,6 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 import type {
-  Game, GameEvent, GamePlayer, Profile, SyncMeta, SyncQueueItem, SyncTable,
+  Game, GameEvent, GamePlayer, GameStatus, Profile, SyncMeta, SyncQueueItem, SyncTable,
   Team, TeamInvite, TeamMember, LocalFlags,
 } from '../lib/types'
 
@@ -58,10 +58,29 @@ async function enqueue(table: SyncTable, op: SyncQueueItem['op'], recordId: stri
  * batched sync. Nothing here touches the network.
  */
 export async function saveProfileLocal(profile: LocalProfile) {
-  const row = { ...profile, updated_at: nowIso(), _dirty: 1 as const }
+  const row: LocalProfile = {
+    ...profile,
+    subscription_status: profile.subscription_status ?? 'free',
+    paystack_customer_code: profile.paystack_customer_code ?? null,
+    paystack_subscription_code: profile.paystack_subscription_code ?? null,
+    subscription_updated_at: profile.subscription_updated_at ?? null,
+    updated_at: nowIso(),
+    _dirty: 1 as const,
+  }
+  // Never send server-managed billing columns from the client.
+  const {
+    _dirty: _d,
+    plan_tier: _pt,
+    subscription_status: _ss,
+    paystack_customer_code: _pcc,
+    paystack_subscription_code: _psc,
+    subscription_updated_at: _sua,
+    ...editable
+  } = row
+  void _d; void _pt; void _ss; void _pcc; void _psc; void _sua
   await db.transaction('rw', db.profiles, db.sync_queue, async () => {
     await db.profiles.put(row)
-    await enqueue('profiles', 'upsert', row.id, stripLocal(row))
+    await enqueue('profiles', 'upsert', row.id, editable)
   })
   return row
 }
@@ -80,13 +99,31 @@ export async function createTeamLocal(input: { owner_id: string; name: string; s
   return team
 }
 
+/** Owner-only member removal: removes locally from Dexie and queues delete for sync. */
+export async function removeTeamMemberLocal(teamId: string, userId: string) {
+  const key = memberKey(teamId, userId)
+  await db.transaction('rw', db.team_members, db.sync_queue, async () => {
+    await db.team_members.delete(key)
+    await enqueue('team_members', 'delete', key, { team_id: teamId, user_id: userId })
+  })
+}
+
+/** Owner-only invite revocation: marks revoked locally and queues RPC for sync. */
+export async function revokeTeamInviteLocal(inviteId: string) {
+  const ts = nowIso()
+  await db.transaction('rw', db.team_invites, db.sync_queue, async () => {
+    await db.team_invites.update(inviteId, { status: 'revoked', responded_at: ts, updated_at: ts, _dirty: 1 })
+    await enqueue('team_invites', 'rpc', inviteId, { fn: 'revoke_team_invite', args: { p_invite_id: inviteId } })
+  })
+}
+
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
     title: input.title?.trim() || null, court_name: input.court_name?.trim() || null,
-    played_at: ts, status: 'scheduled', home_score: 0, away_score: 0,
+    played_at: ts, status: input.status ?? 'live', home_score: 0, away_score: 0,
     created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -94,6 +131,20 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
     await enqueue('games', 'upsert', game.id, stripLocal(game))
   })
   return game
+}
+
+export async function updateGameLocal(
+  gameId: string,
+  patch: Partial<Pick<Game, 'status' | 'home_score' | 'away_score' | 'title' | 'court_name'>>,
+) {
+  const existing = await db.games.get(gameId)
+  if (!existing) return null
+  const updated: LocalGame = { ...existing, ...patch, updated_at: nowIso(), _dirty: 1 }
+  await db.transaction('rw', db.games, db.sync_queue, async () => {
+    await db.games.put(updated)
+    await enqueue('games', 'upsert', updated.id, stripLocal(updated))
+  })
+  return updated
 }
 
 export async function addGamePlayerLocal(input: { game_id: string; user_id?: string | null; guest_name?: string | null; side?: 'home' | 'away'; jersey_number?: number | null }) {
@@ -122,6 +173,21 @@ export async function recordEventLocal(input: { game_id: string; game_player_id:
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
   })
   return ev
+}
+
+/**
+ * Instant Undo: marks the event voided locally in Dexie and queues the void
+ * tombstone for incremental sync (reconciled by client_id on Supabase).
+ */
+export async function voidEventLocal(eventId: string): Promise<LocalGameEvent | null> {
+  const existing = await db.game_events.get(eventId)
+  if (!existing || existing.voided) return null
+  const updated: LocalGameEvent = { ...existing, voided: true, updated_at: nowIso(), _dirty: 1 }
+  await db.transaction('rw', db.game_events, db.sync_queue, async () => {
+    await db.game_events.put(updated)
+    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true })
+  })
+  return updated
 }
 
 export function stripLocal<T extends LocalFlags>(row: T): Record<string, unknown> {

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { boxScores, seasonAverages, teamPoints } from './stats'
+import { boxScores, seasonAverages, sumBoxScores, teamPoints } from './stats'
 import type { EventType } from './types'
 
 const ev = (game_player_id: string, event_type: EventType, voided = false) => ({ game_player_id, event_type, voided })
 
 describe('client-side stat aggregation', () => {
-  it('builds a box score with points and shooting percentages', () => {
+  it('builds a box score with points, 1PT/2PT/3PT makes, and shooting percentages', () => {
     const events = [
       ev('p1', 'fg2_made'), ev('p1', 'fg2_made'), ev('p1', 'fg2_miss'),
       ev('p1', 'fg3_made'), ev('p1', 'fg3_miss'),
@@ -15,6 +15,9 @@ describe('client-side stat aggregation', () => {
     ]
     const b = boxScores(events).get('p1')!
     expect(b.pts).toBe(8) // 2 + 2 + 3 + 1
+    expect(b.ftm).toBe(1)
+    expect(b.fg2m).toBe(2)
+    expect(b.tpm).toBe(1)
     expect(b.reb).toBe(3)
     expect(b.ast).toBe(1)
     expect(b.stl).toBe(1)
@@ -27,9 +30,15 @@ describe('client-side stat aggregation', () => {
     expect(b.ft_pct).toBe(50)
   })
 
-  it('ignores voided (undone) events', () => {
-    const b = boxScores([ev('p1', 'fg3_made'), ev('p1', 'fg3_made', true)]).get('p1')!
-    expect(b.pts).toBe(3)
+  it('ignores voided (undone) events and sums game totals', () => {
+    const events = [ev('p1', 'fg3_made'), ev('p1', 'fg3_made', true), ev('p2', 'fg2_made'), ev('p2', 'ast')]
+    const map = boxScores(events, ['p1', 'p2'])
+    expect(map.get('p1')!.pts).toBe(3)
+    const totals = sumBoxScores([...map.values()])
+    expect(totals.pts).toBe(5)
+    expect(totals.tpm).toBe(1)
+    expect(totals.fg2m).toBe(1)
+    expect(totals.ast).toBe(1)
   })
 
   it('returns null percentages with no attempts and includes players with no events', () => {
@@ -54,7 +63,7 @@ describe('client-side stat aggregation', () => {
     expect(s.apg).toBe(1)
     expect(s.spg).toBe(0.5)
     expect(s.bpg).toBe(0.5)
-    expect(s.fg_pct).toBe(75) // 3 made of 4
+    expect(s.fg_pct).toBe(75)
     expect(seasonAverages([]).ppg).toBe(0)
   })
 })

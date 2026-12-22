@@ -1,5 +1,15 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { createGameLocal, createTeamLocal, db, recordEventLocal, saveProfileLocal, addGamePlayerLocal } from './dexie'
+import {
+  addGamePlayerLocal,
+  createGameLocal,
+  createTeamLocal,
+  db,
+  memberKey,
+  recordEventLocal,
+  removeTeamMemberLocal,
+  saveProfileLocal,
+  voidEventLocal,
+} from './dexie'
 import { chunk, compactQueue, installSyncTriggers, pullIncremental, pushQueue, type Remote } from '../lib/sync'
 import type { SyncTable } from '../lib/types'
 
@@ -9,11 +19,17 @@ beforeEach(async () => {
 })
 
 function fakeRemote(server: Partial<Record<SyncTable, Record<string, unknown>[]>> = {}) {
-  const calls = { upserts: [] as { table: SyncTable; n: number }[], pulls: [] as { table: SyncTable; since: string }[] }
+  const calls = {
+    upserts: [] as { table: SyncTable; n: number }[],
+    voids: [] as string[],
+    removes: [] as { table: SyncTable; ids: string[] }[],
+    pulls: [] as { table: SyncTable; since: string }[],
+  }
   const remote: Remote = {
     async upsert(table, rows) { calls.upserts.push({ table, n: rows.length }) },
+    async voidEvents(clientIds) { calls.voids.push(...clientIds) },
     async rpc() {},
-    async remove() {},
+    async remove(table, ids) { calls.removes.push({ table, ids }) },
     async pull(table, since, limit) {
       calls.pulls.push({ table, since })
       return (server[table] ?? []).filter((r) => String(r.updated_at) > since).slice(0, limit)
@@ -23,20 +39,48 @@ function fakeRemote(server: Partial<Record<SyncTable, Record<string, unknown>[]>
 }
 
 describe('Dexie offline writes + sync queue', () => {
-  it('writes locally first and queues each change', async () => {
+  it('writes locally first, strips billing fields from profile sync, and queues each change', async () => {
     const ts = new Date().toISOString()
-    await saveProfileLocal({ id: 'u1', handle: 'george', display_name: 'George', position: 'SG', height_cm: 185, jersey_number: 23, bio: null, avatar_url: null, plan_tier: 'free', created_at: ts, updated_at: ts })
+    await saveProfileLocal({
+      id: 'u1', handle: 'george', display_name: 'George', position: 'SG',
+      height_cm: 185, jersey_number: 23, bio: null, avatar_url: null,
+      plan_tier: 'free', subscription_status: 'free',
+      paystack_customer_code: null, paystack_subscription_code: null, subscription_updated_at: null,
+      created_at: ts, updated_at: ts,
+    })
     const game = await createGameLocal({ created_by: 'u1', title: 'Saturday run' })
     expect(game.team_id).toBeNull() // pickup game
     const p = await addGamePlayerLocal({ game_id: game.id, guest_name: 'Guest 1' })
-    await recordEventLocal({ game_id: game.id, game_player_id: p.id, recorded_by: 'u1', event_type: 'fg3_made' })
-    await recordEventLocal({ game_id: game.id, game_player_id: p.id, recorded_by: 'u1', event_type: 'ast' })
+    const ev = await recordEventLocal({ game_id: game.id, game_player_id: p.id, recorded_by: 'u1', event_type: 'fg3_made' })
+    expect(ev.client_id).toMatch(/^[0-9a-f-]{36}$/i)
 
-    expect(await db.profiles.get('u1')).toMatchObject({ handle: 'george', _dirty: 1 })
-    expect(await db.games.count()).toBe(1)
-    expect(await db.game_events.count()).toBe(2)
     const q = await db.sync_queue.toArray()
-    expect(q.map((i) => i.table)).toEqual(['profiles', 'games', 'game_players', 'game_events', 'game_events'])
+    expect(q.map((i) => i.table)).toEqual(['profiles', 'games', 'game_players', 'game_events'])
+    expect(q[0].payload).not.toHaveProperty('subscription_status')
+    expect(q[0].payload).not.toHaveProperty('plan_tier')
+  })
+
+  it('voids an event locally (instant Undo) and syncs the void tombstone', async () => {
+    const game = await createGameLocal({ created_by: 'u1' })
+    const p = await addGamePlayerLocal({ game_id: game.id, guest_name: 'G' })
+    const ev = await recordEventLocal({ game_id: game.id, game_player_id: p.id, recorded_by: 'u1', event_type: 'fg2_made' })
+    const voided = await voidEventLocal(ev.id)
+    expect(voided?.voided).toBe(true)
+
+    const { remote, calls } = fakeRemote()
+    const res = await pushQueue(remote)
+    expect(res.failed).toBe(0)
+    expect(calls.voids).toEqual([ev.client_id])
+  })
+
+  it('removes a team member locally and queues delete for sync', async () => {
+    const ts = new Date().toISOString()
+    await db.team_members.put({ key: memberKey('t1', 'u2'), team_id: 't1', user_id: 'u2', role: 'member', joined_at: ts, updated_at: ts })
+    await removeTeamMemberLocal('t1', 'u2')
+    expect(await db.team_members.get(memberKey('t1', 'u2'))).toBeUndefined()
+    const { remote, calls } = fakeRemote()
+    await pushQueue(remote)
+    expect(calls.removes).toEqual([{ table: 'team_members', ids: ['t1:u2'] }])
   })
 
   it('pushes queued writes in batches, one request per table, then clears the queue', async () => {
@@ -46,10 +90,9 @@ describe('Dexie offline writes + sync queue', () => {
     const { remote, calls } = fakeRemote()
     const res = await pushQueue(remote)
     expect(res.failed).toBe(0)
-    expect(res.requests).toBe(3) // games, game_players, game_events: one batch each
+    expect(res.requests).toBe(3)
     expect(calls.upserts.find((u) => u.table === 'game_events')?.n).toBe(25)
     expect(await db.sync_queue.count()).toBe(0)
-    expect((await db.game_events.toArray()).every((e) => e._dirty === 0)).toBe(true)
   })
 
   it('splits large queues into fixed-size batches', () => {

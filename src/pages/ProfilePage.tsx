@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Link } from 'react-router-dom'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
-import { PLANS } from '../lib/plans'
+import { isProActive, subscriptionLabel } from '../lib/plans'
+import { UpgradeCard } from '../components/UpgradeCard'
 import type { Position } from '../lib/types'
-import { Link } from 'react-router-dom'
 
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
 
@@ -48,6 +49,10 @@ export function ProfilePage() {
       bio: profile?.bio ?? null,
       avatar_url: profile?.avatar_url ?? null,
       plan_tier: profile?.plan_tier ?? 'free',
+      subscription_status: profile?.subscription_status ?? 'free',
+      paystack_customer_code: profile?.paystack_customer_code ?? null,
+      paystack_subscription_code: profile?.paystack_subscription_code ?? null,
+      subscription_updated_at: profile?.subscription_updated_at ?? null,
       created_at: profile?.created_at ?? ts,
       updated_at: ts,
     })
@@ -55,13 +60,13 @@ export function ProfilePage() {
   }
 
   const isEmpty = !profile || (!profile.handle && !profile.display_name)
-  const plan = PLANS.find((p) => p.tier === (profile?.plan_tier ?? 'free'))
+  const pro = isProActive(profile)
 
   return (
     <section className="space-y-5">
       <h1 className="text-2xl font-black">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
       {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
-      <form onSubmit={save} className="card space-y-3">
+      <form onSubmit={(e) => void save(e)} className="card space-y-3">
         <label className="block text-sm font-semibold">Handle
           <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => setHandle(e.target.value)} autoCapitalize="none" />
         </label>
@@ -86,15 +91,28 @@ export function ProfilePage() {
         {msg && <p role="status" className="text-sm">{msg}</p>}
       </form>
 
-      <div className="card flex items-center justify-between">
-        <div>
-          <p className="text-sm font-bold">Plan: {plan?.name}</p>
-          <p className="text-xs text-muted">Pro is ₦{PLANS[1].priceNgnPerMonth.toLocaleString()}/month. Billing comes in a later phase.</p>
+      {pro ? (
+        <div className="card flex items-center justify-between">
+          <div>
+            <p className="text-sm font-bold text-ok">Plan: {subscriptionLabel(profile?.subscription_status)}</p>
+            <p className="text-xs text-muted">Unlimited pickup & team games and full history unlocked.</p>
+          </div>
         </div>
-        {configured && (user
-          ? <button className="btn-ghost" onClick={() => void signOut()}>Sign out</button>
-          : <Link to="/auth" className="btn-ghost">Sign in</Link>)}
-      </div>
+      ) : (
+        <UpgradeCard
+          title={'Plan: ' + subscriptionLabel(profile?.subscription_status)}
+          description="Free tier includes 2 test games. Upgrade to Pro (₦2,000/month via Paystack) for unlimited games and full history."
+        />
+      )}
+
+      {configured && (
+        <div className="card flex items-center justify-between">
+          <span className="text-sm font-semibold">{user ? user.email : 'Not signed in'}</span>
+          {user
+            ? <button className="btn-ghost text-sm" type="button" onClick={() => void signOut()}>Sign out</button>
+            : <Link to="/auth" className="btn-ghost text-sm">Sign in</Link>}
+        </div>
+      )}
     </section>
   )
 }

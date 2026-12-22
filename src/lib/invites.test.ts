@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { canRespondToInvite, canRevokeInvite, parseInviteTarget, validateInvite } from './invites'
+import { canRemoveMember, canRespondToInvite, canRevokeInvite, parseInviteTarget, validateInvite } from './invites'
 
 const team = { id: 't1', owner_id: 'owner' }
 
-describe('owner-only invite rules', () => {
+describe('owner-only invite & member removal rules', () => {
   it('parses handles and emails, rejects junk', () => {
     expect(parseInviteTarget('@Fadeaway_G')).toEqual({ ok: true, target: { kind: 'handle', handle: 'fadeaway_g' } })
     expect(parseInviteTarget('  hooper@Example.com ')).toEqual({ ok: true, target: { kind: 'email', email: 'hooper@example.com' } })
@@ -38,5 +38,14 @@ describe('owner-only invite rules', () => {
     expect(canRevokeInvite({ status: 'pending', team_id: 't1' }, team, 'owner')).toBe(true)
     expect(canRevokeInvite({ status: 'pending', team_id: 't1' }, team, 'bob')).toBe(false)
     expect(canRevokeInvite({ status: 'accepted', team_id: 't1' }, team, 'owner')).toBe(false)
+  })
+
+  it('only the team owner can remove non-owner members and cannot self-remove', () => {
+    const ownerRow = { team_id: 't1', user_id: 'owner', role: 'owner' as const }
+    const memberRow = { team_id: 't1', user_id: 'alice', role: 'member' as const }
+    expect(canRemoveMember(memberRow, team, 'owner')).toBe(true)
+    expect(canRemoveMember(ownerRow, team, 'owner')).toBe(false)
+    expect(canRemoveMember(memberRow, team, 'alice')).toBe(false)
+    expect(canRemoveMember(memberRow, team, 'bob')).toBe(false)
   })
 })

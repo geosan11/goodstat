@@ -1,0 +1,68 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { render, screen, waitFor, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { AuthProvider } from '../auth/AuthProvider'
+import { GameLogPage } from './GameLogPage'
+import { createGameLocal, db } from '../db/dexie'
+
+beforeEach(async () => {
+  await db.delete()
+  await db.open()
+})
+
+describe('Quick-Log Court Interface & Live Box Score', () => {
+  it('logs +1/+2/+3, REB, AST, STL, BLK, FOUL, TOV to Dexie with UUIDs and supports instant Undo', async () => {
+    const game = await createGameLocal({ created_by: 'u1', title: 'Court 1 Run', court_name: 'Lekki' })
+
+    render(
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/games/' + game.id]}>
+          <Routes>
+            <Route path="/games/:gameId" element={<GameLogPage />} />
+          </Routes>
+        </MemoryRouter>
+      </AuthProvider>,
+    )
+
+    expect(await screen.findByText('Court 1 Run')).toBeInTheDocument()
+
+    // Quick-add a local pickup player
+    await userEvent.type(screen.getByLabelText('Quick-add player name'), 'George')
+    await userEvent.click(screen.getByRole('button', { name: '+ Add player to game' }))
+    expect(await screen.findByRole('button', { name: /George/ })).toBeInTheDocument()
+
+    // Tap every Quick-Log court action
+    for (const label of ['+1', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
+      await userEvent.click(screen.getByRole('button', { name: label }))
+    }
+
+    // Verify Dexie events have client UUIDs and scoreboard shows 6 points (1+2+3)
+    await waitFor(async () => {
+      const events = await db.game_events.where('game_id').equals(game.id).toArray()
+      expect(events).toHaveLength(9)
+    })
+    const events = await db.game_events.where('game_id').equals(game.id).toArray()
+    for (const e of events) {
+      expect(e.client_id).toMatch(/^[0-9a-f-]{36}$/i)
+      expect(e.voided).toBe(false)
+    }
+    await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
+
+    // Verify Live Box Score totals row reflects all 9 taps
+    const box = screen.getByTestId('live-box-score')
+    const totalRow = within(box).getByText('TOTAL').closest('tr')!
+    expect(totalRow).toHaveTextContent('TOTAL6111111111')
+
+    // Tap Undo (reverts TOV), then tap +3 and Undo (+3)
+    await userEvent.click(await screen.findByRole('button', { name: /^Undo TOV/ }))
+    await userEvent.click(screen.getByRole('button', { name: '+3' }))
+    await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('9'))
+
+    await userEvent.click(await screen.findByRole('button', { name: /^Undo \+3/ }))
+    await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
+
+    const voided = (await db.game_events.where('game_id').equals(game.id).toArray()).filter((e) => e.voided)
+    expect(voided).toHaveLength(2)
+  })
+})

@@ -63,6 +63,20 @@ export function canRevokeInvite(invite: Pick<TeamInvite, 'status' | 'team_id'>, 
   return invite.status === 'pending' && invite.team_id === team.id && team.owner_id === userId
 }
 
+/** Only the team owner can remove non-owner members; owner cannot self-remove. */
+export function canRemoveMember(
+  member: Pick<TeamMember, 'team_id' | 'user_id' | 'role'>,
+  team: Pick<Team, 'id' | 'owner_id'>,
+  actorId: string,
+): boolean {
+  return (
+    member.team_id === team.id &&
+    team.owner_id === actorId &&
+    member.role !== 'owner' &&
+    member.user_id !== actorId
+  )
+}
+
 export function validateHandle(raw: string): string | null {
   return HANDLE_RE.test(normalizeHandle(raw)) ? null : 'Handles are 3–20 characters: lowercase letters, numbers, underscore.'
 }

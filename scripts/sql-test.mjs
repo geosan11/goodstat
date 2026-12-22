@@ -1,5 +1,6 @@
-// Runs supabase/migrations/0001_initial_schema.sql against an in-memory Postgres (PGlite)
-// with a stubbed Supabase auth schema, then checks RLS, owner-only invites and function grants.
+// Runs all migrations in supabase/migrations/ against an in-memory Postgres (PGlite)
+// with a stubbed Supabase auth schema, then checks RLS, owner-only invites/removal,
+// billing column protection, and function grants.
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
 
@@ -22,6 +23,7 @@ await db.exec(`
 create schema auth; create schema extensions;
 create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
 grant usage on schema public to anon, authenticated, service_role;
+grant all on schema public to service_role;
 create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
 create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
 create function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claim.role', true), '') $$;
@@ -30,21 +32,30 @@ grant execute on function auth.uid() to anon, authenticated, service_role;
 grant execute on function auth.role() to anon, authenticated, service_role;
 create publication supabase_realtime;
 `)
-const sql = readFileSync('supabase/migrations/0001_initial_schema.sql', 'utf8')
-await db.exec(sql)
-await db.exec(sql)
-ok(true, 'migration applies twice (idempotent)')
+
+const migrations = [
+  'supabase/migrations/0001_initial_schema.sql',
+  'supabase/migrations/0002_phase2_billing_and_team_remove.sql',
+]
+for (const m of migrations) {
+  const sql = readFileSync(m, 'utf8')
+  await db.exec(sql)
+  await db.exec(sql)
+}
+await db.exec('grant all on all tables in schema public to service_role')
+ok(true, 'migrations 0001 + 0002 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
   const r = await db.query('insert into auth.users (email) values ($1) returning id', [email])
   ids[k] = r.rows[0].id
 }
-let prof = await db.query('select count(*)::int n from public.profiles')
+const prof = await db.query('select count(*)::int n from public.profiles')
 ok(prof.rows[0].n === 4, 'profile auto-created for each auth user')
 await db.query("update public.profiles set handle = 'alice' where id = $1", [ids.alice])
 await db.query("update public.profiles set handle = 'bob' where id = $1", [ids.bob])
 
+// owner creates team
 let r = await as('authenticated', ids.owner, () => db.query("insert into public.teams (owner_id, name) values ($1, 'Court Kings') returning id", [ids.owner]))
 ok(!r.error, 'owner creates a team ' + (r.error || ''))
 const team = rows(r)[0]?.id
@@ -56,6 +67,7 @@ ok(!!r.error, 'cannot create a team owned by someone else')
 r = await db.query("select column_name from information_schema.columns where table_schema='public' and column_name ilike '%join%code%'")
 ok(r.rows.length === 0, 'no join code column exists')
 
+// invites
 r = await as('authenticated', ids.alice, () => db.query("insert into public.team_invites (team_id, invited_by, invitee_handle) values ($1, $2, 'bob')", [team, ids.alice]))
 ok(!!r.error, 'non-owner cannot create an invite')
 
@@ -91,6 +103,19 @@ ok(rows(r).length === 1, 'member can read the team')
 r = await as('authenticated', ids.bob, () => db.query('select id from public.teams'))
 ok(rows(r).length === 0, 'non-member cannot read the team')
 
+// Phase 2: strict owner-only member removal
+r = await as('authenticated', ids.alice, () => db.query('delete from public.team_members where team_id = $1 and user_id = $2 returning user_id', [team, ids.alice]))
+ok(rows(r).length === 0, 'non-owner cannot remove themselves from team_members')
+r = await as('authenticated', ids.alice, () => db.query('delete from public.team_members where team_id = $1 and user_id = $2 returning user_id', [team, ids.owner]))
+ok(rows(r).length === 0, 'non-owner cannot remove the owner')
+r = await as('authenticated', ids.owner, () => db.query('delete from public.team_members where team_id = $1 and user_id = $2 returning user_id', [team, ids.owner]))
+ok(rows(r).length === 0, 'owner cannot self-remove from team_members')
+r = await as('authenticated', ids.owner, () => db.query('delete from public.team_members where team_id = $1 and user_id = $2 returning user_id', [team, ids.alice]))
+ok(!r.error && rows(r).length === 1, 'owner can remove a non-owner member ' + (r.error || ''))
+r = await as('authenticated', ids.alice, () => db.query('select id from public.teams'))
+ok(rows(r).length === 0, 'removed member can no longer read the team')
+
+// decline & revoke
 r = await as('authenticated', ids.owner, () => db.query("insert into public.team_invites (team_id, invited_by, invitee_handle) values ($1, $2, 'bob') returning id", [team, ids.owner]))
 const invBob = rows(r)[0]?.id
 r = await as('authenticated', ids.bob, () => db.query('select (public.decline_team_invite($1)).status as s', [invBob]))
@@ -105,13 +130,24 @@ ok(!!r.error, 'non-owner cannot revoke')
 r = await as('authenticated', ids.owner, () => db.query('select (public.revoke_team_invite($1)).status as s', [invBob2]))
 ok(!r.error && rows(r)[0]?.s === 'revoked', 'owner revokes ' + (r.error || ''))
 
+// Phase 2: billing columns protection
 r = await as('authenticated', ids.alice, () => db.query("update public.profiles set plan_tier = 'pro' where id = $1", [ids.alice]))
 ok(!!r.error, 'user cannot upgrade own plan_tier')
+r = await as('authenticated', ids.alice, () => db.query("update public.profiles set subscription_status = 'active' where id = $1", [ids.alice]))
+ok(!!r.error, 'user cannot self-escalate subscription_status')
+r = await as('authenticated', ids.alice, () => db.query("update public.profiles set paystack_customer_code = 'CUS_fake' where id = $1", [ids.alice]))
+ok(!!r.error, 'user cannot modify paystack_customer_code')
+r = await as('authenticated', ids.alice, () => db.query("update public.profiles set paystack_subscription_code = 'SUB_fake' where id = $1", [ids.alice]))
+ok(!!r.error, 'user cannot modify paystack_subscription_code')
+r = await as('service_role', null, () => db.query("update public.profiles set subscription_status = 'active', plan_tier = 'pro', paystack_customer_code = 'CUS_123', paystack_subscription_code = 'SUB_123', subscription_updated_at = now() where id = $1 returning subscription_status, plan_tier", [ids.alice]))
+ok(!r.error && rows(r)[0]?.subscription_status === 'active' && rows(r)[0]?.plan_tier === 'pro', 'service_role can update billing columns ' + (r.error || ''))
+
 r = await as('authenticated', ids.alice, () => db.query("update public.profiles set display_name = 'A' where id = $1 returning display_name", [ids.alice]))
-ok(!r.error && rows(r)[0]?.display_name === 'A', 'user can edit own profile ' + (r.error || ''))
+ok(!r.error && rows(r)[0]?.display_name === 'A', 'user can edit own non-billing profile fields ' + (r.error || ''))
 r = await as('authenticated', ids.bob, () => db.query("update public.profiles set display_name = 'hack' where id = $1 returning id", [ids.alice]))
 ok(rows(r).length === 0, "user cannot edit someone else's profile")
 
+// pickup game
 r = await as('authenticated', ids.bob, () => db.query("insert into public.games (created_by, title) values ($1, 'Saturday run') returning id, team_id", [ids.bob]))
 ok(!r.error && rows(r)[0]?.team_id === null, 'pickup game created with team_id null ' + (r.error || ''))
 const game = rows(r)[0]?.id
@@ -125,6 +161,8 @@ r = await as('authenticated', ids.bob, () => db.query("insert into public.game_e
 ok(!r.error && rows(r).length === 1, 'stat event recorded ' + (r.error || ''))
 r = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type) values ($1, $2, $3, $4, 'fg3_made') on conflict (client_id) do nothing returning id", [cid, game, gp, ids.bob]))
 ok(!r.error && rows(r).length === 0, 'replayed offline event is idempotent (client_id)')
+r = await as('authenticated', ids.bob, () => db.query("update public.game_events set voided = true where client_id = $1 returning voided", [cid]))
+ok(!r.error && rows(r)[0]?.voided === true, 'scorer can void (undo) an event ' + (r.error || ''))
 r = await as('authenticated', ids.alice, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type) values (gen_random_uuid(), $1, $2, $3, 'ast')", [game, gp, ids.alice]))
 ok(!!r.error, "others cannot record stats in someone else's pickup game")
 

@@ -1,10 +1,16 @@
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
-import { db } from './db/dexie'
+import { createGameLocal, createTeamLocal, db } from './db/dexie'
 
-describe('app shell (Supabase not configured)', () => {
+beforeEach(async () => {
+  await db.delete()
+  await db.open()
+  window.history.pushState({}, '', '/')
+})
+
+describe('app shell & Phase 2 flows (local preview)', () => {
   it('shows the local preview banner and navigation', async () => {
     render(<App />)
     expect(await screen.findByText(/Local preview/)).toBeInTheDocument()
@@ -13,10 +19,9 @@ describe('app shell (Supabase not configured)', () => {
     expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument()
   })
 
-  it('does not offer a sign-in or demo bypass when unconfigured', async () => {
+  it('does not offer a demo bypass when unconfigured', async () => {
     render(<App />)
     await userEvent.click(screen.getByRole('link', { name: 'Profile' }))
-    await userEvent.click(await screen.findByRole('link', { name: 'Sign in' }).catch(() => screen.getByRole('link', { name: 'Profile' })))
     expect(screen.queryByRole('button', { name: /demo/i })).not.toBeInTheDocument()
   })
 
@@ -32,14 +37,30 @@ describe('app shell (Supabase not configured)', () => {
     expect(profiles[0].handle).toBe('courtking')
   })
 
-  it('creates a pickup game stored locally', async () => {
-    await db.games.clear()
+  it('creates a pickup game (team_id = null) or team game via optional team selector', async () => {
+    const team = await createTeamLocal({ owner_id: 'u1', name: 'Lagos Hoopers' })
     render(<App />)
-    await userEvent.click(screen.getByRole('link', { name: 'Games' }))
     await userEvent.type(await screen.findByLabelText('Game title'), 'Evening run')
-    await userEvent.click(screen.getByRole('button', { name: 'Start pickup game' }))
-    expect(await screen.findByText('Evening run')).toBeInTheDocument()
-    const games = await db.games.toArray()
+    await userEvent.click(screen.getByRole('button', { name: /Start game/ }))
+    expect(await screen.findByRole('heading', { name: 'Evening run' })).toBeInTheDocument()
+    let games = await db.games.toArray()
     expect(games[0].team_id).toBeNull()
+
+    // Go back and create a team game
+    await userEvent.click(await screen.findByRole('link', { name: '← Games' }))
+    await userEvent.selectOptions(await screen.findByLabelText('Select team'), team.id)
+    await userEvent.type(screen.getByLabelText('Game title'), 'Team scrimmage')
+    await userEvent.click(screen.getByRole('button', { name: /Start game/ }))
+    expect(await screen.findByRole('heading', { name: 'Team scrimmage' })).toBeInTheDocument()
+    games = await db.games.toArray()
+    expect(games.some((g) => g.team_id === team.id)).toBe(true)
+  })
+
+  it('enforces the Free-tier 2-game limit and shows Upgrade to Pro card', async () => {
+    await createGameLocal({ created_by: 'u1', title: 'Test Game 1' })
+    await createGameLocal({ created_by: 'u1', title: 'Test Game 2' })
+    render(<App />)
+    expect(await screen.findByText('Free test game limit reached')).toBeInTheDocument()
+    expect(screen.getByTestId('upgrade-card')).toBeInTheDocument()
   })
 })
