@@ -169,15 +169,17 @@ export function GameLogPage() {
         </div>
       </div>
 
-      {/* Player selector & quick-add */}
-      <div className="card space-y-3">
+      {/* Quick-Log Court Tap Targets */}
+      <div className="card space-y-3" aria-label="Quick-Log controls">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-black uppercase tracking-wide text-muted">Active player</h2>
-          <span className="text-xs text-muted">{players.length} on court</span>
+          <span className="text-xs font-black uppercase tracking-wide text-muted">
+            Quick-Log {activePlayerId ? '· ' + (playerNameById.get(activePlayerId) ?? '') : ''}
+          </span>
+          {!activePlayerId && <span className="text-xs text-warn">Add a player first</span>}
         </div>
 
         {players.length > 0 && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Select player">
+          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" role="group" aria-label="Select player">
             {players.map((p) => {
               const selected = p.id === activePlayerId
               return (
@@ -187,7 +189,7 @@ export function GameLogPage() {
                   onClick={() => setSelectedPlayerId(p.id)}
                   aria-pressed={selected}
                   className={
-                    'min-h-11 rounded-xl border px-3.5 py-2 text-sm font-bold transition-colors ' +
+                    'min-h-11 shrink-0 whitespace-nowrap rounded-xl border px-3.5 py-2 text-sm font-bold transition-colors ' +
                     (selected
                       ? 'border-fg bg-fg text-bg'
                       : 'border-line bg-surface text-fg')
@@ -202,47 +204,17 @@ export function GameLogPage() {
           </div>
         )}
 
-        <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2">
-          <input
-            className="input col-span-6 mt-0 min-h-11 py-2 text-sm"
-            placeholder="Quick-add player"
-            aria-label="Quick-add player name"
-            value={newPlayerName}
-            onChange={(e) => setNewPlayerName(e.target.value)}
-          />
-          <select
-            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
-            aria-label="Player side"
-            value={newPlayerSide}
-            onChange={(e) => setNewPlayerSide(e.target.value as Side)}
-          >
-            <option value="home">Home</option>
-            <option value="away">Away</option>
-          </select>
-          <input
-            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
-            type="number"
-            min={0}
-            max={99}
-            placeholder="#"
-            aria-label="Jersey number"
-            value={newPlayerJersey}
-            onChange={(e) => setNewPlayerJersey(e.target.value)}
-          />
-          <button type="submit" className="btn-ghost col-span-12 min-h-11 text-sm">
-            + Add player to game
-          </button>
-        </form>
-      </div>
-
-      {/* Quick-Log Court Tap Targets */}
-      <div className="card space-y-3" aria-label="Quick-Log controls">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase tracking-wide text-muted">
-            Quick-Log {activePlayerId ? '· ' + (playerNameById.get(activePlayerId) ?? '') : ''}
-          </span>
-          {!activePlayerId && <span className="text-xs text-warn">Add a player first</span>}
-        </div>
+        {/* Tap feedback: confirms the last logged stat + player right above the keypad */}
+        <p
+          role="status"
+          aria-live="polite"
+          data-testid="last-tap"
+          className={'flex min-h-9 items-center rounded-lg px-3 text-sm font-black ' + (lastEvent ? 'bg-surface text-fg' : 'text-muted')}
+        >
+          {lastEvent
+            ? '✓ Logged ' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player')
+            : activePlayerId ? 'Tap a stat to log it' : 'Add a player, pick them, then tap +2'}
+        </p>
 
         {/* Scoring Row: +1 / +2 / +3 */}
         <div className="grid grid-cols-3 gap-2">
@@ -282,9 +254,49 @@ export function GameLogPage() {
           className="btn-ghost min-h-12 w-full border-warn/50 text-sm font-black disabled:opacity-40"
         >
           {lastEvent
-            ? 'Undo ' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player')
+            ? 'Undo (' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player') + ')'
             : 'Undo'}
         </button>
+      </div>
+
+      {/* Player selector & quick-add */}
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-black uppercase tracking-wide text-muted">{players.length > 0 ? 'Players' : 'Add players to start logging'}</h2>
+          <span className="text-xs text-muted">{players.length} on court</span>
+        </div>
+
+        <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2">
+          <input
+            className="input col-span-6 mt-0 min-h-11 py-2 text-sm"
+            placeholder="Quick-add player"
+            aria-label="Quick-add player name"
+            value={newPlayerName}
+            onChange={(e) => setNewPlayerName(e.target.value)}
+          />
+          <select
+            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
+            aria-label="Player side"
+            value={newPlayerSide}
+            onChange={(e) => setNewPlayerSide(e.target.value as Side)}
+          >
+            <option value="home">Home</option>
+            <option value="away">Away</option>
+          </select>
+          <input
+            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
+            type="number"
+            min={0}
+            max={99}
+            placeholder="#"
+            aria-label="Jersey number"
+            value={newPlayerJersey}
+            onChange={(e) => setNewPlayerJersey(e.target.value)}
+          />
+          <button type="submit" className="btn-ghost col-span-12 min-h-11 text-sm">
+            + Add player to game
+          </button>
+        </form>
       </div>
 
       {/* Live Box Score */}

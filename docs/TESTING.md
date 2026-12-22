@@ -30,7 +30,7 @@ Run with:
 npm run test:sql
 ```
 
-`scripts/sql-test.mjs` applies `0001_initial_schema.sql`, `0002_phase2_billing_and_team_remove.sql`, and `0003_phase3_observability.sql` twice each (verifying idempotency) against an in-memory Postgres (PGlite) instance with a stubbed Supabase `auth` schema. It verifies:
+`scripts/sql-test.mjs` applies `0001_initial_schema.sql`, `0002_phase2_billing_and_team_remove.sql`, `0003_phase3_observability.sql`, and `0004_phase4_beta_metrics.sql` twice each (verifying idempotency) against an in-memory Postgres (PGlite) instance with a stubbed Supabase `auth` schema. It verifies:
 - Strict owner-only team invites and member removal (no join codes, no self-insert into `team_members`, no owner self-removal).
 - Billing column self-escalation protection (authenticated users blocked; `service_role` allowed).
 - `error_logs` and `analytics_events` insert-only own-row RLS policies.

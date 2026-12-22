@@ -140,6 +140,34 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
     return sendJson(res, 500, { error: 'Failed to update profile subscription status.' })
   }
 
+  // Beta KPI: Paystack Conversion numerator. Logged server-side with service_role,
+  // only on a verified transition into 'active'. Idempotent: a user already
+  // 'active' before this event is not counted again (renewals, re-deliveries).
+  if (update.subscription_status === 'active' && current?.subscription_status !== 'active') {
+    const { data: existing } = await sb
+      .from('analytics_events')
+      .select('id')
+      .eq('user_id', targetUserId)
+      .eq('event_name', 'subscription_activated')
+      .limit(1)
+    if (!existing || existing.length === 0) {
+      const { error: analyticsError } = await sb.from('analytics_events').insert({
+        user_id: targetUserId,
+        event_name: 'subscription_activated',
+        properties: { event: update.event, plan: 'pro' },
+      })
+      if (analyticsError) {
+        await sb.from('error_logs').insert({
+          user_id: targetUserId,
+          source: 'api',
+          severity: 'warn',
+          message: 'subscription_activated analytics insert failed: ' + analyticsError.message,
+          context: { area: 'billing', event: update.event },
+        })
+      }
+    }
+  }
+
   return sendJson(res, 200, {
     received: true,
     updated: true,

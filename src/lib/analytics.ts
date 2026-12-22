@@ -2,6 +2,23 @@ import { db, newId, nowIso } from '../db/dexie'
 import type { AnalyticsEventEntry, AnalyticsEventName } from './types'
 
 const MAX_LOCAL_EVENTS = 500
+const DEVICE_KEY = 'goodstat-device-id'
+
+/**
+ * Anonymous, device-local id used as a Weekly Active Loggers fallback for
+ * events recorded before sign-in. Not linked to any identity; survives sign-out.
+ */
+export function getDeviceId(): string {
+  try {
+    const existing = localStorage.getItem(DEVICE_KEY)
+    if (existing) return existing
+    const id = newId()
+    localStorage.setItem(DEVICE_KEY, id)
+    return id
+  } catch {
+    return 'no-storage'
+  }
+}
 
 /**
  * Offline-first product analytics. Records core funnel events locally in Dexie
@@ -15,7 +32,8 @@ export async function trackEvent(
     id: newId(),
     user_id: null,
     event_name: eventName,
-    properties,
+    properties: { device_id: getDeviceId(), ...properties },
+    device_id: getDeviceId(),
     client_ts: nowIso(),
   }
   try {

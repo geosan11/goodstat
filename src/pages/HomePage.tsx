@@ -91,7 +91,7 @@ export function HomePage() {
       )}
 
       {visible.length === 0 ? (
-        <p className="text-sm text-muted">No games yet. Stats are recorded locally, with no external scores or feeds.</p>
+        <p className="text-sm text-muted">No games yet. Tap Start game, add players, then tap +2. Works offline.</p>
       ) : (
         <ul className="space-y-2">
           {visible.map((g) => (

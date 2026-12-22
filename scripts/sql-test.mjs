@@ -37,6 +37,7 @@ const migrations = [
   'supabase/migrations/0001_initial_schema.sql',
   'supabase/migrations/0002_phase2_billing_and_team_remove.sql',
   'supabase/migrations/0003_phase3_observability.sql',
+  'supabase/migrations/0004_phase4_beta_metrics.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -44,7 +45,7 @@ for (const m of migrations) {
   await db.exec(sql)
 }
 await db.exec('grant all on all tables in schema public to service_role')
-ok(true, 'migrations 0001 + 0002 + 0003 apply twice each (idempotent)')
+ok(true, 'migrations 0001 + 0002 + 0003 + 0004 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
@@ -214,6 +215,71 @@ r = await db.query("select relname from pg_class c join pg_namespace n on n.oid 
 ok(r.rows.length === 0, 'RLS enabled on every public table ' + JSON.stringify(r.rows))
 r = await db.query("select tablename from pg_publication_tables where pubname='supabase_realtime' order by 1")
 ok(JSON.stringify(r.rows.map((x) => x.tablename)) === JSON.stringify(['game_events', 'games']), 'realtime publication has only games + game_events')
+
+
+// ---------------------------------------------------------------------------
+// Phase 4: beta metrics
+// ---------------------------------------------------------------------------
+for (const name of ['subscription_activated', 'sync_succeeded', 'sync_failed']) {
+  r = await as('authenticated', ids.alice, () => db.query('insert into public.analytics_events (user_id, event_name) values ($1, $2)', [ids.alice, name]))
+  ok(!r.error, 'phase 4 event_name ' + name + ' is accepted ' + (r.error ?? ''))
+}
+r = await as('authenticated', ids.alice, () => db.query("insert into public.analytics_events (user_id, event_name) values ($1, 'invalid_event')", [ids.alice]))
+ok(!!r.error, 'unknown event_name still rejected after 0004')
+r = await db.query("select indexname from pg_indexes where schemaname='public' and indexname in ('analytics_events_name_time_idx','error_logs_source_time_idx','analytics_events_device_id_idx')")
+ok(r.rows.length === 3, 'phase 4 review indexes exist ' + JSON.stringify(r.rows))
+r = await as('anon', null, () => db.query("insert into public.analytics_events (event_name) values ('sync_failed')"))
+ok(!!r.error, 'anon cannot insert analytics_events')
+r = await as('anon', null, () => db.query("insert into public.error_logs (source, message) values ('client', 'x')"))
+ok(!!r.error, 'anon cannot insert error_logs')
+
+// Seed a known beta dataset (service role / dashboard context) and verify KPI queries.
+await db.exec('delete from public.analytics_events; delete from public.error_logs;')
+const dev1 = 'device-anon-1'
+const seed = [
+  // games: g1..g4 started; g1,g2,g3 completed => 75%
+  [ids.alice, 'game_started', { game_id: 'g1' }],
+  [ids.alice, 'stat_logged', { game_id: 'g1' }],
+  [ids.alice, 'game_completed', { game_id: 'g1' }],
+  [ids.alice, 'game_started', { game_id: 'g2' }],
+  [ids.alice, 'game_completed', { game_id: 'g2' }],
+  [ids.bob, 'game_started', { game_id: 'g3' }],
+  [ids.bob, 'game_completed', { game_id: 'g3' }],
+  [ids.bob, 'game_completed', { game_id: 'g3' }], // duplicate completion must not inflate
+  [ids.owner, 'game_started', { game_id: 'g4' }],
+  [null, 'game_started', { game_id: 'g5', device_id: dev1 }],
+  [null, 'stat_logged', { game_id: 'g5', device_id: dev1 }],
+  // checkout: alice + bob clicked; alice activated => 50%
+  [ids.alice, 'checkout_clicked', {}],
+  [ids.bob, 'checkout_clicked', {}],
+  [ids.bob, 'checkout_clicked', {}],
+  [ids.alice, 'subscription_activated', {}],
+  // sync: 9 ok, 1 failed => 90%
+  ...Array.from({ length: 9 }, () => [ids.alice, 'sync_succeeded', { batch_size: 3, retry_count: 0 }]),
+  [ids.alice, 'sync_failed', { reason: 'network', batch_size: 2, retry_count: 1 }],
+]
+for (const [uid, name, props] of seed) {
+  await db.query('insert into public.analytics_events (user_id, event_name, properties, device_id) values ($1, $2, $3, $4)', [uid, name, JSON.stringify(props), props.device_id ?? null])
+}
+await db.query("insert into public.error_logs (user_id, source, severity, message, context) values ($1, 'client', 'warn', 'Sync push failed: network', '{\"area\":\"sync\"}')", [ids.alice])
+
+const metricsSql = readFileSync('docs/BETA_METRICS.sql', 'utf8')
+const stmts = metricsSql.split(/;\s*\n/).map((q) => q.replace(/--.*$/gm, '').trim()).filter(Boolean)
+ok(stmts.length === 7, 'docs/BETA_METRICS.sql has 7 queries, got ' + stmts.length)
+const res = []
+for (const q of stmts) res.push(rows(await db.query(q)))
+const gcr = res[0][0]
+ok(Number(gcr.games_started) === 5 && Number(gcr.games_completed) === 3 && Number(gcr.completion_rate_pct) === 60,
+  'Game Completion Rate query: ' + JSON.stringify(gcr))
+ok(res[1].length >= 1 && Number(res[1][0].games_started) === 5, 'weekly completion query runs: ' + JSON.stringify(res[1]))
+// WAL: alice, bob, owner, anon device => 4
+ok(res[2].length >= 1 && Number(res[2][0].weekly_active_loggers) === 4, 'Weekly Active Loggers query (incl. device fallback): ' + JSON.stringify(res[2]))
+const pc = res[3][0]
+ok(Number(pc.checkout_clickers) === 2 && Number(pc.activations) === 1 && Number(pc.paystack_conversion_pct) === 50, 'Paystack Conversion query: ' + JSON.stringify(pc))
+const sr = res[4][0]
+ok(Number(sr.succeeded) === 9 && Number(sr.failed) === 1 && Number(sr.sync_reliability_pct) === 90, 'Sync Reliability query: ' + JSON.stringify(sr))
+ok(res[6].some((x) => x.area === 'sync' && Number(x.errors) === 1), 'error_logs by source/area query: ' + JSON.stringify(res[6]))
+ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) === 1, 'sync failure reasons query: ' + JSON.stringify(res[5]))
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

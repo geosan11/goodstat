@@ -55,11 +55,11 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     expect(totalRow).toHaveTextContent('TOTAL6111111111')
 
     // Tap Undo (reverts TOV), then tap +3 and Undo (+3)
-    await userEvent.click(await screen.findByRole('button', { name: /^Undo TOV/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Undo \(TOV/ }))
     await userEvent.click(screen.getByRole('button', { name: '+3' }))
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('9'))
 
-    await userEvent.click(await screen.findByRole('button', { name: /^Undo \+3/ }))
+    await userEvent.click(await screen.findByRole('button', { name: /^Undo \(\+3/ }))
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
 
     const voided = (await db.game_events.where('game_id').equals(game.id).toArray()).filter((e) => e.voided)

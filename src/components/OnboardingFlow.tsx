@@ -67,10 +67,15 @@ export function OnboardingFlow() {
 
       {step === 1 && (
         <div className="space-y-2.5">
-          <h2 className="text-lg font-black">Court-ready pickup stats, offline-first</h2>
+          <h2 className="text-lg font-black">Log your pickup game in 3 taps</h2>
           <p className="text-sm text-muted">
-            Log +1/+2/+3, rebounds, assists, steals, blocks, fouls, and turnovers with zero lag — even without mobile data.
+            Works offline. No sign-up needed to start.
           </p>
+          <ol className="list-decimal space-y-1 pl-5 text-sm font-semibold">
+            <li>Tap <b>Start game</b></li>
+            <li>Quick-add the players on court</li>
+            <li>Pick a player and tap <b>+2</b></li>
+          </ol>
           <button type="button" className="btn min-h-11 w-full text-sm" onClick={() => setStep(2)}>
             Set up my player card
           </button>
@@ -79,7 +84,8 @@ export function OnboardingFlow() {
 
       {step === 2 && (
         <form onSubmit={(e) => void saveQuickProfile(e)} className="space-y-2.5">
-          <h2 className="text-base font-black">Your player card</h2>
+          <h2 className="text-base font-black">Your player card (optional)</h2>
+          <p className="text-xs text-muted">Skip this if you just want to log.</p>
           <input
             className="input"
             placeholder="Handle (e.g. lagos_buckets)"
@@ -115,7 +121,7 @@ export function OnboardingFlow() {
         <div className="space-y-2.5">
           <h2 className="text-base font-black">You’re ready for tip-off</h2>
           <p className="text-sm text-muted">
-            Start a pickup game below, quick-add players on court, and tap stats live.
+            Tap Start game below. Stats save on this phone, even with no data.
           </p>
           <button type="button" className="btn min-h-11 w-full text-sm" onClick={finish}>
             Start logging

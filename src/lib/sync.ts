@@ -1,4 +1,5 @@
-import { db, getMeta, memberKey, setMeta } from '../db/dexie'
+import { trackEvent } from './analytics'
+import { db, newId, getMeta, memberKey, setMeta } from '../db/dexie'
 import { getSupabase } from './supabase'
 import type { AnalyticsEventEntry, ErrorLogEntry, SyncQueueItem, SyncTable } from './types'
 
@@ -295,6 +296,62 @@ export async function pullIncremental(remote: Remote, pageSize = 500): Promise<P
   return res
 }
 
+
+export const SYNC_STATE_KEY = 'sync_state'
+export const SYNC_STATE_AT_KEY = 'sync_state_at'
+
+/**
+ * Record one sync attempt locally (no network) so Sync Reliability can be
+ * measured from analytics_events after the next normal flush. Attempts that
+ * did no network work and failed nothing are not counted.
+ */
+async function recordSyncOutcome(
+  push: PushResult,
+  failure: { stage: 'push' | 'pull'; reason: string } | null,
+): Promise<void> {
+  try {
+    const queue = await db.sync_queue.toArray()
+    const retryCount = queue.reduce((m, q) => Math.max(m, q.attempts ?? 0), 0)
+    if (failure) {
+      await trackEvent('sync_failed', {
+        reason: failure.reason.slice(0, 300),
+        stage: failure.stage,
+        batch_size: push.pushed + push.failed,
+        failed_items: push.failed,
+        retry_count: retryCount,
+      })
+      await db.error_logs.add({
+        id: newId(),
+        user_id: null,
+        source: 'client',
+        severity: 'warn',
+        message: ('Sync ' + failure.stage + ' failed: ' + failure.reason).slice(0, 2000),
+        context: { area: 'sync', stage: failure.stage, failed_items: push.failed, retry_count: retryCount },
+        app_version: '0.4.0',
+        created_at: new Date().toISOString(),
+      })
+      await setMeta(SYNC_STATE_KEY, 'paused')
+      await setMeta(SYNC_STATE_AT_KEY, new Date().toISOString())
+    } else {
+      // Count pushes that sent at least one batch, and the first clean sync
+      // after a failure (recovery). Idle pull-only syncs are not attempts, so
+      // measurement never crowds out product events in the local buffer.
+      const recovered = (await getMeta(SYNC_STATE_KEY)) === 'paused'
+      if (push.requests > 0 || recovered) {
+        await trackEvent('sync_succeeded', {
+          batch_size: push.pushed,
+          retry_count: retryCount,
+          recovered,
+        })
+      }
+      await setMeta(SYNC_STATE_KEY, 'ok')
+      await setMeta(SYNC_STATE_AT_KEY, new Date().toISOString())
+    }
+  } catch {
+    // Measurement must never break sync.
+  }
+}
+
 export interface SyncResult { push: PushResult; pull: PullResult }
 
 let inFlight: Promise<SyncResult> | null = null
@@ -304,9 +361,30 @@ export function syncNow(remote: Remote | null = supabaseRemote(), opts?: { force
   if (!remote) return Promise.resolve(null)
   if (inFlight) return inFlight
   inFlight = (async () => {
-    const push = await pushQueue(remote, BATCH_SIZE, opts?.force ?? false)
-    const pull = await pullIncremental(remote)
+    let push: PushResult = { pushed: 0, failed: 0, skippedBackoff: 0, requests: 0 }
+    let pull: PullResult = { pulled: 0, requests: 0 }
+    let failure: { stage: 'push' | 'pull'; reason: string } | null = null
+    try {
+      push = await pushQueue(remote, BATCH_SIZE, opts?.force ?? false)
+      if (push.failed > 0) {
+        const errored = await db.sync_queue.filter((q) => Boolean(q.last_error)).first()
+        failure = { stage: 'push', reason: errored?.last_error ?? 'push_failed' }
+      }
+      {
+        try {
+          pull = await pullIncremental(remote)
+        } catch (e) {
+          failure = { stage: 'pull', reason: e instanceof Error ? e.message : String(e) }
+        }
+      }
+    } catch (e) {
+      failure = { stage: 'push', reason: e instanceof Error ? e.message : String(e) }
+    }
+    await recordSyncOutcome(push, failure)
     await flushObservability(remote, opts?.userId ?? null)
+    if (failure && failure.stage === 'pull') {
+      throw new Error(failure.reason)
+    }
     return { push, pull }
   })().finally(() => { inFlight = null })
   return inFlight

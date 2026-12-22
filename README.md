@@ -24,7 +24,7 @@ See [docs/TESTING.md](docs/TESTING.md) for the full test suite guide.
 npm run lint       # oxlint
 npm run typecheck  # tsc -b (app + api)
 npm test           # vitest unit & integration tests (incl. rapid-tap & 65-event sync stress tests)
-npm run test:sql   # applies migrations 0001 + 0002 + 0003 to in-memory Postgres (PGlite) and checks RLS
+npm run test:sql   # applies migrations 0001 + 0002 + 0003 + 0004 to in-memory Postgres (PGlite) and checks RLS
 npm run build      # type-check + production build + service worker
 npm run test:e2e   # Playwright E2E suite (desktop + 360x800 Android viewport)
 ```
@@ -52,7 +52,7 @@ Copy and share this message in your court WhatsApp group:
 - Offline-first: atomic local Dexie writes with client UUIDs, queued batched sync with exponential backoff, incremental pulls by `updated_at`, Realtime subscribed only while viewing a live game, stats aggregated on the client, zero global polling.
 - Free tier can log up to 2 test games; unlimited games and full history require Pro (₦2,000/month via Paystack).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md), [docs/PAYSTACK_SETUP.md](docs/PAYSTACK_SETUP.md), and [docs/TESTING.md](docs/TESTING.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md), [docs/PAYSTACK_SETUP.md](docs/PAYSTACK_SETUP.md), [docs/TESTING.md](docs/TESTING.md), and the beta playbook [docs/BETA.md](docs/BETA.md).
 
 ## CI/CD (GitHub Actions)
 - `.github/workflows/ci.yml`: runs `npm ci`, lint, typecheck, unit tests, PGlite migration/RLS checks, production build, and Playwright E2E tests on every PR and push to `main`.

@@ -22,6 +22,9 @@ export type AnalyticsEventName =
   | 'stat_logged'
   | 'game_completed'
   | 'checkout_clicked'
+  | 'subscription_activated'
+  | 'sync_succeeded'
+  | 'sync_failed'
 
 export interface Profile {
   id: string
@@ -129,6 +132,7 @@ export interface AnalyticsEventEntry {
   user_id: string | null
   event_name: AnalyticsEventName
   properties: Record<string, unknown>
+  device_id?: string | null
   client_ts: string
 }
 
