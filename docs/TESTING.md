@@ -1,0 +1,61 @@
+# Testing Guide for goodstat
+
+Goodstat uses a three-layer test suite covering client logic, database RLS/migrations, and real-browser E2E flows on both desktop and mid-range Android viewports.
+
+## Quick start (run everything)
+```bash
+npm run check      # lint + typecheck + unit/integration tests + SQL/RLS tests + build
+npm run test:e2e   # Playwright E2E tests (desktop + 360×800 Android viewport)
+```
+
+## 1. Unit & Integration Tests (Vitest)
+Run with:
+```bash
+npm test
+```
+
+Files:
+- `src/lib/stats.test.ts` — Client-side box scores, shooting percentages, game totals, voided event exclusion, season averages.
+- `src/lib/invites.test.ts` — Owner-only invite validation, handle/email parsing, accept/decline/revoke rules, and owner-only member removal.
+- `src/lib/plans.test.ts` — Free-tier 2-game limit, full-history gating, Pro active status, and ₦2,000/month Paystack constants.
+- `src/db/offline.test.ts` — Dexie offline-first writes, batched sync push, incremental cursor pulls, queue compaction, billing-field stripping, and zero-polling guarantee.
+- `src/db/stress.test.ts` — Phase 3 stress suite: 60 rapid concurrent taps (unique UUIDs + monotonic order + exact score), Undo spam beyond empty (zero double-voids or negative scores), 65-event offline-to-online sync with partial failure recovery + exponential backoff, offline error/analytics batch flushing, and local cache clearing on sign-out.
+- `src/pages/GameLogPage.test.tsx` — Quick-Log court UI (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV), live box score updates, and instant Undo.
+- `src/App.test.tsx` — App shell, local preview banner, no demo bypass, player profile setup, optional team selector (`team_id = null` for pickup), and 2-game Free limit.
+- `api/_lib/paystack.test.ts` — Paystack HMAC-SHA512 webhook signature verification (`timingSafeEqual`), event-to-status mapping, wrong-currency/underpaid charge rejection, missing metadata fallback, out-of-order timestamp guard, and checkout initializer validation.
+
+## 2. Database Schema & RLS Checks (PGlite)
+Run with:
+```bash
+npm run test:sql
+```
+
+`scripts/sql-test.mjs` applies `0001_initial_schema.sql`, `0002_phase2_billing_and_team_remove.sql`, and `0003_phase3_observability.sql` twice each (verifying idempotency) against an in-memory Postgres (PGlite) instance with a stubbed Supabase `auth` schema. It verifies:
+- Strict owner-only team invites and member removal (no join codes, no self-insert into `team_members`, no owner self-removal).
+- Billing column self-escalation protection (authenticated users blocked; `service_role` allowed).
+- `error_logs` and `analytics_events` insert-only own-row RLS policies.
+- Zero anon table access, zero anon-callable `SECURITY DEFINER` functions, pinned `search_path` on all functions, and Realtime limited to `games` + `game_events`.
+
+## 3. End-to-End Tests (Playwright)
+Build once, then run:
+```bash
+npm run build
+npm run test:e2e
+```
+
+`e2e/critical-paths.spec.ts` runs against the real production preview bundle (`vite preview`) across two projects in `playwright.config.ts`:
+- `desktop` (1280×800)
+- `android-midrange` (360×800, touch enabled)
+
+Covered journeys:
+1. First-run onboarding + player profile persistence.
+2. Pickup game Quick-Log rapid tapping, Live Box Score totals, Undo spam, and game completion.
+3. Offline logging (`context.setOffline(true)`), reload persistence via Dexie, and reconnect.
+4. Owner-only team creation, handle invite, revoke, and optional team selector when starting a game.
+5. Free-tier 2-game limit and Upgrade to Pro CTA visibility.
+6. Mobile 360×800 layout verification (zero horizontal overflow, all Quick-Log tap targets ≥ 44px).
+
+## Extending the suite
+- Add unit tests beside the module as `*.test.ts` / `*.test.tsx` (Vitest picks up `src/**/*.test.{ts,tsx}` and `api/**/*.test.ts`).
+- Add new SQL migrations to the `migrations` array in `scripts/sql-test.mjs` with RLS assertions for every new table/policy.
+- Add new user flows in `e2e/*.spec.ts`.

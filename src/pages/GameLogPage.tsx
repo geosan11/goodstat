@@ -5,13 +5,14 @@ import {
   addGamePlayerLocal,
   db,
   getLocalUserId,
-  recordEventLocal,
+  recordEventAndUpdateScoreLocal,
   updateGameLocal,
-  voidEventLocal,
+  voidLatestGameEventLocal,
 } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { useActiveGameRealtime } from '../lib/realtime'
 import { EVENT_LABELS, teamPoints } from '../lib/stats'
+import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import type { EventType, Side } from '../lib/types'
 
@@ -75,52 +76,45 @@ export function GameLogPage() {
 
   async function handleAddPlayer(e: FormEvent) {
     e.preventDefault()
-    if (!gameId || !newPlayerName.trim()) return
-    const added = await addGamePlayerLocal({
-      game_id: gameId,
-      guest_name: newPlayerName.trim(),
-      side: newPlayerSide,
-      jersey_number: newPlayerJersey === '' ? null : Number(newPlayerJersey),
-    })
-    setSelectedPlayerId(added.id)
+    const name = newPlayerName.trim()
+    if (!gameId || !name) return
+    const side = newPlayerSide
+    const jersey = newPlayerJersey === '' ? null : Number(newPlayerJersey)
     setNewPlayerName('')
     setNewPlayerJersey('')
+    const added = await addGamePlayerLocal({
+      game_id: gameId,
+      guest_name: name,
+      side,
+      jersey_number: jersey,
+    })
+    setSelectedPlayerId(added.id)
   }
 
   async function handleLog(eventType: EventType) {
     if (!gameId || !activePlayerId) return
     const uid = await getLocalUserId(user?.id ?? null)
-    const ev = await recordEventLocal({
+    await recordEventAndUpdateScoreLocal({
       game_id: gameId,
       game_player_id: activePlayerId,
       recorded_by: uid,
       event_type: eventType,
     })
-    const nextEvents = [...activeEvents, ev]
-    const nextHome = teamPoints(nextEvents, homeIds)
-    const nextAway = teamPoints(nextEvents, awayIds)
-    if (game && (game.home_score !== nextHome || game.away_score !== nextAway || game.status === 'scheduled')) {
-      await updateGameLocal(gameId, {
-        home_score: nextHome,
-        away_score: nextAway,
-        status: game.status === 'scheduled' ? 'live' : game.status,
-      })
-    }
+    void trackEvent('stat_logged', { game_id: gameId, event_type: eventType })
   }
 
   async function handleUndo() {
-    if (!gameId || !lastEvent) return
-    await voidEventLocal(lastEvent.id)
-    const remaining = activeEvents.filter((e) => e.id !== lastEvent.id)
-    const nextHome = teamPoints(remaining, homeIds)
-    const nextAway = teamPoints(remaining, awayIds)
-    await updateGameLocal(gameId, { home_score: nextHome, away_score: nextAway })
+    if (!gameId) return
+    await voidLatestGameEventLocal(gameId)
   }
 
   async function toggleStatus() {
     if (!gameId || !game) return
     const next = game.status === 'live' ? 'completed' : 'live'
     await updateGameLocal(gameId, { status: next, home_score: homeScore, away_score: awayScore })
+    if (next === 'completed') {
+      void trackEvent('game_completed', { game_id: gameId, home_score: homeScore, away_score: awayScore, events: activeEvents.length })
+    }
   }
 
   if (!gameId) {
@@ -133,7 +127,7 @@ export function GameLogPage() {
     return (
       <section className="space-y-3">
         <p className="font-bold">Game not found on this device.</p>
-        <Link to="/" className="btn inline-block text-sm">Back to Games</Link>
+        <Link to="/" className="btn inline-flex min-h-11 items-center text-sm">Back to Games</Link>
       </section>
     )
   }
@@ -144,25 +138,25 @@ export function GameLogPage() {
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-2">
-        <Link to="/" className="text-sm font-bold underline">← Games</Link>
+        <Link to="/" className="inline-flex min-h-11 items-center text-sm font-bold underline">← Games</Link>
         <button
           type="button"
           onClick={() => void toggleStatus()}
-          className={'rounded-full border px-3 py-1 text-xs font-bold ' + (isLive ? 'border-live text-live' : 'border-line text-fg')}
+          className={'min-h-11 rounded-full border px-3.5 py-1.5 text-xs font-bold ' + (isLive ? 'border-live text-live' : 'border-line text-fg')}
         >
           {isLive ? '● Live · End game' : game.status === 'completed' ? 'Final · Resume' : 'Start live'}
         </button>
       </div>
 
       {/* Scoreboard */}
-      <div className="card flex items-center justify-between">
-        <div>
-          <h1 className="text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
-          <p className="text-xs text-muted">
+      <div className="card flex items-center justify-between gap-2">
+        <div className="min-w-0">
+          <h1 className="truncate text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
+          <p className="truncate text-xs text-muted">
             {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}
           </p>
         </div>
-        <div className="flex items-baseline gap-2 text-right tabular-nums" aria-label="Scoreboard">
+        <div className="flex shrink-0 items-baseline gap-2 text-right tabular-nums" aria-label="Scoreboard">
           <div>
             <span className="block text-[10px] font-bold uppercase text-muted">Home</span>
             <span className="text-2xl font-black" data-testid="home-score">{homeScore}</span>
@@ -210,14 +204,14 @@ export function GameLogPage() {
 
         <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2">
           <input
-            className="input col-span-6 mt-0 py-2 text-sm"
+            className="input col-span-6 mt-0 min-h-11 py-2 text-sm"
             placeholder="Quick-add player"
             aria-label="Quick-add player name"
             value={newPlayerName}
             onChange={(e) => setNewPlayerName(e.target.value)}
           />
           <select
-            className="input col-span-3 mt-0 py-2 text-sm"
+            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
             aria-label="Player side"
             value={newPlayerSide}
             onChange={(e) => setNewPlayerSide(e.target.value as Side)}
@@ -226,7 +220,7 @@ export function GameLogPage() {
             <option value="away">Away</option>
           </select>
           <input
-            className="input col-span-3 mt-0 py-2 text-sm"
+            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
             type="number"
             min={0}
             max={99}
@@ -235,7 +229,7 @@ export function GameLogPage() {
             value={newPlayerJersey}
             onChange={(e) => setNewPlayerJersey(e.target.value)}
           />
-          <button type="submit" className="btn-ghost col-span-12 text-sm">
+          <button type="submit" className="btn-ghost col-span-12 min-h-11 text-sm">
             + Add player to game
           </button>
         </form>

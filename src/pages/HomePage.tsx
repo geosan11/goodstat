@@ -4,7 +4,9 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { createGameLocal, db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { canCreateGame, FREE_GAME_LIMIT, partitionGameHistory } from '../lib/plans'
+import { trackEvent } from '../lib/analytics'
 import { UpgradeCard } from '../components/UpgradeCard'
+import { OnboardingFlow } from '../components/OnboardingFlow'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -36,6 +38,7 @@ export function HomePage() {
       court_name: court,
       status: 'live',
     })
+    void trackEvent('game_started', { game_id: game.id, is_team_game: Boolean(teamId) })
     setTitle('')
     setCourt('')
     setSelectedTeamId('')
@@ -48,6 +51,8 @@ export function HomePage() {
         <h1 className="text-2xl font-black">Games</h1>
         {configured && !user && <Link to="/auth" className="text-sm font-bold underline">Sign in</Link>}
       </div>
+
+      <OnboardingFlow />
 
       {allowedToCreate ? (
         <form onSubmit={(e) => void addGame(e)} className="card space-y-3">
@@ -62,7 +67,7 @@ export function HomePage() {
           <label className="block text-xs font-bold text-muted">
             Team (optional)
             <select
-              className="input text-sm font-normal"
+              className="input min-h-11 text-sm font-normal"
               aria-label="Select team"
               value={selectedTeamId}
               onChange={(e) => setSelectedTeamId(e.target.value)}
@@ -73,9 +78,9 @@ export function HomePage() {
               ))}
             </select>
           </label>
-          <input className="input" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
-          <input className="input" placeholder="Court (optional)" value={court} onChange={(e) => setCourt(e.target.value)} aria-label="Court name" />
-          <button className="btn w-full" type="submit">Start game & open Quick-Log</button>
+          <input className="input min-h-11" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
+          <input className="input min-h-11" placeholder="Court (optional)" value={court} onChange={(e) => setCourt(e.target.value)} aria-label="Court name" />
+          <button className="btn min-h-11 w-full" type="submit">Start game & open Quick-Log</button>
           <p className="text-xs text-muted">Saved on this device first, then synced in batches when you are online and signed in.</p>
         </form>
       ) : (
@@ -91,14 +96,14 @@ export function HomePage() {
         <ul className="space-y-2">
           {visible.map((g) => (
             <li key={g.id}>
-              <Link to={'/games/' + g.id} className="card flex items-center justify-between transition-colors hover:bg-surface">
-                <div>
-                  <p className="font-bold">{g.title ?? 'Pickup game'}</p>
-                  <p className="text-xs text-muted">
+              <Link to={'/games/' + g.id} className="card flex min-h-16 items-center justify-between gap-2 transition-colors hover:bg-surface">
+                <div className="min-w-0">
+                  <p className="truncate font-bold">{g.title ?? 'Pickup game'}</p>
+                  <p className="truncate text-xs text-muted">
                     {g.court_name ?? 'Court not set'} · {new Date(g.played_at).toLocaleString()}
                   </p>
                 </div>
-                <div className="text-right">
+                <div className="shrink-0 text-right">
                   <p className="text-lg font-black tabular-nums">{g.home_score}–{g.away_score}</p>
                   <span className={'text-xs font-bold ' + (g.status === 'live' ? 'text-live' : 'text-muted')}>
                     {g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup'} · {g.status}

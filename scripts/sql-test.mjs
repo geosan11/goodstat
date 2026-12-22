@@ -1,6 +1,6 @@
 // Runs all migrations in supabase/migrations/ against an in-memory Postgres (PGlite)
 // with a stubbed Supabase auth schema, then checks RLS, owner-only invites/removal,
-// billing column protection, and function grants.
+// billing column protection, observability RLS, and function grants.
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
 
@@ -36,6 +36,7 @@ create publication supabase_realtime;
 const migrations = [
   'supabase/migrations/0001_initial_schema.sql',
   'supabase/migrations/0002_phase2_billing_and_team_remove.sql',
+  'supabase/migrations/0003_phase3_observability.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -43,7 +44,7 @@ for (const m of migrations) {
   await db.exec(sql)
 }
 await db.exec('grant all on all tables in schema public to service_role')
-ok(true, 'migrations 0001 + 0002 apply twice each (idempotent)')
+ok(true, 'migrations 0001 + 0002 + 0003 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
@@ -172,7 +173,29 @@ await db.query("update public.games set status = 'live' where id = $1", [game])
 const after = (await db.query('select updated_at from public.games where id = $1', [game])).rows[0].updated_at
 ok(new Date(after) > new Date(before), 'updated_at trigger bumps on update (incremental sync)')
 
-for (const tb of ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events']) {
+// Phase 3: error_logs & analytics_events RLS
+r = await as('authenticated', ids.alice, () => db.query("insert into public.error_logs (user_id, source, severity, message) values ($1, 'client', 'error', 'test err')", [ids.alice]))
+ok(!r.error, 'authenticated user can insert own client error_log ' + (r.error || ''))
+r = await as('authenticated', ids.alice, () => db.query("insert into public.error_logs (user_id, source, severity, message) values ($1, 'client', 'error', 'spoof')", [ids.bob]))
+ok(!!r.error, 'authenticated user cannot insert error_log for another user')
+r = await as('authenticated', ids.alice, () => db.query("insert into public.error_logs (user_id, source, severity, message) values ($1, 'api', 'error', 'spoof api')", [ids.alice]))
+ok(!!r.error, 'authenticated user cannot spoof api source in error_logs')
+r = await as('authenticated', ids.alice, () => db.query('select * from public.error_logs'))
+ok(!!r.error, 'authenticated user cannot read error_logs')
+r = await as('service_role', null, () => db.query("insert into public.error_logs (source, severity, message) values ('api', 'error', 'webhook err') returning id"))
+ok(!r.error && rows(r).length === 1, 'service_role can insert api error_logs ' + (r.error || ''))
+
+r = await as('authenticated', ids.alice, () => db.query("insert into public.analytics_events (user_id, event_name, properties) values ($1, 'game_started', '{\"team\":false}'::jsonb)", [ids.alice]))
+ok(!r.error, 'authenticated user can insert own analytics_event ' + (r.error || ''))
+r = await as('authenticated', ids.alice, () => db.query("insert into public.analytics_events (user_id, event_name) values ($1, 'invalid_event')", [ids.alice]))
+ok(!!r.error, 'invalid analytics event_name is rejected by check constraint')
+r = await as('authenticated', ids.alice, () => db.query("insert into public.analytics_events (user_id, event_name) values ($1, 'stat_logged')", [ids.bob]))
+ok(!!r.error, 'authenticated user cannot insert analytics_event for another user')
+r = await as('authenticated', ids.alice, () => db.query('select * from public.analytics_events'))
+ok(!!r.error, 'authenticated user cannot read analytics_events')
+
+// anon blocked from all tables
+for (const tb of ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'error_logs', 'analytics_events']) {
   r = await as('anon', null, () => db.query('select * from public.' + tb))
   ok(!!r.error, 'anon cannot read ' + tb)
 }

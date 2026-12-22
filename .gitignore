@@ -19,3 +19,7 @@ dev-dist
 !.vscode/extensions.json
 .idea
 .DS_Store
+
+# Playwright
+playwright-report
+test-results

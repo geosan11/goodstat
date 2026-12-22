@@ -1,4 +1,4 @@
-// Shared domain types. Mirrors supabase/migrations/0001 + 0002.
+// Shared domain types. Mirrors supabase/migrations/0001 + 0002 + 0003.
 
 export type Position = 'PG' | 'SG' | 'SF' | 'PF' | 'C'
 export type PlanTier = 'free' | 'pro'
@@ -16,6 +16,12 @@ export const EVENT_TYPES: readonly EventType[] = [
   'fg2_made', 'fg2_miss', 'fg3_made', 'fg3_miss', 'ft_made', 'ft_miss',
   'reb_off', 'reb_def', 'ast', 'stl', 'blk', 'tov', 'pf',
 ]
+
+export type AnalyticsEventName =
+  | 'game_started'
+  | 'stat_logged'
+  | 'game_completed'
+  | 'checkout_clicked'
 
 export interface Profile {
   id: string
@@ -107,6 +113,25 @@ export interface GameEvent {
   updated_at: string
 }
 
+export interface ErrorLogEntry {
+  id: string
+  user_id: string | null
+  source: 'client'
+  severity: 'warn' | 'error' | 'fatal'
+  message: string
+  context: Record<string, unknown>
+  app_version: string
+  created_at: string
+}
+
+export interface AnalyticsEventEntry {
+  id: string
+  user_id: string | null
+  event_name: AnalyticsEventName
+  properties: Record<string, unknown>
+  client_ts: string
+}
+
 /** Local-only marker for rows written on this device and not yet pushed. */
 export interface LocalFlags {
   _dirty?: 0 | 1
@@ -124,6 +149,7 @@ export interface SyncQueueItem {
   created_at: string
   attempts: number
   last_error: string | null
+  next_retry_at?: string | null
 }
 
 export interface SyncMeta {

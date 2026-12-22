@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { createClient } from '@supabase/supabase-js'
 import {
   extractWebhookUpdate,
+  shouldApplyWebhookUpdate,
   verifyPaystackSignature,
   type PaystackWebhookPayload,
 } from '../_lib/paystack.js'
@@ -67,13 +68,6 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
   }
 
   const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
-  const patch: Record<string, unknown> = {
-    subscription_status: update.subscription_status,
-    plan_tier: update.plan_tier,
-    subscription_updated_at: new Date().toISOString(),
-  }
-  if (update.paystack_customer_code) patch.paystack_customer_code = update.paystack_customer_code
-  if (update.paystack_subscription_code) patch.paystack_subscription_code = update.paystack_subscription_code
 
   let targetUserId = update.user_id
 
@@ -105,8 +99,44 @@ export default async function handler(req: ApiRequest, res: ServerResponse) {
     return sendJson(res, 200, { received: true, updated: false, reason: 'user_not_found' })
   }
 
+  // Fetch current profile state for idempotency and out-of-order protection.
+  const { data: current } = await sb
+    .from('profiles')
+    .select('subscription_status, subscription_updated_at, paystack_customer_code, paystack_subscription_code')
+    .eq('id', targetUserId)
+    .maybeSingle()
+
+  if (current && !shouldApplyWebhookUpdate(current.subscription_updated_at as string | null, update.event_timestamp)) {
+    return sendJson(res, 200, { received: true, updated: false, reason: 'stale_event' })
+  }
+
+  if (
+    current &&
+    current.subscription_status === update.subscription_status &&
+    (!update.paystack_customer_code || current.paystack_customer_code === update.paystack_customer_code) &&
+    (!update.paystack_subscription_code || current.paystack_subscription_code === update.paystack_subscription_code)
+  ) {
+    return sendJson(res, 200, { received: true, updated: false, duplicate: true })
+  }
+
+  const patch: Record<string, unknown> = {
+    subscription_status: update.subscription_status,
+    plan_tier: update.plan_tier,
+    subscription_updated_at: update.event_timestamp ?? new Date().toISOString(),
+  }
+  if (update.paystack_customer_code) patch.paystack_customer_code = update.paystack_customer_code
+  if (update.paystack_subscription_code) patch.paystack_subscription_code = update.paystack_subscription_code
+
   const { error } = await sb.from('profiles').update(patch).eq('id', targetUserId)
   if (error) {
+    // Best-effort server error log via service_role
+    await sb.from('error_logs').insert({
+      user_id: targetUserId,
+      source: 'api',
+      severity: 'error',
+      message: 'Paystack webhook profile update failed: ' + error.message,
+      context: { event: update.event },
+    })
     return sendJson(res, 500, { error: 'Failed to update profile subscription status.' })
   }
 

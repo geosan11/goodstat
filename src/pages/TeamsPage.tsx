@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   createTeamLocal,
@@ -22,7 +22,8 @@ import type { LocalTeamInvite } from '../db/dexie'
 
 export function TeamsPage() {
   const { user } = useAuth()
-  const localId = useLiveQuery(() => getLocalUserId(user?.id ?? null), [user?.id], null)
+  const [localId, setLocalId] = useState<string | null>(null)
+  useEffect(() => { void getLocalUserId(user?.id ?? null).then(setLocalId) }, [user?.id])
   const teams = useLiveQuery(() => db.teams.toArray(), [], [])
   const invites = useLiveQuery(() => db.team_invites.toArray(), [], [])
   const members = useLiveQuery(() => db.team_members.toArray(), [], [])

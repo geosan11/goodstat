@@ -1,7 +1,8 @@
 import Dexie, { type EntityTable } from 'dexie'
+import { teamPoints } from '../lib/stats'
 import type {
-  Game, GameEvent, GamePlayer, GameStatus, Profile, SyncMeta, SyncQueueItem, SyncTable,
-  Team, TeamInvite, TeamMember, LocalFlags,
+  AnalyticsEventEntry, ErrorLogEntry, Game, GameEvent, GamePlayer, GameStatus,
+  LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
 
 export type LocalProfile = Profile & LocalFlags
@@ -24,6 +25,8 @@ export class GoodstatDB extends Dexie {
   game_events!: EntityTable<LocalGameEvent, 'id'>
   sync_queue!: EntityTable<SyncQueueItem, 'seq'>
   sync_meta!: EntityTable<SyncMeta, 'key'>
+  error_logs!: EntityTable<ErrorLogEntry, 'id'>
+  analytics_events!: EntityTable<AnalyticsEventEntry, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -38,18 +41,31 @@ export class GoodstatDB extends Dexie {
       sync_queue: '++seq, table, record_id, created_at',
       sync_meta: 'key',
     })
+    this.version(2).stores({
+      error_logs: 'id, created_at',
+      analytics_events: 'id, event_name, client_ts',
+    })
   }
 }
 
 export const db = new GoodstatDB()
 
-export const nowIso = () => new Date().toISOString()
+let lastMonotonicMs = 0
+
+/** Strictly monotonic ISO timestamp so rapid court taps preserve exact LIFO Undo order. */
+export function monotonicIso(): string {
+  const now = Date.now()
+  lastMonotonicMs = now > lastMonotonicMs ? now : lastMonotonicMs + 1
+  return new Date(lastMonotonicMs).toISOString()
+}
+
+export const nowIso = () => monotonicIso()
 export const newId = () => crypto.randomUUID()
 
 async function enqueue(table: SyncTable, op: SyncQueueItem['op'], recordId: string, payload: Record<string, unknown>) {
   await db.sync_queue.add({
     table, op, record_id: recordId, payload,
-    created_at: nowIso(), attempts: 0, last_error: null,
+    created_at: nowIso(), attempts: 0, last_error: null, next_retry_at: null,
   })
 }
 
@@ -176,18 +192,113 @@ export async function recordEventLocal(input: { game_id: string; game_player_id:
 }
 
 /**
- * Instant Undo: marks the event voided locally in Dexie and queues the void
- * tombstone for incremental sync (reconciled by client_id on Supabase).
+ * Atomic Quick-Log write: records the stat event and recalculates the persisted
+ * home/away score inside a single Dexie transaction so rapid taps never race.
+ */
+export async function recordEventAndUpdateScoreLocal(input: {
+  game_id: string
+  game_player_id: string
+  recorded_by: string
+  event_type: GameEvent['event_type']
+  period?: number | null
+}): Promise<LocalGameEvent> {
+  const ts = nowIso()
+  const ev: LocalGameEvent = {
+    id: newId(), client_id: newId(), game_id: input.game_id, game_player_id: input.game_player_id,
+    recorded_by: input.recorded_by, event_type: input.event_type, period: input.period ?? null,
+    occurred_at: ts, voided: false, created_at: ts, updated_at: ts, _dirty: 1,
+  }
+  await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    await db.game_events.add(ev)
+    await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
+    await recomputeGameScoreInTx(input.game_id, true)
+  })
+  return ev
+}
+
+/**
+ * Instant Undo by explicit event id: marks the event voided locally in Dexie
+ * and queues the void tombstone for incremental sync.
  */
 export async function voidEventLocal(eventId: string): Promise<LocalGameEvent | null> {
-  const existing = await db.game_events.get(eventId)
-  if (!existing || existing.voided) return null
-  const updated: LocalGameEvent = { ...existing, voided: true, updated_at: nowIso(), _dirty: 1 }
-  await db.transaction('rw', db.game_events, db.sync_queue, async () => {
+  let result: LocalGameEvent | null = null
+  await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    const existing = await db.game_events.get(eventId)
+    if (!existing || existing.voided) return
+    const updated: LocalGameEvent = { ...existing, voided: true, updated_at: nowIso(), _dirty: 1 }
     await db.game_events.put(updated)
     await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true })
+    await recomputeGameScoreInTx(existing.game_id, false)
+    result = updated
   })
-  return updated
+  return result
+}
+
+/**
+ * Atomic Undo-spam-safe helper: finds and voids the latest non-voided event
+ * for a game inside a single serialized Dexie transaction, then recalculates scores.
+ */
+export async function voidLatestGameEventLocal(gameId: string): Promise<LocalGameEvent | null> {
+  let voided: LocalGameEvent | null = null
+  await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    const all = await db.game_events.where('game_id').equals(gameId).sortBy('occurred_at')
+    let latest: LocalGameEvent | null = null
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (!all[i].voided) { latest = all[i]; break }
+    }
+    if (!latest) return
+    const updated: LocalGameEvent = { ...latest, voided: true, updated_at: nowIso(), _dirty: 1 }
+    await db.game_events.put(updated)
+    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true })
+    await recomputeGameScoreInTx(gameId, false)
+    voided = updated
+  })
+  return voided
+}
+
+async function recomputeGameScoreInTx(gameId: string, activateIfScheduled: boolean) {
+  const game = await db.games.get(gameId)
+  if (!game) return
+  const players = await db.game_players.where('game_id').equals(gameId).toArray()
+  const events = await db.game_events.where('game_id').equals(gameId).toArray()
+  const homeIds = new Set(players.filter((p) => p.side === 'home').map((p) => p.id))
+  const awayIds = new Set(players.filter((p) => p.side === 'away').map((p) => p.id))
+  const nextHome = Math.max(0, teamPoints(events, homeIds))
+  const nextAway = Math.max(0, teamPoints(events, awayIds))
+  const nextStatus = activateIfScheduled && game.status === 'scheduled' ? 'live' : game.status
+  if (game.home_score !== nextHome || game.away_score !== nextAway || game.status !== nextStatus) {
+    const updated: LocalGame = {
+      ...game,
+      home_score: nextHome,
+      away_score: nextAway,
+      status: nextStatus,
+      updated_at: nowIso(),
+      _dirty: 1,
+    }
+    await db.games.put(updated)
+    await enqueue('games', 'upsert', updated.id, stripLocal(updated))
+  }
+}
+
+/** Clears all user-scoped local tables & sync cursors on sign-out or account switch. */
+export async function clearLocalUserData() {
+  await db.transaction(
+    'rw',
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.sync_queue, db.sync_meta],
+    async () => {
+      await Promise.all([
+        db.profiles.clear(),
+        db.teams.clear(),
+        db.team_members.clear(),
+        db.team_invites.clear(),
+        db.games.clear(),
+        db.game_players.clear(),
+        db.game_events.clear(),
+        db.sync_queue.clear(),
+        db.sync_meta.clear(),
+      ])
+    },
+  )
 }
 
 export function stripLocal<T extends LocalFlags>(row: T): Record<string, unknown> {

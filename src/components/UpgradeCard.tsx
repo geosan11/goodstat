@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { startProCheckout } from '../lib/plans'
+import { trackEvent } from '../lib/analytics'
 
 interface UpgradeCardProps {
   title?: string
@@ -23,6 +24,7 @@ export function UpgradeCard({
     setBusy(true)
     setMsg(null)
     setNeedsSetup(false)
+    void trackEvent('checkout_clicked', { source: compact ? 'history_gate' : 'upgrade_card' })
     const res = await startProCheckout(session?.access_token ?? null)
     setBusy(false)
     if (res.ok && res.authorizationUrl) {
@@ -43,13 +45,13 @@ export function UpgradeCard({
         <span className="shrink-0 rounded-full border border-line px-2.5 py-0.5 text-xs font-bold">₦2,000/mo</span>
       </div>
       {configured && !session ? (
-        <Link to="/auth" className="btn inline-block w-full text-center text-sm">
+        <Link to="/auth" className="btn inline-flex min-h-11 w-full items-center justify-center text-center text-sm">
           Sign in to upgrade
         </Link>
       ) : (
         <button
           type="button"
-          className="btn w-full text-sm"
+          className="btn min-h-11 w-full text-sm"
           disabled={busy}
           onClick={() => void handleUpgrade()}
         >

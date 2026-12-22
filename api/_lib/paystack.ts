@@ -47,6 +47,11 @@ export function mapPaystackEventToStatus(event: string): SubscriptionStatus | nu
 export interface PaystackWebhookPayload {
   event?: string
   data?: {
+    amount?: number
+    currency?: string
+    paid_at?: string
+    created_at?: string
+    createdAt?: string
     subscription_code?: string
     customer?: {
       email?: string
@@ -70,18 +75,34 @@ export interface ExtractedWebhookUpdate {
   email: string | null
   paystack_customer_code: string | null
   paystack_subscription_code: string | null
+  event_timestamp: string | null
 }
 
+/**
+ * Extracts and validates a subscription update from a Paystack webhook payload.
+ * Rejects wrong-currency or underpaid charge.success events so unrelated charges
+ * cannot activate Goodstat Pro.
+ */
 export function extractWebhookUpdate(payload: PaystackWebhookPayload): ExtractedWebhookUpdate | null {
   const event = typeof payload?.event === 'string' ? payload.event : ''
   const status = mapPaystackEventToStatus(event)
   if (!status) return null
 
   const data = payload.data ?? {}
+
+  if (typeof data.currency === 'string' && data.currency.trim().toUpperCase() !== PAYSTACK_CURRENCY) {
+    return null
+  }
+  if (event === 'charge.success' && typeof data.amount === 'number' && data.amount < PAYSTACK_PLAN_AMOUNT_KOBO) {
+    return null
+  }
+
   const userId = typeof data.metadata?.user_id === 'string' && data.metadata.user_id.trim() ? data.metadata.user_id.trim() : null
   const email = typeof data.customer?.email === 'string' && data.customer.email.trim() ? data.customer.email.trim().toLowerCase() : null
   const customerCode = typeof data.customer?.customer_code === 'string' && data.customer.customer_code.trim() ? data.customer.customer_code.trim() : null
   const subscriptionCode = typeof data.subscription_code === 'string' && data.subscription_code.trim() ? data.subscription_code.trim() : null
+  const rawTs = data.paid_at ?? data.created_at ?? data.createdAt
+  const eventTimestamp = typeof rawTs === 'string' && !Number.isNaN(Date.parse(rawTs)) ? new Date(rawTs).toISOString() : null
 
   return {
     event,
@@ -91,7 +112,23 @@ export function extractWebhookUpdate(payload: PaystackWebhookPayload): Extracted
     email,
     paystack_customer_code: customerCode,
     paystack_subscription_code: subscriptionCode,
+    event_timestamp: eventTimestamp,
   }
+}
+
+/**
+ * Guard against out-of-order webhook deliveries: if the profile already has a
+ * newer subscription_updated_at timestamp than the incoming event, ignore it.
+ */
+export function shouldApplyWebhookUpdate(
+  currentUpdatedAt: string | null | undefined,
+  incomingEventTimestamp: string | null | undefined,
+): boolean {
+  if (!currentUpdatedAt || !incomingEventTimestamp) return true
+  const curMs = Date.parse(currentUpdatedAt)
+  const incMs = Date.parse(incomingEventTimestamp)
+  if (Number.isNaN(curMs) || Number.isNaN(incMs)) return true
+  return incMs >= curMs
 }
 
 export interface InitValidationResult {

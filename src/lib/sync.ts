@@ -1,19 +1,24 @@
 import { db, getMeta, memberKey, setMeta } from '../db/dexie'
 import { getSupabase } from './supabase'
-import type { SyncQueueItem, SyncTable } from './types'
+import type { AnalyticsEventEntry, ErrorLogEntry, SyncQueueItem, SyncTable } from './types'
 
 /**
  * Offline-first incremental sync.
  *
  * Push: queued local writes are sent in batches (one request per table/op),
- *       never row by row.
+ *       draining each succeeded batch immediately and applying exponential
+ *       backoff to failed batches so partial failures never stall the queue.
  * Pull: each table is fetched with `updated_at > last cursor`, never a full refetch.
+ * Observability: local error_logs and analytics_events flush in batches during
+ *       normal sync (zero extra polling).
  * Triggers: app start, the browser coming back online, returning to the tab,
  *       and a manual "Sync now". There is NO timer or polling loop.
  */
 
 export const BATCH_SIZE = 200
 const EPOCH = '1970-01-01T00:00:00.000Z'
+const BASE_BACKOFF_MS = 2_000
+const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
 export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members']
@@ -26,6 +31,8 @@ export interface Remote {
   remove(table: SyncTable, ids: string[], payloads?: Record<string, unknown>[]): Promise<void>
   /** Rows with updated_at strictly greater than `since`, ascending, at most `limit`. */
   pull(table: SyncTable, since: string, limit: number): Promise<Record<string, unknown>[]>
+  insertErrorLogs?(rows: ErrorLogEntry[]): Promise<void>
+  insertAnalyticsEvents?(rows: AnalyticsEventEntry[]): Promise<void>
 }
 
 export function supabaseRemote(): Remote | null {
@@ -64,12 +71,24 @@ export function supabaseRemote(): Remote | null {
       if (error) throw new Error(error.message)
       return (data ?? []) as Record<string, unknown>[]
     },
+    async insertErrorLogs(rows) {
+      const { error } = await sb.from('error_logs').insert(rows)
+      if (error) throw new Error(error.message)
+    },
+    async insertAnalyticsEvents(rows) {
+      const { error } = await sb.from('analytics_events').insert(rows)
+      if (error) throw new Error(error.message)
+    },
   }
 }
 
 const conflictKey = (t: SyncTable) => (t === 'team_members' ? 'team_id,user_id' : t === 'game_events' ? 'client_id' : 'id')
 
-export interface PushResult { pushed: number; failed: number; requests: number }
+export interface PushResult { pushed: number; failed: number; skippedBackoff: number; requests: number }
+
+export function computeBackoffMs(attempts: number): number {
+  return Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, Math.max(0, attempts - 1)))
+}
 
 /** Collapse the queue: keep only the latest queued state per record+op. */
 export function compactQueue(items: SyncQueueItem[]): SyncQueueItem[] {
@@ -86,12 +105,29 @@ export function chunk<T>(arr: T[], size: number): T[][] {
   return out
 }
 
-export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise<PushResult> {
+export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = false): Promise<PushResult> {
   const items = await db.sync_queue.orderBy('seq').toArray()
-  const result: PushResult = { pushed: 0, failed: 0, requests: 0 }
+  const result: PushResult = { pushed: 0, failed: 0, skippedBackoff: 0, requests: 0 }
   if (items.length === 0) return result
 
-  const compacted = compactQueue(items)
+  const nowMs = Date.now()
+  // Map each compacted key to all raw seqs that it supersedes so succeeded batches drain cleanly.
+  const seqsByKey = new Map<string, number[]>()
+  for (const it of items) {
+    const k = it.table + '|' + it.op + '|' + it.record_id
+    const list = seqsByKey.get(k) ?? []
+    if (it.seq != null) list.push(it.seq)
+    seqsByKey.set(k, list)
+  }
+
+  const compacted = compactQueue(items).filter((it) => {
+    if (!force && it.next_retry_at && Date.parse(it.next_retry_at) > nowMs) {
+      result.skippedBackoff++
+      return false
+    }
+    return true
+  })
+
   for (const table of PUSH_ORDER) {
     const mine = compacted.filter((i) => i.table === table)
     for (const op of ['upsert', 'void', 'delete', 'rpc'] as const) {
@@ -102,6 +138,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
           try {
             await remote.rpc(String(it.payload.fn), (it.payload.args ?? {}) as Record<string, unknown>)
             result.pushed++
+            await drainBatch([it], seqsByKey)
           } catch (e) {
             result.failed++
             await markFailed(table, it, e)
@@ -121,6 +158,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
             await remote.remove(table, batch.map((b) => b.record_id), batch.map((b) => b.payload))
           }
           result.pushed += batch.length
+          await drainBatch(batch, seqsByKey)
         } catch (e) {
           result.failed += batch.length
           for (const it of batch) await markFailed(table, it, e)
@@ -129,23 +167,35 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE): Promise
     }
   }
 
-  if (result.failed === 0) {
-    const maxSeq = Math.max(...items.map((i) => i.seq ?? 0))
-    await db.sync_queue.where('seq').belowOrEqual(maxSeq).delete()
-    await clearDirty(compacted)
-  }
   return result
+}
+
+async function drainBatch(batch: SyncQueueItem[], seqsByKey: Map<string, number[]>) {
+  const seqs: number[] = []
+  for (const it of batch) {
+    const list = seqsByKey.get(it.table + '|' + it.op + '|' + it.record_id)
+    if (list) seqs.push(...list)
+  }
+  if (seqs.length > 0) await db.sync_queue.bulkDelete(seqs)
+  await clearDirty(batch)
 }
 
 async function markFailed(table: SyncTable, it: SyncQueueItem, e: unknown) {
   const msg = e instanceof Error ? e.message : String(e)
-  await db.sync_queue.where('table').equals(table).filter((q) => q.record_id === it.record_id)
-    .modify((q) => { q.attempts += 1; q.last_error = msg })
+  await db.sync_queue.where('table').equals(table).filter((q) => q.record_id === it.record_id && q.op === it.op)
+    .modify((q) => {
+      q.attempts += 1
+      q.last_error = msg
+      q.next_retry_at = new Date(Date.now() + computeBackoffMs(q.attempts)).toISOString()
+    })
 }
 
 async function clearDirty(items: SyncQueueItem[]) {
   for (const it of items) {
     if (it.op !== 'upsert' && it.op !== 'void') continue
+    // Only clear _dirty if no other queued ops remain for this record (e.g., pending void after upsert)
+    const remaining = await db.sync_queue.where('table').equals(it.table).filter((q) => q.record_id === it.record_id).count()
+    if (remaining > 0) continue
     switch (it.table) {
       case 'team_members': {
         const key = memberKey(String(it.payload.team_id), String(it.payload.user_id))
@@ -160,6 +210,41 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'game_events': await db.game_events.update(it.record_id, { _dirty: 0 }); break
     }
   }
+}
+
+/** Flush buffered client error logs and product analytics in batches during sync. */
+export async function flushObservability(remote: Remote, userId: string | null): Promise<{ errorsFlushed: number; analyticsFlushed: number }> {
+  let errorsFlushed = 0
+  let analyticsFlushed = 0
+  if (!userId) return { errorsFlushed, analyticsFlushed }
+
+  if (remote.insertErrorLogs) {
+    const logs = await db.error_logs.limit(100).toArray()
+    if (logs.length > 0) {
+      try {
+        await remote.insertErrorLogs(logs.map((l) => ({ ...l, user_id: userId, source: 'client' })))
+        await db.error_logs.bulkDelete(logs.map((l) => l.id))
+        errorsFlushed = logs.length
+      } catch {
+        // Non-blocking: keep buffered for next sync.
+      }
+    }
+  }
+
+  if (remote.insertAnalyticsEvents) {
+    const evs = await db.analytics_events.limit(200).toArray()
+    if (evs.length > 0) {
+      try {
+        await remote.insertAnalyticsEvents(evs.map((e) => ({ ...e, user_id: userId })))
+        await db.analytics_events.bulkDelete(evs.map((e) => e.id))
+        analyticsFlushed = evs.length
+      } catch {
+        // Non-blocking: keep buffered for next sync.
+      }
+    }
+  }
+
+  return { errorsFlushed, analyticsFlushed }
 }
 
 export interface PullResult { pulled: number; requests: number }
@@ -214,13 +299,14 @@ export interface SyncResult { push: PushResult; pull: PullResult }
 
 let inFlight: Promise<SyncResult> | null = null
 
-/** Push queued changes, then pull only what changed since the last cursor. */
-export function syncNow(remote: Remote | null = supabaseRemote()): Promise<SyncResult | null> {
+/** Push queued changes, pull only what changed since the last cursor, and flush observability. */
+export function syncNow(remote: Remote | null = supabaseRemote(), opts?: { force?: boolean; userId?: string | null }): Promise<SyncResult | null> {
   if (!remote) return Promise.resolve(null)
   if (inFlight) return inFlight
   inFlight = (async () => {
-    const push = await pushQueue(remote)
+    const push = await pushQueue(remote, BATCH_SIZE, opts?.force ?? false)
     const pull = await pullIncremental(remote)
+    await flushObservability(remote, opts?.userId ?? null)
     return { push, pull }
   })().finally(() => { inFlight = null })
   return inFlight

@@ -2,7 +2,7 @@
 
 Offline-first stats for pickup basketball. Local stats only: no NBA scores or external feeds.
 
-Phase 2 ready: PWA shell, Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, instant Undo), live client-side box score, owner-only team invites & member removal, optional team selector when starting games, Paystack ₦2,000/month recurring checkout + webhook, and GitHub Actions CI/CD.
+Phase 3 ready: PWA shell with install prompts & first-run onboarding, hardened Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, atomic Undo), live client-side box score, owner-only team invites & member removal, Paystack ₦2,000/month recurring checkout + hardened webhook, lightweight error & analytics tracking, and full unit + PGlite RLS + Playwright E2E test coverage.
 
 ## Stack
 React 19 · TypeScript · Vite · Tailwind CSS 4 · vite-plugin-pwa · Dexie.js · Supabase
@@ -18,42 +18,42 @@ npm run dev
 Without Supabase env vars the app runs as a **local preview**: a banner says so, sign-in and
 sync are off, and data stays in the browser's IndexedDB. There is no demo login or auth bypass.
 
-## Checks
+## Checks & Testing
+See [docs/TESTING.md](docs/TESTING.md) for the full test suite guide.
 ```bash
 npm run lint       # oxlint
 npm run typecheck  # tsc -b (app + api)
-npm test           # vitest unit & component tests
-npm run test:sql   # applies migrations 0001 + 0002 to in-memory Postgres (PGlite) and checks RLS
+npm test           # vitest unit & integration tests (incl. rapid-tap & 65-event sync stress tests)
+npm run test:sql   # applies migrations 0001 + 0002 + 0003 to in-memory Postgres (PGlite) and checks RLS
 npm run build      # type-check + production build + service worker
-npm run check      # runs all of the above
+npm run test:e2e   # Playwright E2E suite (desktop + 360x800 Android viewport)
 ```
+
+## Install on Phone (WhatsApp-Friendly Guide for Lagos Pickup Groups)
+Copy and share this message in your court WhatsApp group:
+
+> 🏀 **Goodstat — Track our pickup stats right on court (works offline!)**
+>
+> **Android (Chrome):**
+> 1. Open our Goodstat link in Chrome.
+> 2. Tap **Install** on the banner at the top (or tap ⋮ menu → **Add to Home screen** / **Install app**).
+> 3. Open **goodstat** from your home screen — you can log +1/+2/+3, REB, AST, STL, BLK, FOUL, TOV even with zero mobile data on court. Stats sync automatically when you're back online.
+>
+> **iPhone (Safari):**
+> 1. Open our Goodstat link in **Safari** (not the WhatsApp in-app browser).
+> 2. Tap the **Share** button (square with arrow up) at the bottom.
+> 3. Scroll down and tap **Add to Home Screen** → **Add**.
+> 4. Launch **goodstat** from your home screen before tip-off!
 
 ## Product rules
 - Only the team owner can add or remove members. No open join codes. Owner invites by handle or
   email; the player accepts or declines (`team_invites`).
 - Pickup games have `team_id = null`; team games attach `team_id` via the optional selector.
-- Offline-first: local Dexie writes with client UUIDs, queued batched sync, incremental pulls by
-  `updated_at`, Realtime subscribed only while viewing a live game, stats aggregated on the client, zero global polling.
+- Offline-first: atomic local Dexie writes with client UUIDs, queued batched sync with exponential backoff, incremental pulls by `updated_at`, Realtime subscribed only while viewing a live game, stats aggregated on the client, zero global polling.
 - Free tier can log up to 2 test games; unlimited games and full history require Pro (₦2,000/month via Paystack).
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md), and [docs/PAYSTACK_SETUP.md](docs/PAYSTACK_SETUP.md).
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md), [docs/PAYSTACK_SETUP.md](docs/PAYSTACK_SETUP.md), and [docs/TESTING.md](docs/TESTING.md).
 
 ## CI/CD (GitHub Actions)
-- `.github/workflows/ci.yml`: runs `npm ci`, lint, typecheck, unit tests, PGlite migration/RLS checks, and build on every PR and push to `main`.
+- `.github/workflows/ci.yml`: runs `npm ci`, lint, typecheck, unit tests, PGlite migration/RLS checks, production build, and Playwright E2E tests on every PR and push to `main`.
 - `.github/workflows/preview.yml`: auto-deploys Vercel previews on PRs when `VERCEL_TOKEN`, `VERCEL_ORG_ID`, and `VERCEL_PROJECT_ID` repo secrets are configured (gracefully skips otherwise).
-
-## Layout
-```
-api/paystack/          Vercel serverless functions (initialize checkout + HMAC-verified webhook)
-api/_lib/paystack.ts   Shared Paystack signature verification & event mapping
-src/db/dexie.ts        Dexie schema + offline-first write/void/remove helpers
-src/lib/sync.ts        Batched push + incremental pull, event-driven triggers (no polling)
-src/lib/realtime.ts    Active-game-only Realtime hook
-src/lib/stats.ts       Client-side box scores, game totals, and season averages
-src/lib/invites.ts     Owner-only invite & member-removal validation
-src/lib/plans.ts       Free-tier 2-game limit, history gating, and Paystack checkout trigger
-src/pages/GameLogPage  Quick-Log court interface + Live Box Score + instant Undo
-src/pages/HomePage     Games list, optional team selector, and Free/Pro gating
-src/pages/TeamsPage    Owner-only invite/accept/decline/revoke and member removal
-supabase/migrations/   0001 initial schema + 0002 billing columns & owner-only member removal
-```

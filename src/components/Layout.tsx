@@ -1,5 +1,6 @@
 import { NavLink, Outlet } from 'react-router-dom'
 import { SetupBanner } from './SetupBanner'
+import { PwaInstallPrompt } from './PwaInstallPrompt'
 import { SyncStatus } from './SyncStatus'
 import { useAuth } from '../auth/AuthProvider'
 import { ThemeToggle } from './ThemeToggle'
@@ -13,8 +14,8 @@ const tabs = [
 export function Layout() {
   const { configured, user } = useAuth()
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col bg-bg text-fg">
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-3 backdrop-blur">
+    <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-hidden bg-bg text-fg">
+      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">
         <NavLink to="/" className="text-lg font-black tracking-tight">goodstat</NavLink>
         <div className="flex items-center gap-2">
           <SyncStatus signedIn={Boolean(user)} />
@@ -22,6 +23,7 @@ export function Layout() {
         </div>
       </header>
       {!configured && <SetupBanner />}
+      <PwaInstallPrompt />
       <main className="flex-1 px-4 pb-24 pt-4">
         <Outlet />
       </main>
@@ -32,7 +34,7 @@ export function Layout() {
             to={t.to}
             end={t.end}
             className={({ isActive }) =>
-              'py-3 text-center text-sm font-bold ' + (isActive ? 'text-fg underline decoration-2 underline-offset-8' : 'text-muted')
+              'flex min-h-12 items-center justify-center text-sm font-bold ' + (isActive ? 'text-fg underline decoration-2 underline-offset-8' : 'text-muted')
             }
           >
             {t.label}

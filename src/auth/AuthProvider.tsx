@@ -1,6 +1,7 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Session, User } from '@supabase/supabase-js'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
+import { clearLocalUserData, getMeta, setMeta } from '../db/dexie'
 
 interface AuthState {
   configured: boolean
@@ -17,6 +18,15 @@ const Ctx = createContext<AuthState | null>(null)
 
 const notConfigured = async () => 'Supabase is not configured for this build.'
 
+async function reconcileLocalUser(nextUserId: string | null) {
+  if (!nextUserId) return
+  const prev = await getMeta('last_auth_user_id')
+  if (prev && prev !== nextUserId) {
+    await clearLocalUserData()
+  }
+  await setMeta('last_auth_user_id', nextUserId)
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   const [loading, setLoading] = useState(isSupabaseConfigured)
@@ -25,12 +35,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const sb = getSupabase()
     if (!sb) return
     let active = true
-    sb.auth.getSession().then(({ data }) => {
+    sb.auth.getSession().then(async ({ data }) => {
       if (!active) return
+      await reconcileLocalUser(data.session?.user?.id ?? null)
       setSession(data.session)
       setLoading(false)
     })
-    const { data: sub } = sb.auth.onAuthStateChange((_event, s) => setSession(s))
+    const { data: sub } = sb.auth.onAuthStateChange((_event, s) => {
+      void reconcileLocalUser(s?.user?.id ?? null)
+      setSession(s)
+    })
     return () => { active = false; sub.subscription.unsubscribe() }
   }, [])
 
@@ -55,8 +69,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return error ? error.message : null
     },
     async signOut() {
-      const sb = getSupabase(); if (!sb) return
-      await sb.auth.signOut()
+      const sb = getSupabase()
+      if (sb) await sb.auth.signOut()
+      await clearLocalUserData()
     },
   }), [loading, session])
 
