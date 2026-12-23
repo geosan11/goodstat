@@ -7,6 +7,10 @@ import { normalizeHandle, validateHandle } from '../lib/invites'
 import { isProActive, subscriptionLabel } from '../lib/plans'
 import { UpgradeCard } from '../components/UpgradeCard'
 import type { Position } from '../lib/types'
+import { HeightInputs } from '../components/HeightInputs'
+import { AvatarPicker } from '../components/AvatarPicker'
+import { FeedbackForm } from '../components/FeedbackForm'
+import { isValidHeightCm } from '../lib/height'
 
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
 
@@ -20,7 +24,8 @@ export function ProfilePage() {
   const [displayName, setDisplayName] = useState('')
   const [position, setPosition] = useState<Position | ''>('')
   const [jersey, setJersey] = useState('')
-  const [height, setHeight] = useState('')
+  const [heightCm, setHeightCm] = useState<number | null>(null)
+  const [avatar, setAvatar] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [loaded, setLoaded] = useState<string | null>(null)
 
@@ -30,7 +35,8 @@ export function ProfilePage() {
     setDisplayName(profile.display_name ?? '')
     setPosition(profile.position ?? '')
     setJersey(profile.jersey_number?.toString() ?? '')
-    setHeight(profile.height_cm?.toString() ?? '')
+    setHeightCm(profile.height_cm ?? null)
+    setAvatar(profile.avatar_url ?? null)
   }
 
   async function save(e: FormEvent) {
@@ -38,6 +44,7 @@ export function ProfilePage() {
     if (!uid) return
     const hErr = handle ? validateHandle(handle) : null
     if (hErr) { setMsg(hErr); return }
+    if (!isValidHeightCm(heightCm)) { setMsg('Height must be between 100 and 260 cm.'); return }
     const ts = nowIso()
     await saveProfileLocal({
       id: uid,
@@ -45,9 +52,9 @@ export function ProfilePage() {
       display_name: displayName.trim() || null,
       position: position || null,
       jersey_number: jersey === '' ? null : Number(jersey),
-      height_cm: height === '' ? null : Number(height),
+      height_cm: heightCm,
       bio: profile?.bio ?? null,
-      avatar_url: profile?.avatar_url ?? null,
+      avatar_url: avatar,
       plan_tier: profile?.plan_tier ?? 'free',
       subscription_status: profile?.subscription_status ?? 'free',
       paystack_customer_code: profile?.paystack_customer_code ?? null,
@@ -67,13 +74,14 @@ export function ProfilePage() {
       <h1 className="text-2xl font-black">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
       {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
       <form onSubmit={(e) => void save(e)} className="card space-y-3">
+        <AvatarPicker value={avatar} onChange={setAvatar} />
         <label className="block text-sm font-semibold">Handle
           <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => setHandle(e.target.value)} autoCapitalize="none" />
         </label>
         <label className="block text-sm font-semibold">Display name
           <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         </label>
-        <div className="grid grid-cols-3 gap-2">
+        <div className="grid grid-cols-2 gap-2">
           <label className="block text-sm font-semibold">Position
             <select className="input" value={position} onChange={(e) => setPosition(e.target.value as Position | '')}>
               <option value="">–</option>
@@ -83,10 +91,8 @@ export function ProfilePage() {
           <label className="block text-sm font-semibold">Jersey #
             <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => setJersey(e.target.value)} />
           </label>
-          <label className="block text-sm font-semibold">Height (cm)
-            <input className="input" type="number" min={100} max={260} inputMode="numeric" value={height} onChange={(e) => setHeight(e.target.value)} />
-          </label>
         </div>
+        <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="profile-height" />
         <button className="btn w-full" type="submit">Save profile</button>
         {msg && <p role="status" className="text-sm">{msg}</p>}
       </form>
@@ -104,6 +110,8 @@ export function ProfilePage() {
           description="Free tier includes 2 test games. Upgrade to Pro (₦2,000/month via Paystack) for unlimited games and full history."
         />
       )}
+
+      <FeedbackForm />
 
       {configured && (
         <div className="card flex items-center justify-between">

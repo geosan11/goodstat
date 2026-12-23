@@ -3,6 +3,9 @@ import { getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
 import type { Position } from '../lib/types'
+import { HeightInputs } from './HeightInputs'
+import { AvatarPicker } from './AvatarPicker'
+import { isValidHeightCm } from '../lib/height'
 
 const STORAGE_KEY = 'goodstat-onboarded'
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
@@ -17,6 +20,8 @@ export function OnboardingFlow() {
   const [displayName, setDisplayName] = useState('')
   const [position, setPosition] = useState<Position | ''>('')
   const [err, setErr] = useState<string | null>(null)
+  const [heightCm, setHeightCm] = useState<number | null>(null)
+  const [avatar, setAvatar] = useState<string | null>(null)
 
   function finish() {
     setDone(true)
@@ -29,6 +34,7 @@ export function OnboardingFlow() {
       const hErr = validateHandle(handle)
       if (hErr) { setErr(hErr); return }
     }
+    if (!isValidHeightCm(heightCm)) { setErr('Height must be between 100 and 260 cm.'); return }
     setErr(null)
     const uid = await getLocalUserId(user?.id ?? null)
     const ts = nowIso()
@@ -38,9 +44,9 @@ export function OnboardingFlow() {
       display_name: displayName.trim() || null,
       position: position || null,
       jersey_number: null,
-      height_cm: null,
+      height_cm: heightCm,
       bio: null,
-      avatar_url: null,
+      avatar_url: avatar,
       plan_tier: 'free',
       subscription_status: 'free',
       paystack_customer_code: null,
@@ -85,6 +91,7 @@ export function OnboardingFlow() {
       {step === 2 && (
         <form onSubmit={(e) => void saveQuickProfile(e)} className="space-y-2.5">
           <h2 className="text-base font-black">Your player card (optional)</h2>
+          <AvatarPicker value={avatar} onChange={setAvatar} compact />
           <p className="text-xs text-muted">Skip this if you just want to log.</p>
           <input
             className="input"
@@ -110,6 +117,7 @@ export function OnboardingFlow() {
             <option value="">Position (optional)</option>
             {POSITIONS.map((p) => <option key={p} value={p}>{p}</option>)}
           </select>
+          <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="onboarding-height" />
           {err && <p role="alert" className="text-xs text-live">{err}</p>}
           <button type="submit" className="btn min-h-11 w-full text-sm">
             Save & continue

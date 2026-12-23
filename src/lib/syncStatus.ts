@@ -32,7 +32,7 @@ export function formatSyncStatus(i: SyncStatusInput): SyncStatusView {
     return { label: 'Sync paused — tap to retry', tone: 'live', canRetry: true }
   }
   if (!i.signedIn) {
-    return { label: i.pending > 0 ? 'Saved locally · ' + i.pending + ' waiting for sign-in' : 'Saved locally', tone: 'muted', canRetry: false }
+    return { label: i.pending > 0 ? i.pending + ' saved · sign in to sync' : 'Saved locally', tone: 'muted', canRetry: false }
   }
   if (i.pending > 0) return { label: i.pending + ' pending · tap to sync', tone: 'warn', canRetry: true }
   return { label: 'All synced', tone: 'ok', canRetry: false }

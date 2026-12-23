@@ -22,7 +22,7 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
-export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members']
+export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback']
 export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events']
 
 export interface Remote {
@@ -41,7 +41,7 @@ export function supabaseRemote(): Remote | null {
   if (!sb) return null
   return {
     async upsert(table, rows, onConflict) {
-      const { error } = await sb.from(table).upsert(rows, { onConflict, ignoreDuplicates: table === 'game_events' })
+      const { error } = await sb.from(table).upsert(rows, { onConflict, ignoreDuplicates: table === 'game_events' || table === 'feedback' })
       if (error) throw new Error(error.message)
     },
     async voidEvents(clientIds) {
@@ -106,7 +106,7 @@ export function chunk<T>(arr: T[], size: number): T[][] {
   return out
 }
 
-export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = false): Promise<PushResult> {
+export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = false, pushUserId: string | null = null): Promise<PushResult> {
   const items = await db.sync_queue.orderBy('seq').toArray()
   const result: PushResult = { pushed: 0, failed: 0, skippedBackoff: 0, requests: 0 }
   if (items.length === 0) return result
@@ -151,7 +151,8 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
         result.requests++
         try {
           if (op === 'upsert') {
-            await remote.upsert(table, batch.map((b) => b.payload), conflictKey(table))
+            const rows = batch.map((b) => b.payload)
+            await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId })) : rows, conflictKey(table))
           } else if (op === 'void') {
             const clientIds = batch.map((b) => String(b.payload.client_id))
             if (remote.voidEvents) await remote.voidEvents(clientIds)
@@ -209,6 +210,7 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'games': await db.games.update(it.record_id, { _dirty: 0 }); break
       case 'game_players': await db.game_players.update(it.record_id, { _dirty: 0 }); break
       case 'game_events': await db.game_events.update(it.record_id, { _dirty: 0 }); break
+      case 'feedback': await db.feedback_entries.update(it.record_id, { _dirty: 0 }); break
     }
   }
 }
@@ -365,7 +367,7 @@ export function syncNow(remote: Remote | null = supabaseRemote(), opts?: { force
     let pull: PullResult = { pulled: 0, requests: 0 }
     let failure: { stage: 'push' | 'pull'; reason: string } | null = null
     try {
-      push = await pushQueue(remote, BATCH_SIZE, opts?.force ?? false)
+      push = await pushQueue(remote, BATCH_SIZE, opts?.force ?? false, opts?.userId ?? null)
       if (push.failed > 0) {
         const errored = await db.sync_queue.filter((q) => Boolean(q.last_error)).first()
         failure = { stage: 'push', reason: errored?.last_error ?? 'push_failed' }

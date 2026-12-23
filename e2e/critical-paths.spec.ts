@@ -149,4 +149,93 @@ test.describe('Goodstat E2E critical paths', () => {
       expect(box!.height).toBeGreaterThanOrEqual(44)
     }
   })
+
+  test('7. Phase 5: target/quarters format, period badge, team foul rollup + bonus, early End Game', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Skip' }).click()
+    await page.getByText(/Game format/).click()
+    await expect(page.getByTestId('period-bands-preview')).toHaveText('Q1 · 0–25 · Q2 · 26–50 · Q3 · 51–75 · Q4 · 76–100')
+    await page.getByRole('radio', { name: 'Halves (2)' }).click()
+    await expect(page.getByTestId('period-bands-preview')).toHaveText('H1 · 0–50 · H2 · 51–100')
+    await page.getByRole('radio', { name: 'Quarters (4)' }).click()
+    await page.getByLabel('Game title').fill('To 100 Run')
+    await page.getByRole('button', { name: /Start game/ }).click()
+
+    await expect(page.getByTestId('period-badge')).toHaveText('Q1 · 0–25')
+    await expect(page.getByTestId('target-badge')).toHaveText('To 100')
+
+    await page.getByLabel('Quick-add player name').fill('Tunde')
+    await page.getByRole('button', { name: '+ Add player to game' }).click()
+    await page.getByLabel('Quick-add player name').fill('Bola')
+    await page.getByLabel('Player side').selectOption('away')
+    await page.getByRole('button', { name: '+ Add player to game' }).click()
+
+    // Away player commits 5 fouls -> away team bonus
+    await page.getByRole('button', { name: /Bola/ }).click()
+    for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'FOUL', exact: true }).click()
+    await expect(page.getByTestId('team-fouls')).toHaveText('Fouls H 0 · A 5')
+    await expect(page.getByTestId('bonus-badge')).toContainText('BONUS · Free Throws')
+
+    // Undo one foul -> bonus clears
+    await page.getByRole('button', { name: /^Undo/ }).click()
+    await expect(page.getByTestId('bonus-badge')).toHaveCount(0)
+    await page.getByRole('button', { name: 'FOUL', exact: true }).click()
+    await expect(page.getByTestId('bonus-badge')).toBeVisible()
+
+    // Home scores 27 -> Q2, team fouls reset, Q1 history kept
+    await page.getByRole('button', { name: /Tunde/ }).click()
+    for (let i = 0; i < 9; i++) await page.getByRole('button', { name: '+3', exact: true }).click()
+    await expect(page.getByTestId('home-score')).toHaveText('27')
+    await expect(page.getByTestId('period-badge')).toHaveText('Q2 · 26–50')
+    await expect(page.getByTestId('team-fouls')).toHaveText('Fouls H 0 · A 0')
+    await expect(page.getByTestId('bonus-badge')).toHaveCount(0)
+    const history = page.getByTestId('foul-history')
+    await expect(history).toContainText('5(Bonus)')
+
+    // Undo back across the boundary -> Q1 restored
+    await page.getByRole('button', { name: /^Undo/ }).click()
+    await expect(page.getByTestId('period-badge')).toHaveText('Q1 · 0–25')
+    await expect(page.getByTestId('bonus-badge')).toBeVisible()
+
+    // Early end before target
+    await page.getByRole('button', { name: /End game/ }).click()
+    await expect(page.getByRole('button', { name: /Final · Resume/ })).toBeVisible()
+  })
+
+  test('8. Phase 5: scheduled game with explicit Start Game', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Skip' }).click()
+    await page.getByText(/Game format/).click()
+    await page.getByRole('radio', { name: '21', exact: true }).click()
+    await page.getByLabel(/Set up now, start later/).check()
+    await page.getByLabel('Game title').fill('Later Tip-off')
+    await page.getByRole('button', { name: /Create game/ }).click()
+    await expect(page.getByTestId('scheduled-banner')).toBeVisible()
+    await expect(page.getByTestId('target-badge')).toHaveText('To 21')
+    await page.getByTestId('scheduled-banner').getByRole('button', { name: 'Start Game' }).click()
+    await expect(page.getByTestId('scheduled-banner')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /End game/ })).toBeVisible()
+  })
+
+  test('9. Phase 5: profile height cm <-> ft/in and offline feedback form', async ({ page }) => {
+    await page.goto('/profile')
+    await page.getByLabel('cm', { exact: true }).fill('185')
+    await expect(page.getByLabel('ft', { exact: true })).toHaveValue('6')
+    await expect(page.getByLabel('in', { exact: true })).toHaveValue('1')
+    await page.getByLabel('ft', { exact: true }).fill('5')
+    await page.getByLabel('in', { exact: true }).fill('7')
+    await expect(page.getByLabel('cm', { exact: true })).toHaveValue('170')
+    await page.getByRole('button', { name: 'Save profile' }).click()
+    await expect(page.getByText(/Profile saved/)).toBeVisible()
+    await page.reload()
+    await expect(page.getByLabel('cm', { exact: true })).toHaveValue('170')
+
+    const fb = page.getByTestId('feedback-form')
+    await fb.getByRole('radio', { name: 'Feature request' }).click()
+    await fb.getByLabel('Feedback message').fill('Please add a shot chart')
+    await fb.getByRole('button', { name: 'Send feedback' }).click()
+    await expect(fb.getByRole('status')).toContainText('Feedback saved')
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    expect(overflow).toBe(false)
+  })
 })

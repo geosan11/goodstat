@@ -6,6 +6,8 @@ export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
 export type TeamRole = 'owner' | 'member'
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
 export type GameStatus = 'scheduled' | 'live' | 'completed'
+export type PeriodFormat = 'quarters' | 'halves'
+export type FeedbackCategory = 'experience' | 'feature_request' | 'bug'
 export type Side = 'home' | 'away'
 
 export type EventType =
@@ -86,6 +88,12 @@ export interface Game {
   status: GameStatus
   home_score: number
   away_score: number
+  /** Phase 5: score a side must reach (default 100). Missing on pre-Phase 5 local rows. */
+  target_score?: number
+  /** Phase 5: 'quarters' (4) or 'halves' (2). */
+  period_format?: PeriodFormat
+  /** Phase 5: collective team fouls in a period that put the other side in the bonus. */
+  team_foul_limit?: number
   created_at: string
   updated_at: string
 }
@@ -110,6 +118,8 @@ export interface GameEvent {
   recorded_by: string
   event_type: EventType
   period: number | null
+  /** Phase 5: derived period (1-4 quarters, 1-2 halves) at the time of logging. */
+  period_number?: number
   occurred_at: string
   voided: boolean
   created_at: string
@@ -136,12 +146,22 @@ export interface AnalyticsEventEntry {
   client_ts: string
 }
 
+export interface FeedbackEntry {
+  id: string
+  user_id: string | null
+  device_id: string | null
+  category: FeedbackCategory
+  message: string
+  page_context: string | null
+  created_at: string
+}
+
 /** Local-only marker for rows written on this device and not yet pushed. */
 export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {

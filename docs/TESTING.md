@@ -30,7 +30,7 @@ Run with:
 npm run test:sql
 ```
 
-`scripts/sql-test.mjs` applies `0001_initial_schema.sql`, `0002_phase2_billing_and_team_remove.sql`, `0003_phase3_observability.sql`, and `0004_phase4_beta_metrics.sql` twice each (verifying idempotency) against an in-memory Postgres (PGlite) instance with a stubbed Supabase `auth` schema. It verifies:
+`scripts/sql-test.mjs` applies `0001_initial_schema.sql`, `0002_phase2_billing_and_team_remove.sql`, `0003_phase3_observability.sql`, `0004_phase4_beta_metrics.sql`, and `0005_phase5_game_structure_fouls_feedback.sql` twice each (verifying idempotency) against an in-memory Postgres (PGlite) instance with a stubbed Supabase `auth` schema. It verifies:
 - Strict owner-only team invites and member removal (no join codes, no self-insert into `team_members`, no owner self-removal).
 - Billing column self-escalation protection (authenticated users blocked; `service_role` allowed).
 - `error_logs` and `analytics_events` insert-only own-row RLS policies.
@@ -59,3 +59,9 @@ Covered journeys:
 - Add unit tests beside the module as `*.test.ts` / `*.test.tsx` (Vitest picks up `src/**/*.test.{ts,tsx}` and `api/**/*.test.ts`).
 - Add new SQL migrations to the `migrations` array in `scripts/sql-test.mjs` with RLS assertions for every new table/policy.
 - Add new user flows in `e2e/*.spec.ts`.
+
+## Phase 5 tests
+
+- `src/lib/phase5.test.ts` (Vitest): target-score and period bands (100 quarters/halves, other targets), automatic period progression, team foul rollup by side and period, quarter reset with kept history, 5-foul bonus (and custom limit), Undo across a period boundary, Dexie `period_number` tagging, scheduled Start Game and early End Game, offline feedback queueing and batched push with the signed-in user id, cm <-> ft/in conversion, and avatar helpers.
+- `e2e/critical-paths.spec.ts` tests 7–9 (Playwright, desktop + Android 360x800): game format picker and bands, period badge, foul rollup/bonus/history/Undo, early End Game, scheduled game with explicit Start Game, profile height two-way sync persisted across reload, and the feedback form.
+- `scripts/sql-test.mjs`: migration 0005 columns/defaults/checks, `period_number` range, and `feedback` RLS (own-row insert, no spoofing, zero anon access, no client reads/updates/deletes), plus re-applying 0001–0005 on a populated database.

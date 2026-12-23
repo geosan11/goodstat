@@ -1,7 +1,11 @@
 import Dexie, { type EntityTable } from 'dexie'
 import { teamPoints } from '../lib/stats'
+import {
+  DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
+  normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore, periodForLeadingScore,
+} from '../lib/periods'
 import type {
-  AnalyticsEventEntry, ErrorLogEntry, Game, GameEvent, GamePlayer, GameStatus,
+  AnalyticsEventEntry, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
 
@@ -12,6 +16,7 @@ export type LocalTeamInvite = TeamInvite & LocalFlags
 export type LocalGame = Game & LocalFlags
 export type LocalGamePlayer = GamePlayer & LocalFlags
 export type LocalGameEvent = GameEvent & LocalFlags
+export type LocalFeedback = FeedbackEntry & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -27,6 +32,7 @@ export class GoodstatDB extends Dexie {
   sync_meta!: EntityTable<SyncMeta, 'key'>
   error_logs!: EntityTable<ErrorLogEntry, 'id'>
   analytics_events!: EntityTable<AnalyticsEventEntry, 'id'>
+  feedback_entries!: EntityTable<LocalFeedback, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -44,6 +50,9 @@ export class GoodstatDB extends Dexie {
     this.version(2).stores({
       error_logs: 'id, created_at',
       analytics_events: 'id, event_name, client_ts',
+    })
+    this.version(3).stores({
+      feedback_entries: 'id, created_at, _dirty',
     })
   }
 }
@@ -134,12 +143,15 @@ export async function revokeTeamInviteLocal(inviteId: string) {
 }
 
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
     title: input.title?.trim() || null, court_name: input.court_name?.trim() || null,
     played_at: ts, status: input.status ?? 'live', home_score: 0, away_score: 0,
+    target_score: normalizeTargetScore(input.target_score ?? DEFAULT_TARGET_SCORE),
+    period_format: normalizePeriodFormat(input.period_format ?? DEFAULT_PERIOD_FORMAT),
+    team_foul_limit: normalizeFoulLimit(input.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT),
     created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -184,7 +196,9 @@ export async function recordEventLocal(input: { game_id: string; game_player_id:
     recorded_by: input.recorded_by, event_type: input.event_type, period: input.period ?? null,
     occurred_at: ts, voided: false, created_at: ts, updated_at: ts, _dirty: 1,
   }
-  await db.transaction('rw', db.game_events, db.sync_queue, async () => {
+  await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    ev.period_number = input.period ?? await periodBeforeEventInTx(input.game_id)
+    ev.period = ev.period ?? ev.period_number
     await db.game_events.add(ev)
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
   })
@@ -209,6 +223,8 @@ export async function recordEventAndUpdateScoreLocal(input: {
     occurred_at: ts, voided: false, created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    ev.period_number = await periodBeforeEventInTx(input.game_id)
+    ev.period = ev.period_number
     await db.game_events.add(ev)
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
     await recomputeGameScoreInTx(input.game_id, true)
@@ -256,6 +272,22 @@ export async function voidLatestGameEventLocal(gameId: string): Promise<LocalGam
   return voided
 }
 
+/** Period in effect for a new event: based on the leading score before it is applied. */
+async function periodBeforeEventInTx(gameId: string): Promise<number> {
+  const game = await db.games.get(gameId)
+  if (!game) return 1
+  const players = await db.game_players.where('game_id').equals(gameId).toArray()
+  const events = await db.game_events.where('game_id').equals(gameId).toArray()
+  const homeIds = new Set(players.filter((p) => p.side === 'home').map((p) => p.id))
+  const awayIds = new Set(players.filter((p) => p.side === 'away').map((p) => p.id))
+  const leading = Math.max(teamPoints(events, homeIds), teamPoints(events, awayIds))
+  return periodForLeadingScore(
+    leading,
+    normalizeTargetScore(game.target_score ?? DEFAULT_TARGET_SCORE),
+    normalizePeriodFormat(game.period_format ?? DEFAULT_PERIOD_FORMAT),
+  )
+}
+
 async function recomputeGameScoreInTx(gameId: string, activateIfScheduled: boolean) {
   const game = await db.games.get(gameId)
   if (!game) return
@@ -284,7 +316,7 @@ async function recomputeGameScoreInTx(gameId: string, activateIfScheduled: boole
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -294,6 +326,7 @@ export async function clearLocalUserData() {
         db.games.clear(),
         db.game_players.clear(),
         db.game_events.clear(),
+        db.feedback_entries.clear(),
         db.sync_queue.clear(),
         db.sync_meta.clear(),
       ])
@@ -323,4 +356,36 @@ export async function getLocalUserId(authUserId: string | null): Promise<string>
   const id = newId()
   await setMeta('local_user_id', id)
   return id
+}
+
+export const FEEDBACK_MAX_LENGTH = 2000
+
+/**
+ * Offline-first feedback: stored locally in Dexie and queued for the batched
+ * incremental sync outbox (public.feedback, insert-only). No polling.
+ */
+export async function saveFeedbackLocal(input: {
+  user_id: string | null
+  device_id: string | null
+  category: FeedbackEntry['category']
+  message: string
+  page_context?: string | null
+}): Promise<LocalFeedback> {
+  const message = input.message.trim().slice(0, FEEDBACK_MAX_LENGTH)
+  if (!message) throw new Error('Feedback message is empty')
+  const row: LocalFeedback = {
+    id: newId(),
+    user_id: input.user_id,
+    device_id: input.device_id,
+    category: input.category,
+    message,
+    page_context: input.page_context?.slice(0, 200) ?? null,
+    created_at: nowIso(),
+    _dirty: 1,
+  }
+  await db.transaction('rw', db.feedback_entries, db.sync_queue, async () => {
+    await db.feedback_entries.add(row)
+    await enqueue('feedback', 'upsert', row.id, stripLocal(row))
+  })
+  return row
 }

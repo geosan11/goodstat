@@ -15,6 +15,10 @@ import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import type { EventType, Side } from '../lib/types'
+import {
+  DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
+  computeGameFlow, formatPeriodBadge, normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore,
+} from '../lib/periods'
 
 const SCORE_ACTIONS: { label: string; type: EventType }[] = [
   { label: '+1', type: 'ft_made' },
@@ -68,6 +72,14 @@ export function GameLogPage() {
   const homeScore = useMemo(() => teamPoints(activeEvents, homeIds), [activeEvents, homeIds])
   const awayScore = useMemo(() => teamPoints(activeEvents, awayIds), [activeEvents, awayIds])
 
+  const targetScore = normalizeTargetScore(game?.target_score ?? DEFAULT_TARGET_SCORE)
+  const periodFormat = normalizePeriodFormat(game?.period_format ?? DEFAULT_PERIOD_FORMAT)
+  const foulLimit = normalizeFoulLimit(game?.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT)
+  const flow = useMemo(
+    () => computeGameFlow(events, players, { targetScore, periodFormat, teamFoulLimit: foulLimit }),
+    [events, players, targetScore, periodFormat, foulLimit],
+  )
+
   const playerNameById = useMemo(() => {
     const map = new Map<string, string>()
     for (const p of players) map.set(p.id, p.guest_name ?? 'Player')
@@ -108,9 +120,16 @@ export function GameLogPage() {
     await voidLatestGameEventLocal(gameId)
   }
 
-  async function toggleStatus() {
-    if (!gameId || !game) return
-    const next = game.status === 'live' ? 'completed' : 'live'
+  async function startGame() {
+    if (!gameId || !game || game.status === 'live') return
+    const wasScheduled = game.status === 'scheduled'
+    await updateGameLocal(gameId, { status: 'live' })
+    if (wasScheduled) void trackEvent('game_started', { game_id: gameId, is_team_game: Boolean(game.team_id), explicit_start: true })
+  }
+
+  async function endGame() {
+    if (!gameId || !game || game.status === 'completed') return
+    const next = 'completed'
     await updateGameLocal(gameId, { status: next, home_score: homeScore, away_score: awayScore })
     if (next === 'completed') {
       void trackEvent('game_completed', { game_id: gameId, home_score: homeScore, away_score: awayScore, events: activeEvents.length })
@@ -132,24 +151,44 @@ export function GameLogPage() {
     )
   }
 
-  const isLive = game.status === 'live'
+  const isScheduled = game.status === 'scheduled'
   const recent = activeEvents.slice(-5).reverse()
 
   return (
     <section className="space-y-4">
       <div className="flex items-center justify-between gap-2">
         <Link to="/" className="inline-flex min-h-11 items-center text-sm font-bold underline">← Games</Link>
-        <button
-          type="button"
-          onClick={() => void toggleStatus()}
-          className={'min-h-11 rounded-full border px-3.5 py-1.5 text-xs font-bold ' + (isLive ? 'border-live text-live' : 'border-line text-fg')}
-        >
-          {isLive ? '● Live · End game' : game.status === 'completed' ? 'Final · Resume' : 'Start live'}
-        </button>
+        {game.status === 'live' ? (
+          <button
+            type="button"
+            onClick={() => void endGame()}
+            className="min-h-11 rounded-full border border-live px-3.5 py-1.5 text-xs font-bold text-live"
+          >
+            ● Live · End game
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => void startGame()}
+            className="btn min-h-11 rounded-full px-4 py-1.5 text-xs font-black"
+          >
+            {game.status === 'completed' ? 'Final · Resume' : 'Start Game'}
+          </button>
+        )}
       </div>
 
+      {isScheduled && (
+        <div className="card flex items-center justify-between gap-3 border-fg/30" data-testid="scheduled-banner">
+          <p className="text-sm font-bold">Ready to play. Tap Start Game at tip-off.</p>
+          <button type="button" className="btn min-h-11 shrink-0 px-4 text-sm font-black" onClick={() => void startGame()}>
+            Start Game
+          </button>
+        </div>
+      )}
+
       {/* Scoreboard */}
-      <div className="card flex items-center justify-between gap-2">
+      <div className="card space-y-2">
+      <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="truncate text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
           <p className="truncate text-xs text-muted">
@@ -167,6 +206,30 @@ export function GameLogPage() {
             <span className="text-2xl font-black" data-testid="away-score">{awayScore}</span>
           </div>
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black" data-testid="period-status">
+        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="period-badge">
+          {formatPeriodBadge(flow.currentPeriod, targetScore, periodFormat)}
+        </span>
+        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="target-badge">To {targetScore}</span>
+        <span className="rounded-full bg-surface px-2.5 py-1 tabular-nums" data-testid="team-fouls">
+          Fouls H {flow.currentFouls.home} · A {flow.currentFouls.away}
+        </span>
+        {flow.targetReached && game.status !== 'completed' && (
+          <span className="rounded-full bg-surface px-2.5 py-1 text-ok">Target reached · End game when ready</span>
+        )}
+      </div>
+      {(flow.currentBonus.home || flow.currentBonus.away) && game.status !== 'completed' && (
+        <div role="status" data-testid="bonus-badge"
+          className="rounded-xl border-2 border-warn bg-warn/10 px-3 py-2 text-center text-sm font-black text-warn">
+          BONUS · Free Throws
+          <span className="block text-[11px] font-bold">
+            {[flow.currentBonus.home ? 'Away shoots (Home ' + flow.currentFouls.home + ' fouls)' : null,
+              flow.currentBonus.away ? 'Home shoots (Away ' + flow.currentFouls.away + ' fouls)' : null].filter(Boolean).join(' · ')}
+            {' · limit ' + foulLimit}
+          </span>
+        </div>
+      )}
       </div>
 
       {/* Quick-Log Court Tap Targets */}
@@ -305,6 +368,8 @@ export function GameLogPage() {
         events={events}
         activePlayerId={activePlayerId}
         onSelectPlayer={setSelectedPlayerId}
+        fouls={flow.fouls}
+        currentPeriod={flow.currentPeriod}
       />
 
       {/* Recent Play-by-Play */}

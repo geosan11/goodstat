@@ -14,7 +14,7 @@ const tabs = [
 export function Layout() {
   const { configured, user } = useAuth()
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-hidden bg-bg text-fg">
+    <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">
         <NavLink to="/" className="text-lg font-black tracking-tight">goodstat</NavLink>
         <div className="flex items-center gap-2">

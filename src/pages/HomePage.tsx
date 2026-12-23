@@ -7,6 +7,11 @@ import { canCreateGame, FREE_GAME_LIMIT, partitionGameHistory } from '../lib/pla
 import { trackEvent } from '../lib/analytics'
 import { UpgradeCard } from '../components/UpgradeCard'
 import { OnboardingFlow } from '../components/OnboardingFlow'
+import {
+  DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, MAX_TARGET_SCORE, TARGET_PRESETS,
+  formatPeriodBadge, periodCount,
+} from '../lib/periods'
+import type { PeriodFormat } from '../lib/types'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -21,6 +26,14 @@ export function HomePage() {
   const [title, setTitle] = useState('')
   const [court, setCourt] = useState('')
   const [selectedTeamId, setSelectedTeamId] = useState('')
+  const [targetChoice, setTargetChoice] = useState<string>(String(DEFAULT_TARGET_SCORE))
+  const [customTarget, setCustomTarget] = useState('')
+  const [periodFormat, setPeriodFormat] = useState<PeriodFormat>(DEFAULT_PERIOD_FORMAT)
+  const [startLater, setStartLater] = useState(false)
+  const [formErr, setFormErr] = useState<string | null>(null)
+
+  const targetScore = targetChoice === 'custom' ? Math.round(Number(customTarget)) : Number(targetChoice)
+  const targetValid = Number.isFinite(targetScore) && targetScore > 0 && targetScore <= MAX_TARGET_SCORE
 
   const allowedToCreate = canCreateGame(games.length, profile)
   const { visible, lockedCount } = partitionGameHistory(games, profile)
@@ -29,6 +42,8 @@ export function HomePage() {
   async function addGame(e: FormEvent) {
     e.preventDefault()
     if (!allowedToCreate) return
+    if (!targetValid) { setFormErr('Enter a target score between 1 and ' + MAX_TARGET_SCORE + '.'); return }
+    setFormErr(null)
     const actor = await getLocalUserId(user?.id ?? null)
     const teamId = selectedTeamId || null
     const game = await createGameLocal({
@@ -36,9 +51,11 @@ export function HomePage() {
       team_id: teamId,
       title: title || (teamId ? (teamNameById.get(teamId) ?? 'Team game') : 'Pickup game'),
       court_name: court,
-      status: 'live',
+      status: startLater ? 'scheduled' : 'live',
+      target_score: targetScore,
+      period_format: periodFormat,
     })
-    void trackEvent('game_started', { game_id: game.id, is_team_game: Boolean(teamId) })
+    if (!startLater) void trackEvent('game_started', { game_id: game.id, is_team_game: Boolean(teamId) })
     setTitle('')
     setCourt('')
     setSelectedTeamId('')
@@ -80,7 +97,58 @@ export function HomePage() {
           </label>
           <input className="input min-h-11" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
           <input className="input min-h-11" placeholder="Court (optional)" value={court} onChange={(e) => setCourt(e.target.value)} aria-label="Court name" />
-          <button className="btn min-h-11 w-full" type="submit">Start game & open Quick-Log</button>
+          <details className="rounded-xl border border-line px-3 py-1" data-testid="game-format-options">
+            <summary className="flex min-h-11 cursor-pointer items-center text-xs font-bold text-muted">
+              Game format · To {targetValid ? targetScore : '…'} · {periodFormat === 'halves' ? 'Halves' : 'Quarters'}{startLater ? ' · Start later' : ''}
+            </summary>
+            <div className="space-y-3 pb-2 pt-1">
+              <div role="radiogroup" aria-label="Target score" className="space-y-1">
+                <span className="block text-xs font-bold text-muted">Play to</span>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {TARGET_PRESETS.map((t) => (
+                    <button key={t} type="button" role="radio" aria-checked={targetChoice === String(t)}
+                      onClick={() => setTargetChoice(String(t))}
+                      className={'min-h-11 rounded-xl border text-sm font-black ' + (targetChoice === String(t) ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                      {t}
+                    </button>
+                  ))}
+                  <button type="button" role="radio" aria-checked={targetChoice === 'custom'}
+                    onClick={() => setTargetChoice('custom')}
+                    className={'min-h-11 rounded-xl border text-xs font-black ' + (targetChoice === 'custom' ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                    Custom
+                  </button>
+                </div>
+                {targetChoice === 'custom' && (
+                  <input className="input min-h-11" type="number" inputMode="numeric" min={1} max={MAX_TARGET_SCORE}
+                    aria-label="Custom target score" placeholder="Custom target (e.g. 30)"
+                    value={customTarget} onChange={(e) => setCustomTarget(e.target.value)} />
+                )}
+              </div>
+              <div role="radiogroup" aria-label="Period format" className="space-y-1">
+                <span className="block text-xs font-bold text-muted">Periods</span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(['quarters', 'halves'] as PeriodFormat[]).map((f) => (
+                    <button key={f} type="button" role="radio" aria-checked={periodFormat === f}
+                      onClick={() => setPeriodFormat(f)}
+                      className={'min-h-11 rounded-xl border px-2 text-xs font-bold ' + (periodFormat === f ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                      {f === 'halves' ? 'Halves (2)' : 'Quarters (4)'}
+                    </button>
+                  ))}
+                </div>
+                {targetValid && (
+                  <p className="text-[11px] text-muted" data-testid="period-bands-preview">
+                    {Array.from({ length: periodCount(periodFormat) }, (_, i) => formatPeriodBadge(i + 1, targetScore, periodFormat)).join(' · ')}
+                  </p>
+                )}
+              </div>
+              <label className="flex min-h-11 items-center gap-2 text-xs font-bold text-muted">
+                <input type="checkbox" className="h-5 w-5" checked={startLater} onChange={(e) => setStartLater(e.target.checked)} />
+                Set up now, start later (shows a Start Game button on court)
+              </label>
+            </div>
+          </details>
+          {formErr && <p role="alert" className="text-xs text-live">{formErr}</p>}
+          <button className="btn min-h-11 w-full" type="submit">{startLater ? 'Create game (start later)' : 'Start game & open Quick-Log'}</button>
           <p className="text-xs text-muted">Saved on this device first, then synced in batches when you are online and signed in.</p>
         </form>
       ) : (

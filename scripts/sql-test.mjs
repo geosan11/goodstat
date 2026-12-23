@@ -38,6 +38,7 @@ const migrations = [
   'supabase/migrations/0002_phase2_billing_and_team_remove.sql',
   'supabase/migrations/0003_phase3_observability.sql',
   'supabase/migrations/0004_phase4_beta_metrics.sql',
+  'supabase/migrations/0005_phase5_game_structure_fouls_feedback.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -45,7 +46,7 @@ for (const m of migrations) {
   await db.exec(sql)
 }
 await db.exec('grant all on all tables in schema public to service_role')
-ok(true, 'migrations 0001 + 0002 + 0003 + 0004 apply twice each (idempotent)')
+ok(true, 'migrations 0001 + 0002 + 0003 + 0004 + 0005 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
@@ -280,6 +281,64 @@ const sr = res[4][0]
 ok(Number(sr.succeeded) === 9 && Number(sr.failed) === 1 && Number(sr.sync_reliability_pct) === 90, 'Sync Reliability query: ' + JSON.stringify(sr))
 ok(res[6].some((x) => x.area === 'sync' && Number(x.errors) === 1), 'error_logs by source/area query: ' + JSON.stringify(res[6]))
 ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) === 1, 'sync failure reasons query: ' + JSON.stringify(res[5]))
+
+
+// ---- Phase 5: game structure, period_number, feedback RLS ----
+{
+  const cols = await db.query("select table_name, column_name, column_default, is_nullable from information_schema.columns where table_schema = 'public' and ((table_name = 'games' and column_name in ('target_score','period_format','team_foul_limit')) or (table_name = 'game_events' and column_name = 'period_number')) order by table_name, column_name")
+  ok(cols.rows.length === 4, 'phase 5 columns exist: ' + JSON.stringify(cols.rows.map((c) => c.table_name + '.' + c.column_name)))
+
+  let g = await as('authenticated', ids.bob, () => db.query("insert into public.games (created_by, title) values ($1, 'Phase 5 defaults') returning id, target_score, period_format, team_foul_limit", [ids.bob]))
+  const g5 = rows(g)[0]
+  ok(!g.error && g5.target_score === 100 && g5.period_format === 'quarters' && g5.team_foul_limit === 5, 'games default to target 100, quarters, foul limit 5 ' + (g.error || ''))
+  g = await as('authenticated', ids.bob, () => db.query("update public.games set target_score = 21, period_format = 'halves', team_foul_limit = 4 where id = $1 returning target_score, period_format", [g5.id]))
+  ok(!g.error && rows(g)[0]?.period_format === 'halves', 'creator can set target 21 and halves ' + (g.error || ''))
+  for (const [sql, label] of [
+    ["update public.games set target_score = 0 where id = $1", 'target_score must be > 0'],
+    ["update public.games set period_format = 'thirds' where id = $1", 'period_format limited to quarters/halves'],
+    ["update public.games set team_foul_limit = 0 where id = $1", 'team_foul_limit must be > 0'],
+  ]) {
+    const bad = await as('authenticated', ids.bob, () => db.query(sql, [g5.id]))
+    ok(!!bad.error, label)
+  }
+  const gp5 = await db.query("insert into public.game_players (game_id, guest_name, side) values ($1, 'Guest', 'home') returning id", [g5.id])
+  let ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type) values (gen_random_uuid(), $1, $2, $3, 'pf') returning period_number", [g5.id, gp5.rows[0].id, ids.bob]))
+  ok(!ev5.error && rows(ev5)[0]?.period_number === 1, 'game_events.period_number defaults to 1 ' + (ev5.error || ''))
+  ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'pf', 3) returning period_number", [g5.id, gp5.rows[0].id, ids.bob]))
+  ok(!ev5.error && rows(ev5)[0]?.period_number === 3, 'game_events.period_number accepts 3 ' + (ev5.error || ''))
+  ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'pf', 5)", [g5.id, gp5.rows[0].id, ids.bob]))
+  ok(!!ev5.error, 'game_events.period_number rejects values outside 1-4')
+
+  let f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, device_id, category, message, page_context) values ($1, 'dev-a', 'feature_request', 'Add shot chart', '/profile')", [ids.alice]))
+  ok(!f.error, 'authenticated user inserts own feedback ' + (f.error || ''))
+  f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, category, message) values ($1, 'bug', 'spoof')", [ids.bob]))
+  ok(!!f.error, 'cannot insert feedback as another user')
+  f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, category, message) values (null, 'bug', 'no owner')"))
+  ok(!!f.error, 'cannot insert feedback with null user_id')
+  f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, category, message) values ($1, 'spam', 'bad category')", [ids.alice]))
+  ok(!!f.error, 'feedback category is constrained')
+  f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, category, message) values ($1, 'bug', '')", [ids.alice]))
+  ok(!!f.error, 'feedback message cannot be empty')
+  f = await as('anon', null, () => db.query("insert into public.feedback (device_id, category, message) values ('dev-x', 'bug', 'anon')"))
+  ok(!!f.error, 'anon cannot insert feedback')
+  f = await as('anon', null, () => db.query('select * from public.feedback'))
+  ok(!!f.error || rows(f).length === 0, 'anon cannot read feedback')
+  f = await as('authenticated', ids.bob, () => db.query('select * from public.feedback'))
+  ok(!!f.error || rows(f).length === 0, 'authenticated clients cannot read feedback')
+  f = await as('authenticated', ids.alice, () => db.query("update public.feedback set message = 'edited'"))
+  ok(!!f.error, 'authenticated clients cannot update feedback')
+  f = await as('authenticated', ids.alice, () => db.query('delete from public.feedback'))
+  ok(!!f.error, 'authenticated clients cannot delete feedback')
+  f = await db.query("select count(*)::int n from public.feedback")
+  ok(f.rows[0].n === 1, 'exactly one feedback row stored')
+
+  const secdef = await db.query("select p.proname from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.prosecdef and has_function_privilege('anon', p.oid, 'execute')")
+  ok(secdef.rows.length === 0, 'zero anon-callable SECURITY DEFINER functions after 0005')
+
+  for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
+  f = await db.query("select count(*)::int n from public.feedback")
+  ok(f.rows[0].n === 1, 'migrations 0001-0005 re-apply cleanly on a populated database')
+}
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)
