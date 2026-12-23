@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
+import { isSupabaseConfigured } from './lib/supabase'
 import { createGameLocal, createTeamLocal, db } from './db/dexie'
 
 beforeEach(async () => {
@@ -13,7 +14,9 @@ beforeEach(async () => {
 describe('app shell & Phase 2 flows (local preview)', () => {
   it('shows the local preview banner and navigation', async () => {
     render(<App />)
-    expect(await screen.findByText(/Local preview/)).toBeInTheDocument()
+    // Only shown when this build has no Supabase env (a local .env may configure it).
+    if (!isSupabaseConfigured) expect(await screen.findByText(/Local preview/)).toBeInTheDocument()
+    else expect(screen.queryByText(/Local preview/)).not.toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Games' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Teams' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument()

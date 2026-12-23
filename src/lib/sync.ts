@@ -27,7 +27,7 @@ export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'te
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
-  voidEvents?(clientIds: string[]): Promise<void>
+  voidEvents?(clientIds: string[], audits?: Record<string, unknown>[]): Promise<void>
   rpc(fn: string, args: Record<string, unknown>): Promise<void>
   remove(table: SyncTable, ids: string[], payloads?: Record<string, unknown>[]): Promise<void>
   /** Rows with updated_at strictly greater than `since`, ascending, at most `limit`. */
@@ -44,9 +44,25 @@ export function supabaseRemote(): Remote | null {
       const { error } = await sb.from(table).upsert(rows, { onConflict, ignoreDuplicates: table === 'game_events' || table === 'feedback' })
       if (error) throw new Error(error.message)
     },
-    async voidEvents(clientIds) {
-      const { error } = await sb.from('game_events').update({ voided: true }).in('client_id', clientIds)
-      if (error) throw new Error(error.message)
+    async voidEvents(clientIds, audits) {
+      // Plain Undo keeps the original single update. Corrections / audited voids carry
+      // void_reason, voided_at, voided_by (columns from migration 0007), updated per row.
+      const audited = (audits ?? []).filter((a) => a.void_reason)
+      if (audited.length === 0) {
+        const { error } = await sb.from('game_events').update({ voided: true }).in('client_id', clientIds)
+        if (error) throw new Error(error.message)
+        return
+      }
+      for (const a of audits ?? []) {
+        const patch: Record<string, unknown> = { voided: true }
+        if (a.void_reason) {
+          patch.void_reason = a.void_reason
+          patch.voided_at = a.voided_at ?? null
+          if (a.voided_by) patch.voided_by = a.voided_by
+        }
+        const { error } = await sb.from('game_events').update(patch).eq('client_id', String(a.client_id))
+        if (error) throw new Error(error.message)
+      }
     },
     async rpc(fn, args) {
       const { error } = await sb.rpc(fn, args)
@@ -155,7 +171,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
             await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId })) : rows, conflictKey(table))
           } else if (op === 'void') {
             const clientIds = batch.map((b) => String(b.payload.client_id))
-            if (remote.voidEvents) await remote.voidEvents(clientIds)
+            if (remote.voidEvents) await remote.voidEvents(clientIds, batch.map((b) => b.payload))
           } else {
             await remote.remove(table, batch.map((b) => b.record_id), batch.map((b) => b.payload))
           }

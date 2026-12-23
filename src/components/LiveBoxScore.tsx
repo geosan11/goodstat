@@ -14,10 +14,11 @@ interface LiveBoxScoreProps {
   teamStats?: PeriodTeamStats[]
   teamTotals?: { home: TeamStatLine; away: TeamStatLine }
   homeLabel?: string
+  periodDurations?: number[]
   awayLabel?: string
 }
 
-export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away' }: LiveBoxScoreProps) {
+export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations }: LiveBoxScoreProps) {
   const scores = boxScores(events, players.map((p) => p.id))
   const rows = players.map((p) => ({
     player: p,
@@ -116,6 +117,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
           currentPeriod={currentPeriod ?? 1}
           homeLabel={homeLabel}
           awayLabel={awayLabel}
+          periodDurations={periodDurations}
         />
       )}
     </div>

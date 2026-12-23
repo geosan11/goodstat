@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { TEAM_STAT_ROWS, type PeriodFouls, type PeriodTeamStats, type TeamStatLine } from '../lib/periods'
+import { formatElapsed } from '../lib/clock'
 import type { Side } from '../lib/types'
 
 const short = (label: string) => (label.length > 9 ? label.slice(0, 8) + '…' : label)
@@ -55,7 +56,10 @@ export function TeamStatsByPeriod({
   currentPeriod,
   homeLabel,
   awayLabel,
+  periodDurations,
 }: {
+  /** Recorded elapsed seconds per period (index 0 = period 1), both period modes. */
+  periodDurations?: number[]
   teamStats: PeriodTeamStats[]
   teamTotals: { home: TeamStatLine; away: TeamStatLine }
   fouls: PeriodFouls[]
@@ -116,6 +120,16 @@ export function TeamStatsByPeriod({
               </tr>
             </thead>
             <tbody>
+              {periodDurations && (
+                <tr className="border-t border-line" data-stat-row="time" data-testid="period-duration-row">
+                  <td className="sticky left-0 bg-bg py-1 pr-2 text-left font-bold">TIME</td>
+                  {columns.map((c) => (
+                    <td key={c.key + 'time'} colSpan={2} className="px-1.5 py-1 font-bold" data-period={c.period ?? 'game'}>
+                      {formatElapsed(c.period ? (periodDurations[c.period - 1] ?? 0) : periodDurations.reduce((a, b) => a + b, 0))}
+                    </td>
+                  ))}
+                </tr>
+              )}
               {TEAM_STAT_ROWS.map((row) => (
                 <tr key={row.key} className="border-t border-line" data-stat-row={row.key}>
                   <td className={'sticky left-0 bg-bg py-1 pr-2 text-left ' + (row.key === 'pts' ? 'font-black' : 'font-bold')}>{row.label}</td>

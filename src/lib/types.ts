@@ -7,8 +7,11 @@ export type TeamRole = 'owner' | 'member'
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
 export type GameStatus = 'scheduled' | 'live' | 'completed'
 export type PeriodFormat = 'quarters' | 'halves'
+/** Period advance rule: by point thresholds ('points') or purely by the clock ('time'). */
+export type PeriodMode = 'points' | 'time'
 export type FeedbackCategory = 'experience' | 'feature_request' | 'bug'
 export type Side = 'home' | 'away'
+export type VoidReason = 'undo' | 'correction'
 
 export type EventType =
   | 'fg2_made' | 'fg2_miss' | 'fg3_made' | 'fg3_miss' | 'ft_made' | 'ft_miss'
@@ -97,6 +100,17 @@ export interface Game {
   /** Optional side labels for demos, e.g. "Younger Guys" / "Veterans". */
   home_label?: string | null
   away_label?: string | null
+  /** 'points' (default) = periods by score thresholds; 'time' = periods by the clock only. */
+  period_mode?: PeriodMode
+  /** Time mode: configured length of one period in seconds. */
+  period_duration_seconds?: number | null
+  /** Settled elapsed seconds per period (index 0 = period 1), both modes. */
+  period_elapsed_seconds?: number[]
+  /** Period the clock is currently attributing time to (time mode: the current period). */
+  clock_period?: number
+  clock_running?: boolean
+  /** When the current running segment started (ISO); null while paused. */
+  clock_anchor_at?: string | null
   created_at: string
   updated_at: string
 }
@@ -127,6 +141,11 @@ export interface GameEvent {
   period: number | null
   /** Phase 5: derived period (1-4 quarters, 1-2 halves) at the time of logging. */
   period_number?: number
+  /** Audit trail: why the event was voided ('undo' = latest action, 'correction' = Minus flow). */
+  void_reason?: VoidReason | null
+  voided_at?: string | null
+  /** Who voided it (record-keeper user id). */
+  voided_by?: string | null
   occurred_at: string
   voided: boolean
   created_at: string

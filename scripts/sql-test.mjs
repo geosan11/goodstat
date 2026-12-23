@@ -40,6 +40,7 @@ const migrations = [
   'supabase/migrations/0004_phase4_beta_metrics.sql',
   'supabase/migrations/0005_phase5_game_structure_fouls_feedback.sql',
   'supabase/migrations/0006_phase5_lineups_and_subs.sql',
+  'supabase/migrations/0007_phase5_period_modes_and_timers.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -47,7 +48,7 @@ for (const m of migrations) {
   await db.exec(sql)
 }
 await db.exec('grant all on all tables in schema public to service_role')
-ok(true, 'migrations 0001 + 0002 + 0003 + 0004 + 0005 + 0006 apply twice each (idempotent)')
+ok(true, 'migrations 0001 + 0002 + 0003 + 0004 + 0005 + 0006 + 0007 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
@@ -307,8 +308,8 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!ev5.error && rows(ev5)[0]?.period_number === 1, 'game_events.period_number defaults to 1 ' + (ev5.error || ''))
   ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'pf', 3) returning period_number", [g5.id, gp5.rows[0].id, ids.bob]))
   ok(!ev5.error && rows(ev5)[0]?.period_number === 3, 'game_events.period_number accepts 3 ' + (ev5.error || ''))
-  ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'pf', 5)", [g5.id, gp5.rows[0].id, ids.bob]))
-  ok(!!ev5.error, 'game_events.period_number rejects values outside 1-4')
+  ev5 = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'pf', 13)", [g5.id, gp5.rows[0].id, ids.bob]))
+  ok(!!ev5.error, 'game_events.period_number rejects values outside 1-12 (0007 allows overtime)')
 
   let f = await as('authenticated', ids.alice, () => db.query("insert into public.feedback (user_id, device_id, category, message, page_context) values ($1, 'dev-a', 'feature_request', 'Add shot chart', '/profile')", [ids.alice]))
   ok(!f.error, 'authenticated user inserts own feedback ' + (f.error || ''))
@@ -372,6 +373,84 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
   p = await db.query("select count(*)::int n from public.game_players where game_id = $1 and on_court = false", [gid])
   ok(p.rows[0].n === 1, 'migrations 0001-0006 re-apply cleanly and keep lineup data')
+}
+
+
+// ---- Period modes, timers, custom targets, correction audit, service_role grants (0007) ----
+{
+  const cols = await db.query("select column_name, data_type, column_default from information_schema.columns where table_schema='public' and table_name='games' and column_name in ('period_mode','period_duration_seconds','period_elapsed_seconds','clock_period','clock_running','clock_anchor_at') order by column_name")
+  ok(cols.rows.length === 6, '0007 games clock/period-mode columns exist: ' + JSON.stringify(cols.rows.map((c) => c.column_name + ':' + c.data_type)))
+  ok(cols.rows.find((c) => c.column_name === 'period_elapsed_seconds')?.data_type === 'jsonb', 'period_elapsed_seconds is JSONB')
+  const evc = await db.query("select column_name from information_schema.columns where table_schema='public' and table_name='game_events' and column_name in ('void_reason','voided_at','voided_by')")
+  ok(evc.rows.length === 3, 'game_events audit columns exist (void_reason, voided_at, voided_by)')
+
+  let g = await as('authenticated', ids.bob, () => db.query("insert into public.games (created_by, title) values ($1, 'Modes default') returning id, period_mode, period_elapsed_seconds, clock_period, clock_running", [ids.bob]))
+  const gid = rows(g)[0]?.id
+  ok(!g.error && rows(g)[0]?.period_mode === 'points' && JSON.stringify(rows(g)[0]?.period_elapsed_seconds) === '[]' && rows(g)[0]?.clock_period === 1, 'games default to points mode, empty elapsed array, clock period 1 ' + (g.error || ''))
+
+  for (const t of [120, 150, 999, 1500]) {
+    g = await as('authenticated', ids.bob, () => db.query('update public.games set target_score = $2 where id = $1 returning target_score', [gid, t]))
+    ok(!g.error && rows(g)[0]?.target_score === t, 'target_score ' + t + ' accepted (no 100-point ceiling) ' + (g.error || ''))
+  }
+  g = await as('authenticated', ids.bob, () => db.query('update public.games set target_score = 0 where id = $1', [gid]))
+  ok(!!g.error, 'target_score must still be > 0')
+  const caps = await db.query("select conname, pg_get_constraintdef(oid) def from pg_constraint where conrelid = 'public.games'::regclass and contype = 'c' and pg_get_constraintdef(oid) ilike '%target_score%'")
+  ok(caps.rows.length === 1 && !/<=/.test(caps.rows[0].def), 'no upper-bound check remains on target_score: ' + JSON.stringify(caps.rows))
+
+  g = await as('authenticated', ids.bob, () => db.query("update public.games set period_mode = 'time', period_duration_seconds = 720, period_elapsed_seconds = '[600, 431.5]'::jsonb, clock_period = 2, clock_running = true, clock_anchor_at = now() where id = $1 returning period_mode, period_duration_seconds", [gid]))
+  ok(!g.error && rows(g)[0]?.period_mode === 'time' && rows(g)[0]?.period_duration_seconds === 720, 'creator sets time mode, 12 min periods and elapsed seconds ' + (g.error || ''))
+  for (const [sql, label] of [
+    ["update public.games set period_mode = 'score' where id = $1", 'period_mode limited to points/time'],
+    ["update public.games set period_duration_seconds = 30 where id = $1", 'period_duration_seconds must be at least 60'],
+    ["update public.games set period_duration_seconds = 3601 where id = $1", 'period_duration_seconds capped at 3600'],
+    ["update public.games set period_elapsed_seconds = '{\"a\":1}'::jsonb where id = $1", 'period_elapsed_seconds must be a JSON array'],
+    ["update public.games set clock_period = 0 where id = $1", 'clock_period must be >= 1'],
+  ]) {
+    const bad = await as('authenticated', ids.bob, () => db.query(sql, [gid]))
+    ok(!!bad.error, label)
+  }
+  g = await as('authenticated', ids.alice, () => db.query("update public.games set period_mode = 'points' where id = $1 returning id", [gid]))
+  ok(!!g.error || rows(g).length === 0, 'non-scorer cannot change period mode')
+  g = await as('anon', null, () => db.query('select period_mode from public.games'))
+  ok(!!g.error || rows(g).length === 0, 'anon cannot read games period modes')
+
+  // Overtime periods and correction audit trail
+  const gp = await db.query("insert into public.game_players (game_id, guest_name, side) values ($1, 'Marcus', 'home') returning id", [gid])
+  let ev = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'fg2_made', 5) returning id, client_id", [gid, gp.rows[0].id, ids.bob]))
+  ok(!ev.error && rows(ev)[0]?.id, 'overtime period_number 5 accepted ' + (ev.error || ''))
+  const cid = rows(ev)[0]?.client_id
+  ev = await as('authenticated', ids.bob, () => db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type, period_number) values (gen_random_uuid(), $1, $2, $3, 'fg2_made', 13)", [gid, gp.rows[0].id, ids.bob]))
+  ok(!!ev.error, 'period_number above 12 rejected')
+
+  ev = await as('authenticated', ids.bob, () => db.query("update public.game_events set voided = true, void_reason = 'correction', voided_at = now(), voided_by = $2 where client_id = $1 returning void_reason", [cid, ids.bob]))
+  ok(!ev.error && rows(ev)[0]?.void_reason === 'correction', 'record-keeper (scorer) records a correction with audit fields ' + (ev.error || ''))
+  ev = await as('authenticated', ids.bob, () => db.query("update public.game_events set void_reason = 'deleted' where client_id = $1", [cid]))
+  ok(!!ev.error, 'void_reason limited to undo/correction')
+
+  await db.query("update public.game_events set voided = false, void_reason = null where client_id = $1", [cid])
+  ev = await as('authenticated', ids.alice, () => db.query("update public.game_events set voided = true, void_reason = 'correction' where client_id = $1 returning id", [cid]))
+  ok(!!ev.error || rows(ev).length === 0, 'non-scorer cannot apply a correction (RLS can_score_game)')
+  ev = await db.query('select voided from public.game_events where client_id = $1', [cid])
+  ok(ev.rows[0]?.voided === false, 'event stays active after non-scorer correction attempt')
+  ev = await as('anon', null, () => db.query("update public.game_events set voided = true where client_id = $1", [cid]))
+  ok(!!ev.error, 'anon cannot void game_events')
+  ev = await as('authenticated', ids.bob, () => db.query("update public.game_events set event_type = 'fg3_made' where client_id = $1", [cid]))
+  ok(!!ev.error, 'authenticated still cannot rewrite event_type (column grants unchanged)')
+
+  // service_role privileges restored
+  for (const t of ['profiles', 'games', 'game_events', 'game_players', 'teams']) {
+    const r = await db.query("select has_table_privilege('service_role', 'public." + t + "', 'select') s, has_table_privilege('service_role', 'public." + t + "', 'update') u")
+    ok(r.rows[0].s && r.rows[0].u, 'service_role has select/update on public.' + t)
+  }
+  const anonPriv = await db.query("select count(*)::int n from information_schema.role_table_grants where table_schema='public' and grantee in ('anon')")
+  ok(anonPriv.rows[0].n === 0, 'anon still has zero table grants after 0007')
+
+  for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
+  for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
+  ev = await db.query("select period_mode, period_elapsed_seconds from public.games where id = $1", [gid])
+  ok(ev.rows[0]?.period_mode === 'time' && ev.rows[0]?.period_elapsed_seconds.length === 2, 'migrations 0001-0007 re-apply twice cleanly and keep timer data')
+  const caps2 = await db.query("select pg_get_constraintdef(oid) def from pg_constraint where conrelid = 'public.games'::regclass and contype = 'c' and pg_get_constraintdef(oid) ilike '%target_score%'")
+  ok(caps2.rows.length === 1 && !/<=/.test(caps2.rows[0].def), 'target_score upper bound stays relaxed after re-applying 0001-0007')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

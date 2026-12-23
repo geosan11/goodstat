@@ -117,7 +117,8 @@ describe('Quick-Log and Live Box Score team rollups', () => {
     const homeRow = within(rollup).getByTestId('rollup-home')
     expect(homeRow).toHaveTextContent('Younger')
     const cell = (row: HTMLElement, stat: string) => row.querySelector('[data-stat="' + stat + '"]')!.textContent
-    expect(cell(homeRow, 'pts')).toBe('2')
+    // Dexie live queries resolve asynchronously; wait for the logged stats to render.
+    await waitFor(() => expect(cell(screen.getByTestId('rollup-home'), 'pts')).toBe('2'))
     expect(cell(homeRow, 'reb')).toBe('1')
     expect(cell(homeRow, 'ast')).toBe('1')
     expect(cell(homeRow, 'pf')).toBe('1')

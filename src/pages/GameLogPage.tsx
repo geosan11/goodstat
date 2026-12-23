@@ -1,8 +1,10 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addGamePlayerLocal,
+  applyClockActionLocal,
+  correctPlayerStatLocal,
   defaultOnCourtForSide,
   substitutePlayerLocal,
   db,
@@ -18,7 +20,12 @@ import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import { LineupBar } from '../components/LineupBar'
 import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
-import type { EventType, Side } from '../lib/types'
+import { PeriodClock } from '../components/PeriodClock'
+import type { EventType, GameEvent, Side } from '../lib/types'
+import {
+  allPeriodElapsed, clockPeriod, clockPeriodLabel, formatElapsed, nextTimePeriod, normalizePeriodMode,
+  pauseClock, previousTimePeriod, readClock, startClock,
+} from '../lib/clock'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
   computeGameFlow, formatPeriodBadge, normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore,
@@ -63,6 +70,37 @@ export function GameLogPage() {
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
   const [newPlayerJersey, setNewPlayerJersey] = useState('')
   const [subMsg, setSubMsg] = useState<string | null>(null)
+  const [localUid, setLocalUid] = useState<string | null>(null)
+  const [correcting, setCorrecting] = useState(false)
+  const [correctMsg, setCorrectMsg] = useState<string | null>(null)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => { void getLocalUserId(user?.id ?? null).then(setLocalUid) }, [user?.id])
+
+  const team = useLiveQuery(() => (game?.team_id ? db.teams.get(game.team_id) : undefined), [game?.team_id])
+  // Record-keeper: the game creator, the team owner, or the person logging on this device
+  // (manual no-signup games). Postgres enforces the same rule on game_events updates.
+  const isRecordKeeper = Boolean(game && localUid && (
+    game.created_by === localUid || (team && team.owner_id === localUid)
+    || (!user && !game.team_id)
+  ))
+
+  const periodMode = normalizePeriodMode(game?.period_mode)
+  const timeMode = periodMode === 'time'
+  const clock = useMemo(() => readClock(game ?? {}), [game])
+  const gameStatus = game?.status
+  const clockActive = gameStatus === 'live' && clock.running
+  useEffect(() => {
+    if (!clockActive) { setNowMs(Date.now()); return }
+    const id = window.setInterval(() => setNowMs(Date.now()), 500)
+    return () => window.clearInterval(id)
+  }, [clockActive, game?.clock_anchor_at])
+  // Catch up time-mode periods whose clock ran out (also after reloads), and start
+  // timing older live games. Writes only when the stored clock state changes.
+  const liveTimePeriod = timeMode ? clockPeriod(clock, nowMs) : 0
+  useEffect(() => {
+    if (!gameId || gameStatus !== 'live') return
+    void applyClockActionLocal(gameId, 'sync')
+  }, [gameId, gameStatus, liveTimePeriod, clockActive])
 
   const activePlayerId = useMemo(() => {
     const onCourt = players.filter((p) => p.on_court !== false)
@@ -100,10 +138,59 @@ export function GameLogPage() {
   const targetScore = normalizeTargetScore(game?.target_score ?? DEFAULT_TARGET_SCORE)
   const periodFormat = normalizePeriodFormat(game?.period_format ?? DEFAULT_PERIOD_FORMAT)
   const foulLimit = normalizeFoulLimit(game?.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT)
+  const timePeriod = timeMode ? clockPeriod(clock, nowMs) : 1
   const flow = useMemo(
-    () => computeGameFlow(events, players, { targetScore, periodFormat, teamFoulLimit: foulLimit }),
-    [events, players, targetScore, periodFormat, foulLimit],
+    () => computeGameFlow(events, players, { targetScore, periodFormat, teamFoulLimit: foulLimit, periodMode, timePeriod }),
+    [events, players, targetScore, periodFormat, foulLimit, periodMode, timePeriod],
   )
+  const periodDurations = useMemo(() => {
+    const all = allPeriodElapsed(clock, nowMs)
+    while (all.length < flow.teamStats.length) all.push(0)
+    return all
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [clock, nowMs, clockActive, flow.teamStats.length])
+  const periodBadge = timeMode
+    ? clockPeriodLabel(periodFormat, flow.currentPeriod)
+    : formatPeriodBadge(flow.currentPeriod, targetScore, periodFormat)
+
+  // Correction (Minus) mode helpers
+  const CORRECTABLE: { label: string; types: EventType[] }[] = [
+    { label: '1PT', types: ['ft_made'] },
+    { label: '2PT', types: ['fg2_made'] },
+    { label: '3PT', types: ['fg3_made'] },
+    { label: 'REB', types: ['reb_def', 'reb_off'] },
+    { label: 'AST', types: ['ast'] },
+    { label: 'STL', types: ['stl'] },
+    { label: 'BLK', types: ['blk'] },
+    { label: 'FOUL', types: ['pf'] },
+    { label: 'TOV', types: ['tov'] },
+  ]
+  const playerStatCount = (types: EventType[]) =>
+    activePlayerId ? activeEvents.filter((e) => e.game_player_id === activePlayerId && types.includes(e.event_type)).length : 0
+  const corrections = useMemo(
+    () => events.filter((e) => e.voided && e.void_reason === 'correction')
+      .sort((a, b) => ((a.voided_at ?? '') < (b.voided_at ?? '') ? 1 : -1)),
+    [events],
+  )
+  const statName = (t: EventType) => CORRECTABLE.find((c) => c.types.includes(t))?.label ?? EVENT_LABELS[t]
+  const eventPeriodLabel = (e: GameEvent) => clockPeriodLabel(periodFormat, e.period_number ?? e.period ?? 1)
+
+  async function handleCorrect(types: EventType[]) {
+    if (!gameId || !activePlayerId || !isRecordKeeper) return
+    const uid = await getLocalUserId(user?.id ?? null)
+    const name = playerNameById.get(activePlayerId) ?? 'Player'
+    const removed = await correctPlayerStatLocal({ game_id: gameId, game_player_id: activePlayerId, event_types: types, corrected_by: uid })
+    setCorrectMsg(removed
+      ? '− Corrected ' + statName(removed.event_type) + ' · ' + name + ' · ' + eventPeriodLabel(removed)
+      : name + ' has no ' + statName(types[0]) + ' to remove')
+  }
+
+  async function clockAction(kind: 'start' | 'pause' | 'next' | 'previous') {
+    if (!gameId) return
+    const fn = kind === 'start' ? startClock : kind === 'pause' ? pauseClock : kind === 'next' ? nextTimePeriod : previousTimePeriod
+    await applyClockActionLocal(gameId, kind, fn)
+    setNowMs(Date.now())
+  }
 
   const playerNameById = useMemo(() => {
     const map = new Map<string, string>()
@@ -235,14 +322,14 @@ export function GameLogPage() {
       </div>
       <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black" data-testid="period-status">
         <span className="rounded-full bg-surface px-2.5 py-1" data-testid="period-badge">
-          {formatPeriodBadge(flow.currentPeriod, targetScore, periodFormat)}
+          {periodBadge}
         </span>
-        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="target-badge">To {targetScore}</span>
+        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="target-badge">{timeMode ? 'Target ' + targetScore + ' (advisory)' : 'To ' + targetScore}</span>
         <span className="rounded-full bg-surface px-2.5 py-1 tabular-nums" data-testid="team-fouls">
           Fouls H {flow.currentFouls.home} · A {flow.currentFouls.away}
         </span>
         {flow.targetReached && game.status !== 'completed' && (
-          <span className="rounded-full bg-surface px-2.5 py-1 text-ok">Target reached · End game when ready</span>
+          <span className="rounded-full bg-surface px-2.5 py-1 text-ok">{timeMode ? 'Target reached · advisory only, clock decides periods' : 'Target reached · End game when ready'}</span>
         )}
       </div>
       {(flow.currentBonus.home || flow.currentBonus.away) && game.status !== 'completed' && (
@@ -256,8 +343,19 @@ export function GameLogPage() {
           </span>
         </div>
       )}
+        <PeriodClock
+          clock={clock}
+          nowMs={nowMs}
+          status={game.status}
+          format={periodFormat}
+          canControl={isRecordKeeper}
+          onStart={() => void clockAction('start')}
+          onPause={() => void clockAction('pause')}
+          onNext={() => void clockAction('next')}
+          onPrevious={() => void clockAction('previous')}
+        />
         <ActivePeriodTeamRollup
-          periodLabel={formatPeriodBadge(flow.currentPeriod, targetScore, periodFormat).split(' · ')[0]}
+          periodLabel={periodBadge.split(' · ')[0]}
           home={flow.currentTeamStats.home}
           away={flow.currentTeamStats.away}
           homeLabel={homeLabel}
@@ -273,7 +371,26 @@ export function GameLogPage() {
             Quick-Log {activePlayerId ? '· ' + (playerNameById.get(activePlayerId) ?? '') : ''}
           </span>
           {!activePlayerId && <span className="text-xs text-warn">Add a player first</span>}
+          {isRecordKeeper && activePlayerId && game.status !== 'completed' && (
+            <button
+              type="button"
+              aria-pressed={correcting}
+              data-testid="correct-toggle"
+              onClick={() => { setCorrecting((c) => !c); setCorrectMsg(null) }}
+              className={'min-h-11 rounded-full border px-3 text-xs font-black ' + (correcting ? 'border-warn bg-warn text-bg' : 'border-line bg-surface')}
+            >
+              {correcting ? 'Done correcting' : 'Correct (−)'}
+            </button>
+          )}
         </div>
+        {correcting && isRecordKeeper && (
+          <p role="status" data-testid="correct-hint" className="rounded-lg border border-warn/60 bg-warn/10 px-3 py-1.5 text-xs font-black">
+            Correction mode: tap − to remove {playerNameById.get(activePlayerId ?? '') ?? 'the selected player'}&apos;s latest matching stat. Stats never go below 0.
+          </p>
+        )}
+        {correctMsg && (
+          <p role="status" data-testid="correct-confirmation" className="rounded-lg bg-surface px-3 py-1.5 text-xs font-black">{correctMsg}</p>
+        )}
 
         <LineupBar
           players={players}
@@ -301,35 +418,58 @@ export function GameLogPage() {
             : activePlayerId ? 'Tap a stat to log it' : 'Add a player, pick them, then tap +2'}
         </p>
 
-        {/* Scoring Row: +1 / +2 / +3 */}
-        <div className="grid grid-cols-3 gap-2">
-          {SCORE_ACTIONS.map((a) => (
-            <button
-              key={a.type}
-              type="button"
-              disabled={!activePlayerId}
-              onClick={() => void handleLog(a.type)}
-              className="btn min-h-16 text-2xl font-black tracking-tight active:scale-95"
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
+        {correcting && isRecordKeeper ? (
+          <div className="grid grid-cols-3 gap-2" data-testid="correct-pad" aria-label="Correction buttons">
+            {CORRECTABLE.map((c) => {
+              const n = playerStatCount(c.types)
+              return (
+                <button
+                  key={c.label}
+                  type="button"
+                  disabled={!activePlayerId || n === 0}
+                  onClick={() => void handleCorrect(c.types)}
+                  aria-label={'Remove one ' + c.label + ' from ' + (playerNameById.get(activePlayerId ?? '') ?? 'player')}
+                  className="btn-ghost min-h-14 border-warn/60 text-base font-black text-warn active:scale-95 disabled:opacity-30"
+                >
+                  −{c.label}
+                  <span className="block text-[10px] font-bold text-muted">{n} logged</span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <>
+            {/* Scoring Row: +1 / +2 / +3 */}
+            <div className="grid grid-cols-3 gap-2">
+              {SCORE_ACTIONS.map((a) => (
+                <button
+                  key={a.type}
+                  type="button"
+                  disabled={!activePlayerId}
+                  onClick={() => void handleLog(a.type)}
+                  className="btn min-h-16 text-2xl font-black tracking-tight active:scale-95"
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
 
-        {/* Box Stats Row: REB, AST, STL, BLK, FOUL, TOV */}
-        <div className="grid grid-cols-3 gap-2">
-          {STAT_ACTIONS.map((a) => (
-            <button
-              key={a.type}
-              type="button"
-              disabled={!activePlayerId}
-              onClick={() => void handleLog(a.type)}
-              className="btn-ghost min-h-14 text-base font-black active:scale-95 disabled:opacity-40"
-            >
-              {a.label}
-            </button>
-          ))}
-        </div>
+            {/* Box Stats Row: REB, AST, STL, BLK, FOUL, TOV */}
+            <div className="grid grid-cols-3 gap-2">
+              {STAT_ACTIONS.map((a) => (
+                <button
+                  key={a.type}
+                  type="button"
+                  disabled={!activePlayerId}
+                  onClick={() => void handleLog(a.type)}
+                  className="btn-ghost min-h-14 text-base font-black active:scale-95 disabled:opacity-40"
+                >
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         {/* Instant Undo */}
         <button
@@ -396,7 +536,36 @@ export function GameLogPage() {
         teamTotals={flow.teamTotals}
         homeLabel={homeLabel}
         awayLabel={awayLabel}
+        periodDurations={periodDurations}
       />
+
+      {/* Recorded time per period (accountability in both period modes) */}
+      <div className="card space-y-1" data-testid="period-durations">
+        <h2 className="text-xs font-black uppercase tracking-wide text-muted">Time per period</h2>
+        <p className="text-xs font-bold tabular-nums">
+          {flow.teamStats.map((p) => p.label + ' ' + formatElapsed(periodDurations[p.period - 1] ?? 0)).join(' · ')}
+          {' · Game ' + formatElapsed(periodDurations.reduce((a, b) => a + b, 0))}
+        </p>
+      </div>
+
+      {/* Audit trail of corrections (Minus flow) */}
+      {corrections.length > 0 && (
+        <div className="card space-y-1.5" data-testid="audit-trail">
+          <h2 className="text-xs font-black uppercase tracking-wide text-muted">Corrections audit trail</h2>
+          <ul className="space-y-1 text-xs">
+            {corrections.map((e) => (
+              <li key={e.id} className="flex justify-between gap-2" data-testid="audit-entry">
+                <span className="font-bold">
+                  −{statName(e.event_type)} · {playerNameById.get(e.game_player_id) ?? 'Player'} · {eventPeriodLabel(e)}
+                </span>
+                <span className="text-muted tabular-nums">
+                  {new Date(e.voided_at ?? e.updated_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Recent Play-by-Play */}
       {recent.length > 0 && (

@@ -1,5 +1,5 @@
 import { teamPoints } from './stats'
-import type { EventType, GameEvent, GamePlayer, PeriodFormat, Side } from './types'
+import type { EventType, GameEvent, GamePlayer, PeriodFormat, PeriodMode, Side } from './types'
 
 /**
  * Game structure: target score + quarters/halves.
@@ -18,7 +18,7 @@ import type { EventType, GameEvent, GamePlayer, PeriodFormat, Side } from './typ
 export const DEFAULT_TARGET_SCORE = 100
 export const DEFAULT_PERIOD_FORMAT: PeriodFormat = 'quarters'
 export const DEFAULT_TEAM_FOUL_LIMIT = 5
-export const TARGET_PRESETS: readonly number[] = [100, 21, 15, 11]
+export const TARGET_PRESETS: readonly number[] = [21, 50, 100, 120, 150]
 export const MAX_TARGET_SCORE = 999
 
 export function periodCount(format: PeriodFormat): number {
@@ -82,7 +82,7 @@ export function normalizeFoulLimit(value: unknown): number {
   return Math.min(20, n)
 }
 
-type Ev = Pick<GameEvent, 'id' | 'game_player_id' | 'event_type' | 'voided' | 'occurred_at'>
+type Ev = Pick<GameEvent, 'id' | 'game_player_id' | 'event_type' | 'voided' | 'occurred_at'> & { period_number?: number; period?: number | null }
 type Pl = Pick<GamePlayer, 'id' | 'side'>
 
 export interface PeriodFouls {
@@ -191,7 +191,7 @@ function pointsOf(t: EventType): number {
 export function computeGameFlow(
   events: Ev[],
   players: Pl[],
-  opts: { targetScore?: number | null; periodFormat?: PeriodFormat | string | null; teamFoulLimit?: number | null } = {},
+  opts: { targetScore?: number | null; periodFormat?: PeriodFormat | string | null; teamFoulLimit?: number | null; periodMode?: PeriodMode | string | null; timePeriod?: number | null } = {},
 ): GameFlow {
   const target = normalizeTargetScore(opts.targetScore ?? DEFAULT_TARGET_SCORE)
   const format = normalizePeriodFormat(opts.periodFormat ?? DEFAULT_PERIOD_FORMAT)
@@ -204,12 +204,25 @@ export function computeGameFlow(
   const homeStats = Array.from({ length: count }, emptyTeamLine)
   const awayStats = Array.from({ length: count }, emptyTeamLine)
 
+  const timeMode = opts.periodMode === 'time'
+  const clampPeriod = (n: unknown) => {
+    const v = Math.round(Number(n))
+    return Number.isFinite(v) ? Math.min(12, Math.max(1, v)) : 1
+  }
+  const timePeriod = clampPeriod(opts.timePeriod ?? 1)
+
   const ordered = [...events].sort((a, b) => (a.occurred_at < b.occurred_at ? -1 : a.occurred_at > b.occurred_at ? 1 : 0))
+  // Time mode: each event keeps the period it was logged in (stored period_number), never the score.
+  const slots = timeMode
+    ? Math.max(count, timePeriod, ...ordered.map((e) => clampPeriod(e.period_number ?? e.period ?? 1)))
+    : count
+  while (home.length < slots) { home.push(0); away.push(0); homeStats.push(emptyTeamLine()); awayStats.push(emptyTeamLine()) }
+
   let hs = 0
   let as = 0
   for (const e of ordered) {
     const leading = Math.max(hs, as)
-    const period = periodForLeadingScore(leading, target, format)
+    const period = timeMode ? clampPeriod(e.period_number ?? e.period ?? 1) : periodForLeadingScore(leading, target, format)
     periodByEventId.set(e.id, period)
     if (e.voided) continue
     const side = sideOf.get(e.game_player_id)
@@ -224,8 +237,12 @@ export function computeGameFlow(
     }
   }
   const leadingScore = Math.max(hs, as)
-  const currentPeriod = periodForLeadingScore(leadingScore, target, format)
+  const currentPeriod = timeMode ? timePeriod : periodForLeadingScore(leadingScore, target, format)
   const bands = periodBands(target, format)
+  while (bands.length < slots) {
+    const k = bands.length + 1
+    bands.push({ period: k, label: k > count ? 'OT' + (k - count) : periodLabel(format, k), from: 0, to: 0 })
+  }
   const fouls: PeriodFouls[] = bands.map((b, i) => ({
     period: b.period,
     label: b.label,
@@ -234,13 +251,13 @@ export function computeGameFlow(
     homeBonus: home[i] >= limit,
     awayBonus: away[i] >= limit,
   }))
-  const cur = fouls[currentPeriod - 1]
+  const cur = fouls[currentPeriod - 1] ?? fouls[fouls.length - 1]
   const teamStats: PeriodTeamStats[] = bands.map((b, i) => ({ period: b.period, label: b.label, home: homeStats[i], away: awayStats[i] }))
   const teamTotals = {
     home: homeStats.reduce(addLine, emptyTeamLine()),
     away: awayStats.reduce(addLine, emptyTeamLine()),
   }
-  const curStats = teamStats[currentPeriod - 1]
+  const curStats = teamStats[currentPeriod - 1] ?? teamStats[teamStats.length - 1]
   return {
     currentPeriod,
     leadingScore,

@@ -3,8 +3,12 @@ import { teamPoints } from '../lib/stats'
 import { isOnCourt, STARTERS_PER_SIDE, type RosterEntry } from '../lib/roster'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
-  normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore, periodForLeadingScore,
+  normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore, periodCount, periodForLeadingScore,
 } from '../lib/periods'
+import {
+  DEFAULT_PERIOD_MINUTES, DEFAULT_PERIOD_MODE, allPeriodElapsed, clockPeriod, moveClockToPeriod, normalizePeriodDuration,
+  normalizePeriodMode, pauseClock, readClock, settle, startClock, toPatch,
+} from '../lib/clock'
 import type {
   AnalyticsEventEntry, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
@@ -61,6 +65,16 @@ export class GoodstatDB extends Dexie {
       await tx.table('game_players').toCollection().modify((p: { on_court?: boolean; avatar_url?: string | null }) => {
         if (p.on_court === undefined) p.on_court = true
         if (p.avatar_url === undefined) p.avatar_url = null
+      })
+    })
+    // Period modes & timers: non-indexed fields; backfill older games as points mode.
+    this.version(5).stores({}).upgrade(async (tx) => {
+      await tx.table('games').toCollection().modify((g: Record<string, unknown>) => {
+        if (g.period_mode === undefined) g.period_mode = 'points'
+        if (g.period_elapsed_seconds === undefined) g.period_elapsed_seconds = []
+        if (g.clock_period === undefined) g.clock_period = 1
+        if (g.clock_running === undefined) g.clock_running = false
+        if (g.clock_anchor_at === undefined) g.clock_anchor_at = null
       })
     })
   }
@@ -152,7 +166,7 @@ export async function revokeTeamInviteLocal(inviteId: string) {
 }
 
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null; period_mode?: Game['period_mode']; period_duration_seconds?: number | null }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
@@ -163,6 +177,13 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
     team_foul_limit: normalizeFoulLimit(input.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT),
     home_label: input.home_label?.trim().slice(0, 30) || null,
     away_label: input.away_label?.trim().slice(0, 30) || null,
+    period_mode: normalizePeriodMode(input.period_mode ?? DEFAULT_PERIOD_MODE),
+    period_duration_seconds: normalizePeriodDuration(input.period_duration_seconds ?? DEFAULT_PERIOD_MINUTES * 60),
+    period_elapsed_seconds: Array.from({ length: periodCount(normalizePeriodFormat(input.period_format ?? DEFAULT_PERIOD_FORMAT)) }, () => 0),
+    clock_period: 1,
+    // A game created live starts its period clock at creation (tip-off).
+    clock_running: (input.status ?? 'live') === 'live',
+    clock_anchor_at: (input.status ?? 'live') === 'live' ? ts : null,
     created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -176,14 +197,23 @@ export async function updateGameLocal(
   gameId: string,
   patch: Partial<Pick<Game, 'status' | 'home_score' | 'away_score' | 'title' | 'court_name'>>,
 ) {
-  const existing = await db.games.get(gameId)
-  if (!existing) return null
-  const updated: LocalGame = { ...existing, ...patch, updated_at: nowIso(), _dirty: 1 }
+  const box: { updated: LocalGame | null } = { updated: null }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
-    await db.games.put(updated)
-    await enqueue('games', 'upsert', updated.id, stripLocal(updated))
+    const existing = await db.games.get(gameId)
+    if (!existing) return
+    const next: LocalGame = { ...existing, ...patch, updated_at: nowIso(), _dirty: 1 }
+    // Period clock follows game status: Start/Resume runs it, End Game freezes it.
+    if (patch.status && patch.status !== existing.status) {
+      const now = Date.now()
+      const c = readClock(existing)
+      if (patch.status === 'live') Object.assign(next, toPatch(startClock(c, now)))
+      else if (patch.status === 'completed') Object.assign(next, toPatch(pauseClock(c, now)))
+    }
+    await db.games.put(next)
+    await enqueue('games', 'upsert', next.id, stripLocal(next))
+    box.updated = next
   })
-  return updated
+  return box.updated
 }
 
 export async function addGamePlayerLocal(input: { game_id: string; user_id?: string | null; guest_name?: string | null; side?: 'home' | 'away'; jersey_number?: number | null; on_court?: boolean; avatar_url?: string | null }) {
@@ -210,10 +240,12 @@ export async function recordEventLocal(input: { game_id: string; game_player_id:
     occurred_at: ts, voided: false, created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    const before = (await db.games.get(input.game_id))?.status
     ev.period_number = input.period ?? await periodBeforeEventInTx(input.game_id)
     ev.period = ev.period ?? ev.period_number
     await db.game_events.add(ev)
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
+    await syncPeriodClockInTx(input.game_id, before)
   })
   return ev
 }
@@ -236,11 +268,13 @@ export async function recordEventAndUpdateScoreLocal(input: {
     occurred_at: ts, voided: false, created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    const before = (await db.games.get(input.game_id))?.status
     ev.period_number = await periodBeforeEventInTx(input.game_id)
     ev.period = ev.period_number
     await db.game_events.add(ev)
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
     await recomputeGameScoreInTx(input.game_id, true)
+    await syncPeriodClockInTx(input.game_id, before)
   })
   return ev
 }
@@ -254,10 +288,12 @@ export async function voidEventLocal(eventId: string): Promise<LocalGameEvent | 
   await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
     const existing = await db.game_events.get(eventId)
     if (!existing || existing.voided) return
-    const updated: LocalGameEvent = { ...existing, voided: true, updated_at: nowIso(), _dirty: 1 }
+    const ts = nowIso()
+    const updated: LocalGameEvent = { ...existing, voided: true, void_reason: 'undo', voided_at: ts, updated_at: ts, _dirty: 1 }
     await db.game_events.put(updated)
-    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true })
+    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true, void_reason: 'undo', voided_at: ts, voided_by: null })
     await recomputeGameScoreInTx(existing.game_id, false)
+    await syncPeriodClockInTx(existing.game_id, undefined)
     result = updated
   })
   return result
@@ -276,19 +312,28 @@ export async function voidLatestGameEventLocal(gameId: string): Promise<LocalGam
       if (!all[i].voided) { latest = all[i]; break }
     }
     if (!latest) return
-    const updated: LocalGameEvent = { ...latest, voided: true, updated_at: nowIso(), _dirty: 1 }
+    const ts = nowIso()
+    const updated: LocalGameEvent = { ...latest, voided: true, void_reason: 'undo', voided_at: ts, voided_by: latest.recorded_by, updated_at: ts, _dirty: 1 }
     await db.game_events.put(updated)
-    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true })
+    await enqueue('game_events', 'void', updated.id, { client_id: updated.client_id, voided: true, void_reason: 'undo', voided_at: ts, voided_by: latest.recorded_by })
     await recomputeGameScoreInTx(gameId, false)
+    await syncPeriodClockInTx(gameId, undefined)
     voided = updated
   })
   return voided
 }
 
-/** Period in effect for a new event: based on the leading score before it is applied. */
+/**
+ * Period in effect for a new event.
+ * Points mode: based on the leading score before it is applied.
+ * Time mode: the clock's current period (after catching up any expired periods).
+ */
 async function periodBeforeEventInTx(gameId: string): Promise<number> {
   const game = await db.games.get(gameId)
   if (!game) return 1
+  if (normalizePeriodMode(game.period_mode) === 'time') {
+    return clockPeriod(readClock(game), Date.now())
+  }
   const players = await db.game_players.where('game_id').equals(gameId).toArray()
   const events = await db.game_events.where('game_id').equals(gameId).toArray()
   const homeIds = new Set(players.filter((p) => p.side === 'home').map((p) => p.id))
@@ -299,6 +344,75 @@ async function periodBeforeEventInTx(gameId: string): Promise<number> {
     normalizeTargetScore(game.target_score ?? DEFAULT_TARGET_SCORE),
     normalizePeriodFormat(game.period_format ?? DEFAULT_PERIOD_FORMAT),
   )
+}
+
+async function leadingScoreInTx(gameId: string): Promise<number> {
+  const players = await db.game_players.where('game_id').equals(gameId).toArray()
+  const events = await db.game_events.where('game_id').equals(gameId).toArray()
+  const homeIds = new Set(players.filter((p) => p.side === 'home').map((p) => p.id))
+  const awayIds = new Set(players.filter((p) => p.side === 'away').map((p) => p.id))
+  return Math.max(teamPoints(events, homeIds), teamPoints(events, awayIds))
+}
+
+/**
+ * Keeps the period clock consistent after a stat is logged / undone / the screen
+ * re-checks time. Points mode: the clock follows the score-derived period, so a
+ * threshold crossing rolls the elapsed timer over to the next period. Time mode:
+ * catches up periods whose clock ran out (works after reloads / background time).
+ * Scheduled games that a stat just activated start their clock.
+ */
+async function syncPeriodClockInTx(gameId: string, previousStatus: GameStatus | undefined) {
+  const game = await db.games.get(gameId)
+  if (!game) return
+  const now = Date.now()
+  let c = readClock(game)
+  if (game.status === 'live') {
+    if (previousStatus === 'scheduled') c = startClock(c, now)
+    if (c.mode === 'time') c = settle(c, now)
+    else {
+      const leading = await leadingScoreInTx(gameId)
+      const derived = periodForLeadingScore(
+        leading,
+        normalizeTargetScore(game.target_score ?? DEFAULT_TARGET_SCORE),
+        normalizePeriodFormat(game.period_format ?? DEFAULT_PERIOD_FORMAT),
+      )
+      c = moveClockToPeriod(c, derived, now)
+      // Games created before timers existed: start timing once play is under way.
+      if (!c.running && !game.clock_anchor_at && game.clock_running === undefined) c = startClock(c, now)
+    }
+  } else if (game.status === 'completed' && c.running) {
+    c = pauseClock(c, now)
+  }
+  const patch = toPatch(c)
+  // Compare live values (settled + running segment) so merely folding the running
+  // segment forward is not treated as a change and never spams the sync queue.
+  const storedBefore = readClock(game)
+  const liveBefore = allPeriodElapsed(storedBefore, now).map((v) => Math.round(v * 10) / 10)
+  const liveAfter = allPeriodElapsed(c, now).map((v) => Math.round(v * 10) / 10)
+  const same = JSON.stringify(liveBefore) === JSON.stringify(liveAfter)
+    && storedBefore.period === c.period
+    && storedBefore.running === c.running
+    && (previousStatus !== 'scheduled' || game.status !== 'live' || storedBefore.running)
+  if (same) return
+  const updated: LocalGame = { ...game, ...patch, updated_at: nowIso(), _dirty: 1 }
+  await db.games.put(updated)
+  await enqueue('games', 'upsert', updated.id, stripLocal(updated))
+}
+
+export type ClockAction = 'start' | 'pause' | 'next' | 'previous' | 'sync'
+
+/** Court-side clock controls and periodic catch-up. Writes only when something changed. */
+export async function applyClockActionLocal(gameId: string, action: ClockAction, mutate?: (c: ReturnType<typeof readClock>, now: number) => ReturnType<typeof readClock>): Promise<void> {
+  await db.transaction('rw', [db.games, db.game_players, db.game_events, db.sync_queue], async () => {
+    const game = await db.games.get(gameId)
+    if (!game) return
+    if (action === 'sync') { await syncPeriodClockInTx(gameId, game.status); return }
+    if (game.status !== 'live' || !mutate) return
+    const patch = toPatch(mutate(readClock(game), Date.now()))
+    const updated: LocalGame = { ...game, ...patch, updated_at: nowIso(), _dirty: 1 }
+    await db.games.put(updated)
+    await enqueue('games', 'upsert', updated.id, stripLocal(updated))
+  })
 }
 
 async function recomputeGameScoreInTx(gameId: string, activateIfScheduled: boolean) {
@@ -323,6 +437,42 @@ async function recomputeGameScoreInTx(gameId: string, activateIfScheduled: boole
     await db.games.put(updated)
     await enqueue('games', 'upsert', updated.id, stripLocal(updated))
   }
+}
+
+/**
+ * Minus / correction flow (record-keeper only; Postgres enforces can_score_game on updates).
+ * Voids the most recent non-voided event of one of \`eventTypes\` for this player, so a
+ * specific mistaken stat can be removed without undoing everything logged after it.
+ * Returns null when the player has none of that stat (stats never go below zero).
+ */
+export async function correctPlayerStatLocal(input: {
+  game_id: string
+  game_player_id: string
+  event_types: GameEvent['event_type'][]
+  corrected_by: string
+}): Promise<LocalGameEvent | null> {
+  let result: LocalGameEvent | null = null
+  await db.transaction('rw', [db.game_events, db.game_players, db.games, db.sync_queue], async () => {
+    const all = await db.game_events.where('game_id').equals(input.game_id).sortBy('occurred_at')
+    let match: LocalGameEvent | null = null
+    for (let i = all.length - 1; i >= 0; i--) {
+      const e = all[i]
+      if (!e.voided && e.game_player_id === input.game_player_id && input.event_types.includes(e.event_type)) { match = e; break }
+    }
+    if (!match) return
+    const ts = nowIso()
+    const updated: LocalGameEvent = {
+      ...match, voided: true, void_reason: 'correction', voided_at: ts, voided_by: input.corrected_by, updated_at: ts, _dirty: 1,
+    }
+    await db.game_events.put(updated)
+    await enqueue('game_events', 'void', updated.id, {
+      client_id: updated.client_id, voided: true, void_reason: 'correction', voided_at: ts, voided_by: input.corrected_by,
+    })
+    await recomputeGameScoreInTx(input.game_id, false)
+    await syncPeriodClockInTx(input.game_id, undefined)
+    result = updated
+  })
+  return result
 }
 
 /** Clears all user-scoped local tables & sync cursors on sign-out or account switch. */
