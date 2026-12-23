@@ -9,10 +9,10 @@ export default defineConfig({
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['favicon.svg', 'apple-touch-icon.png'],
+      includeAssets: ['favicon.svg', 'favicon.ico', 'favicon-32x32.png', 'apple-touch-icon.png', 'og-image.png'],
       manifest: {
-        name: 'goodstat — pickup basketball stats',
-        short_name: 'goodstat',
+        name: 'goodStat — pickup basketball stats',
+        short_name: 'goodStat',
         description: 'Offline-first stats for pickup basketball. Local stats only.',
         start_url: '/',
         scope: '/',
@@ -21,9 +21,9 @@ export default defineConfig({
         background_color: '#0a0a0a',
         theme_color: '#0a0a0a',
         icons: [
-          { src: '/icons/icon-192.png', sizes: '192x192', type: 'image/png' },
-          { src: '/icons/icon-512.png', sizes: '512x512', type: 'image/png' },
-          { src: '/icons/maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
+          { src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },
+          { src: '/pwa-maskable-512x512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
       },
       workbox: {

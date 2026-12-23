@@ -58,7 +58,7 @@ export function PwaInstallPrompt() {
       <div className="border-b border-line bg-surface px-4 py-2.5 text-sm" data-testid="pwa-install-banner">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <p className="font-bold">Install goodstat</p>
+            <p className="font-bold">Install goodStat</p>
             <p className="text-xs text-muted">Keep it on your home screen for offline court logging.</p>
           </div>
           <div className="flex shrink-0 gap-1.5">

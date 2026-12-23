@@ -4,6 +4,7 @@ import { PwaInstallPrompt } from './PwaInstallPrompt'
 import { SyncStatus } from './SyncStatus'
 import { useAuth } from '../auth/AuthProvider'
 import { ThemeToggle } from './ThemeToggle'
+import { BrandLockup } from './BrandMark'
 
 const tabs = [
   { to: '/', label: 'Games', end: true },
@@ -16,7 +17,7 @@ export function Layout() {
   return (
     <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">
-        <NavLink to="/" className="text-lg font-black tracking-tight">goodstat</NavLink>
+        <NavLink to="/" aria-label="goodStat home" className="flex min-h-11 items-center"><BrandLockup className="h-9 w-auto" /></NavLink>
         <div className="flex items-center gap-2">
           <SyncStatus signedIn={Boolean(user)} />
           <ThemeToggle />

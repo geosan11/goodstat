@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
+import { BrandLockup } from '../components/BrandMark'
 
 type Mode = 'signin' | 'signup' | 'magic'
 
@@ -31,6 +32,7 @@ export function AuthPage() {
 
   return (
     <section className="space-y-5">
+      <BrandLockup variant="stacked" className="mx-auto h-32 w-auto" />
       <h1 className="text-2xl font-black">Your pickup stats</h1>
       {!auth.configured ? (
         <div className="card space-y-3">

@@ -6,6 +6,7 @@ import type { Position } from '../lib/types'
 import { HeightInputs } from './HeightInputs'
 import { AvatarPicker } from './AvatarPicker'
 import { isValidHeightCm } from '../lib/height'
+import { BrandLockup } from './BrandMark'
 
 const STORAGE_KEY = 'goodstat-onboarded'
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
@@ -73,6 +74,7 @@ export function OnboardingFlow() {
 
       {step === 1 && (
         <div className="space-y-2.5">
+          <BrandLockup variant="stacked" className="mx-auto h-24 w-auto" />
           <h2 className="text-lg font-black">Log your pickup game in 3 taps</h2>
           <p className="text-sm text-muted">
             Works offline. No sign-up needed to start.

@@ -295,7 +295,7 @@ export function HomePage() {
         <UpgradeCard
           compact
           title={lockedCount + ' older ' + (lockedCount === 1 ? 'game' : 'games') + ' in your history'}
-          description="Full game history is unlocked with Goodstat Pro (₦2,000/month)."
+          description="Full game history is unlocked with goodStat Pro (₦2,000/month)."
         />
       )}
     </section>
