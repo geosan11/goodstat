@@ -298,6 +298,10 @@ export function HomePage() {
           description="Full game history is unlocked with goodStat Pro (₦2,000/month)."
         />
       )}
+
+      <p className="pt-2 text-center text-xs text-muted">
+        <Link to="/privacy" className="underline underline-offset-2">Privacy Policy</Link>
+      </p>
     </section>
   )
 }

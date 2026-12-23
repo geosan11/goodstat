@@ -78,6 +78,9 @@ export function AuthPage() {
           {msg && <p role="alert" className="text-sm">{msg}</p>}
         </div>
       )}
+      <p className="text-center text-xs text-muted">
+        <Link to="/privacy" className="underline underline-offset-2">Privacy Policy</Link>
+      </p>
     </section>
   )
 }

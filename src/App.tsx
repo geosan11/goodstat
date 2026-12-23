@@ -8,6 +8,7 @@ import { GameLogPage } from './pages/GameLogPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { AuthPage } from './pages/AuthPage'
+import { PrivacyPage } from './pages/PrivacyPage'
 import { installSyncTriggers, syncNow } from './lib/sync'
 import { installGlobalErrorHandlers } from './lib/errorTracker'
 
@@ -36,6 +37,7 @@ export default function App() {
               <Route path="teams" element={<TeamsPage />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="auth" element={<AuthPage />} />
+              <Route path="privacy" element={<PrivacyPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
