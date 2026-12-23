@@ -30,7 +30,7 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     // Quick-add a local pickup player
     await userEvent.type(screen.getByLabelText('Quick-add player name'), 'George')
     await userEvent.click(screen.getByRole('button', { name: '+ Add player to game' }))
-    expect(await screen.findByRole('button', { name: /George/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^George/ })).toBeInTheDocument()
 
     // Tap every Quick-Log court action
     for (const label of ['+1', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {

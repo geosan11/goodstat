@@ -35,14 +35,14 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Select Home player Chidi and rapid-tap all stats
-    await page.getByRole('button', { name: /Chidi/ }).click()
+    await page.getByRole('button', { name: /^Chidi/ }).click()
     for (const label of ['+1', '+2', '+3', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
       await page.getByRole('button', { name: label, exact: true }).click()
     }
     await expect(page.getByTestId('home-score')).toHaveText('11')
 
     // Select Away player Bola and log +3
-    await page.getByRole('button', { name: /Bola/ }).click()
+    await page.getByRole('button', { name: /^Bola/ }).click()
     await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('away-score')).toHaveText('3')
 
@@ -171,7 +171,7 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Away player commits 5 fouls -> away team bonus
-    await page.getByRole('button', { name: /Bola/ }).click()
+    await page.getByRole('button', { name: /^Bola/ }).click()
     for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'FOUL', exact: true }).click()
     await expect(page.getByTestId('team-fouls')).toHaveText('Fouls H 0 · A 5')
     await expect(page.getByTestId('bonus-badge')).toContainText('BONUS · Free Throws')
@@ -183,7 +183,7 @@ test.describe('Goodstat E2E critical paths', () => {
     await expect(page.getByTestId('bonus-badge')).toBeVisible()
 
     // Home scores 27 -> Q2, team fouls reset, Q1 history kept
-    await page.getByRole('button', { name: /Tunde/ }).click()
+    await page.getByRole('button', { name: /^Tunde/ }).click()
     for (let i = 0; i < 9; i++) await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('27')
     await expect(page.getByTestId('period-badge')).toHaveText('Q2 · 26–50')
@@ -237,5 +237,67 @@ test.describe('Goodstat E2E critical paths', () => {
     await expect(fb.getByRole('status')).toContainText('Feedback saved')
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
     expect(overflow).toBe(false)
+  })
+
+  test('10. Demo: no-signup manual roster, stats, and avatar substitution from the bench', async ({ page }) => {
+    await page.goto('/')
+    await page.getByRole('button', { name: 'Skip' }).click()
+
+    await page.getByText(/Players \(no signup needed\)/).click()
+    await page.getByLabel('Home side name').fill('Younger Guys')
+    await page.getByLabel('Away side name').fill('Veterans')
+    await page.getByLabel('Home players').fill('Tunde, Chidi, Femi, Bola, Seyi, Dapo')
+    await page.getByLabel('Away players').fill('Kunle\nEmeka\nYusuf')
+    await expect(page.getByText('5 starters · 1 on bench')).toBeVisible()
+    await page.getByLabel('Game title').fill('Demo: Younger vs Veterans')
+    await page.getByRole('button', { name: /Start game/ }).click()
+
+    await expect(page.getByRole('heading', { name: 'Demo: Younger vs Veterans' })).toBeVisible()
+    await expect(page.getByText(/Younger Guys vs Veterans/)).toBeVisible()
+
+    // Starters are on court; bench player hidden and no dropdown yet
+    await expect(page.getByRole('button', { name: /^Tunde/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Dapo/ })).toHaveCount(0)
+    await expect(page.getByTestId('sub-dropdown')).toHaveCount(0)
+
+    // Log stats for a starter
+    await page.getByRole('button', { name: /^Tunde/ }).click()
+    await page.getByRole('button', { name: '+2', exact: true }).click()
+    await page.getByRole('button', { name: 'FOUL', exact: true }).click()
+    await expect(page.getByTestId('home-score')).toHaveText('2')
+
+    // Tap avatar -> scrollable bench dropdown
+    await page.getByRole('button', { name: 'Substitute Tunde' }).click()
+    const dropdown = page.getByTestId('sub-dropdown')
+    await expect(dropdown).toBeVisible()
+    await expect(dropdown).toContainText('Sub out Tunde')
+    await dropdown.getByRole('button', { name: /Dapo/ }).click()
+    await expect(dropdown).toHaveCount(0)
+    await expect(page.getByTestId('sub-confirmation')).toContainText('Subbed in Dapo for Tunde')
+
+    // Subbed-in player is selected; log stats for them
+    await expect(page.getByRole('button', { name: /^Dapo/ })).toHaveAttribute('aria-pressed', 'true')
+    await expect(page.getByRole('button', { name: /^Tunde/ })).toHaveCount(0)
+    await page.getByRole('button', { name: '+3', exact: true }).click()
+    await expect(page.getByTestId('home-score')).toHaveText('5')
+
+    // Both players keep their stats in the Live Box Score
+    const box = page.getByTestId('live-box-score')
+    await expect(box).toContainText('Tunde')
+    await expect(box).toContainText('Dapo')
+
+    // Persists across reload (offline-first)
+    await page.reload()
+    await expect(page.getByRole('button', { name: /^Dapo/ })).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Tunde/ })).toHaveCount(0)
+    await expect(page.getByTestId('home-score')).toHaveText('5')
+
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    expect(overflow).toBe(false)
+
+    // Substitution touch targets >= 44px
+    const subBtn = await page.getByRole('button', { name: 'Substitute Dapo' }).boundingBox()
+    expect(subBtn!.height).toBeGreaterThanOrEqual(44)
+    expect(subBtn!.width).toBeGreaterThanOrEqual(44)
   })
 })

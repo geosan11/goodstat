@@ -65,3 +65,9 @@ Covered journeys:
 - `src/lib/phase5.test.ts` (Vitest): target-score and period bands (100 quarters/halves, other targets), automatic period progression, team foul rollup by side and period, quarter reset with kept history, 5-foul bonus (and custom limit), Undo across a period boundary, Dexie `period_number` tagging, scheduled Start Game and early End Game, offline feedback queueing and batched push with the signed-in user id, cm <-> ft/in conversion, and avatar helpers.
 - `e2e/critical-paths.spec.ts` tests 7–9 (Playwright, desktop + Android 360x800): game format picker and bands, period badge, foul rollup/bonus/history/Undo, early End Game, scheduled game with explicit Start Game, profile height two-way sync persisted across reload, and the feedback form.
 - `scripts/sql-test.mjs`: migration 0005 columns/defaults/checks, `period_number` range, and `feedback` RLS (own-row insert, no spoofing, zero anon access, no client reads/updates/deletes), plus re-applying 0001–0005 on a populated database.
+
+## Phase 5 demo additions tests
+
+- `src/lib/demo-lineups.test.tsx` (Vitest): roster parsing, first-5 starters / bench split, roster saved to Dexie and queued, atomic `substitutePlayerLocal` with stats preserved, initials, and the progressive-disclosure substitution UI (hidden by default, opens on avatar tap, swaps and closes, Escape closes).
+- `e2e/critical-paths.spec.ts` test 10: full no-signup demo flow on desktop and Android 360x800.
+- `scripts/sql-test.mjs`: migration 0006 columns, defaults, substitution updates, and anon denial; 0001–0006 re-applied on populated data.

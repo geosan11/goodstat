@@ -94,6 +94,9 @@ export interface Game {
   period_format?: PeriodFormat
   /** Phase 5: collective team fouls in a period that put the other side in the bonus. */
   team_foul_limit?: number
+  /** Optional side labels for demos, e.g. "Younger Guys" / "Veterans". */
+  home_label?: string | null
+  away_label?: string | null
   created_at: string
   updated_at: string
 }
@@ -105,6 +108,10 @@ export interface GamePlayer {
   guest_name: string | null
   side: Side
   jersey_number: number | null
+  /** Demo lineups: true = on court (starter), false = bench. Missing on older local rows = on court. */
+  on_court?: boolean
+  /** Optional small avatar data URL for this game player. */
+  avatar_url?: string | null
   created_at: string
   updated_at: string
 }

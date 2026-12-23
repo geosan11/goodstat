@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addGamePlayerLocal,
+  defaultOnCourtForSide,
+  substitutePlayerLocal,
   db,
   getLocalUserId,
   recordEventAndUpdateScoreLocal,
@@ -14,6 +16,7 @@ import { useActiveGameRealtime } from '../lib/realtime'
 import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
+import { LineupBar } from '../components/LineupBar'
 import type { EventType, Side } from '../lib/types'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
@@ -58,11 +61,32 @@ export function GameLogPage() {
   const [newPlayerName, setNewPlayerName] = useState('')
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
   const [newPlayerJersey, setNewPlayerJersey] = useState('')
+  const [subMsg, setSubMsg] = useState<string | null>(null)
 
   const activePlayerId = useMemo(() => {
-    if (selectedPlayerId && players.some((p) => p.id === selectedPlayerId)) return selectedPlayerId
-    return players[0]?.id ?? null
+    const onCourt = players.filter((p) => p.on_court !== false)
+    const pool = onCourt.length > 0 ? onCourt : players
+    if (selectedPlayerId && pool.some((p) => p.id === selectedPlayerId)) return selectedPlayerId
+    return pool[0]?.id ?? null
   }, [players, selectedPlayerId])
+
+  const homeLabel = game?.home_label?.trim() || 'Home'
+  const awayLabel = game?.away_label?.trim() || 'Away'
+
+  async function handleSubstitute(outId: string, inId: string) {
+    if (!gameId) return
+    const outName = players.find((p) => p.id === outId)?.guest_name ?? 'Player'
+    const inName = players.find((p) => p.id === inId)?.guest_name ?? 'Player'
+    const ok = await substitutePlayerLocal(gameId, outId, inId)
+    if (!ok) return
+    setSelectedPlayerId(inId)
+    setSubMsg('⇄ Subbed in ' + inName + ' for ' + outName)
+  }
+
+  async function handleAddBenchPlayer(name: string, side: Side) {
+    if (!gameId) return
+    return addGamePlayerLocal({ game_id: gameId, guest_name: name, side, on_court: false })
+  }
 
   const activeEvents = useMemo(() => events.filter((e) => !e.voided), [events])
   const lastEvent = activeEvents[activeEvents.length - 1] ?? null
@@ -98,6 +122,7 @@ export function GameLogPage() {
       game_id: gameId,
       guest_name: name,
       side,
+      on_court: await defaultOnCourtForSide(gameId, side),
       jersey_number: jersey,
     })
     setSelectedPlayerId(added.id)
@@ -192,17 +217,17 @@ export function GameLogPage() {
         <div className="min-w-0">
           <h1 className="truncate text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
           <p className="truncate text-xs text-muted">
-            {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}
+            {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}{(game.home_label || game.away_label) ? ' · ' + homeLabel + ' vs ' + awayLabel : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-baseline gap-2 text-right tabular-nums" aria-label="Scoreboard">
           <div>
-            <span className="block text-[10px] font-bold uppercase text-muted">Home</span>
+            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase text-muted">{homeLabel}</span>
             <span className="text-2xl font-black" data-testid="home-score">{homeScore}</span>
           </div>
           <span className="text-xl font-black text-muted">–</span>
           <div>
-            <span className="block text-[10px] font-bold uppercase text-muted">Away</span>
+            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase text-muted">{awayLabel}</span>
             <span className="text-2xl font-black" data-testid="away-score">{awayScore}</span>
           </div>
         </div>
@@ -241,30 +266,18 @@ export function GameLogPage() {
           {!activePlayerId && <span className="text-xs text-warn">Add a player first</span>}
         </div>
 
-        {players.length > 0 && (
-          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" role="group" aria-label="Select player">
-            {players.map((p) => {
-              const selected = p.id === activePlayerId
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => setSelectedPlayerId(p.id)}
-                  aria-pressed={selected}
-                  className={
-                    'min-h-11 shrink-0 whitespace-nowrap rounded-xl border px-3.5 py-2 text-sm font-bold transition-colors ' +
-                    (selected
-                      ? 'border-fg bg-fg text-bg'
-                      : 'border-line bg-surface text-fg')
-                  }
-                >
-                  {p.jersey_number != null ? '#' + p.jersey_number + ' ' : ''}
-                  {p.guest_name ?? 'Player'}
-                  <span className="ml-1.5 text-[10px] opacity-70">{p.side === 'home' ? 'H' : 'A'}</span>
-                </button>
-              )
-            })}
-          </div>
+        <LineupBar
+          players={players}
+          events={events}
+          activePlayerId={activePlayerId}
+          homeLabel={homeLabel}
+          awayLabel={awayLabel}
+          onSelectPlayer={setSelectedPlayerId}
+          onSubstitute={handleSubstitute}
+          onAddBenchPlayer={handleAddBenchPlayer}
+        />
+        {subMsg && (
+          <p role="status" data-testid="sub-confirmation" className="rounded-lg bg-surface px-3 py-1.5 text-xs font-black">{subMsg}</p>
         )}
 
         {/* Tap feedback: confirms the last logged stat + player right above the keypad */}

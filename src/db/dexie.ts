@@ -1,5 +1,6 @@
 import Dexie, { type EntityTable } from 'dexie'
 import { teamPoints } from '../lib/stats'
+import { isOnCourt, STARTERS_PER_SIDE, type RosterEntry } from '../lib/roster'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
   normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore, periodForLeadingScore,
@@ -53,6 +54,14 @@ export class GoodstatDB extends Dexie {
     })
     this.version(3).stores({
       feedback_entries: 'id, created_at, _dirty',
+    })
+    // Demo lineups: on_court / avatar_url are non-indexed fields, so no store change is
+    // needed; backfill defaults on older rows so every game player has an explicit flag.
+    this.version(4).stores({}).upgrade(async (tx) => {
+      await tx.table('game_players').toCollection().modify((p: { on_court?: boolean; avatar_url?: string | null }) => {
+        if (p.on_court === undefined) p.on_court = true
+        if (p.avatar_url === undefined) p.avatar_url = null
+      })
     })
   }
 }
@@ -143,7 +152,7 @@ export async function revokeTeamInviteLocal(inviteId: string) {
 }
 
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
@@ -152,6 +161,8 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
     target_score: normalizeTargetScore(input.target_score ?? DEFAULT_TARGET_SCORE),
     period_format: normalizePeriodFormat(input.period_format ?? DEFAULT_PERIOD_FORMAT),
     team_foul_limit: normalizeFoulLimit(input.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT),
+    home_label: input.home_label?.trim().slice(0, 30) || null,
+    away_label: input.away_label?.trim().slice(0, 30) || null,
     created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -175,12 +186,14 @@ export async function updateGameLocal(
   return updated
 }
 
-export async function addGamePlayerLocal(input: { game_id: string; user_id?: string | null; guest_name?: string | null; side?: 'home' | 'away'; jersey_number?: number | null }) {
+export async function addGamePlayerLocal(input: { game_id: string; user_id?: string | null; guest_name?: string | null; side?: 'home' | 'away'; jersey_number?: number | null; on_court?: boolean; avatar_url?: string | null }) {
   const ts = nowIso()
   const p: LocalGamePlayer = {
     id: newId(), game_id: input.game_id, user_id: input.user_id ?? null,
     guest_name: input.guest_name?.trim() || null, side: input.side ?? 'home',
-    jersey_number: input.jersey_number ?? null, created_at: ts, updated_at: ts, _dirty: 1,
+    jersey_number: input.jersey_number ?? null,
+    on_court: input.on_court ?? true, avatar_url: input.avatar_url ?? null,
+    created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.game_players, db.sync_queue, async () => {
     await db.game_players.add(p)
@@ -388,4 +401,62 @@ export async function saveFeedbackLocal(input: {
     await enqueue('feedback', 'upsert', row.id, stripLocal(row))
   })
   return row
+}
+
+/** Saves a manually typed roster (no signup) into Dexie and queues each player for batched sync. */
+export async function addRosterLocal(gameId: string, roster: RosterEntry[]): Promise<LocalGamePlayer[]> {
+  const out: LocalGamePlayer[] = []
+  await db.transaction('rw', db.game_players, db.sync_queue, async () => {
+    for (const r of roster) {
+      const ts = nowIso()
+      const p: LocalGamePlayer = {
+        id: newId(), game_id: gameId, user_id: null, guest_name: r.guest_name, side: r.side,
+        jersey_number: null, on_court: r.on_court, avatar_url: null,
+        created_at: ts, updated_at: ts, _dirty: 1,
+      }
+      await db.game_players.add(p)
+      await enqueue('game_players', 'upsert', p.id, stripLocal(p))
+      out.push(p)
+    }
+  })
+  return out
+}
+
+/** Default on_court for a quick-added player: on court while the side has fewer than 5 on court. */
+export async function defaultOnCourtForSide(gameId: string, side: 'home' | 'away'): Promise<boolean> {
+  const players = await db.game_players.where('game_id').equals(gameId).toArray()
+  return players.filter((p) => p.side === side && isOnCourt(p)).length < STARTERS_PER_SIDE
+}
+
+/**
+ * Atomic substitution: outPlayer goes to the bench, inPlayer comes on court.
+ * Stats stay attached to each player, so the Live Box Score keeps both.
+ */
+export async function substitutePlayerLocal(gameId: string, outPlayerId: string, inPlayerId: string): Promise<boolean> {
+  let ok = false
+  await db.transaction('rw', db.game_players, db.sync_queue, async () => {
+    const outP = await db.game_players.get(outPlayerId)
+    const inP = await db.game_players.get(inPlayerId)
+    if (!outP || !inP || outP.game_id !== gameId || inP.game_id !== gameId || outP.id === inP.id) return
+    const ts = nowIso()
+    const outUpdated: LocalGamePlayer = { ...outP, on_court: false, updated_at: ts, _dirty: 1 }
+    const inUpdated: LocalGamePlayer = { ...inP, on_court: true, updated_at: nowIso(), _dirty: 1 }
+    await db.game_players.put(outUpdated)
+    await db.game_players.put(inUpdated)
+    await enqueue('game_players', 'upsert', outUpdated.id, stripLocal(outUpdated))
+    await enqueue('game_players', 'upsert', inUpdated.id, stripLocal(inUpdated))
+    ok = true
+  })
+  return ok
+}
+
+/** Moves a bench player onto the court without sending anyone off (used when a side has an open spot). */
+export async function setPlayerOnCourtLocal(playerId: string, onCourt: boolean): Promise<void> {
+  await db.transaction('rw', db.game_players, db.sync_queue, async () => {
+    const p = await db.game_players.get(playerId)
+    if (!p) return
+    const updated: LocalGamePlayer = { ...p, on_court: onCourt, updated_at: nowIso(), _dirty: 1 }
+    await db.game_players.put(updated)
+    await enqueue('game_players', 'upsert', updated.id, stripLocal(updated))
+  })
 }

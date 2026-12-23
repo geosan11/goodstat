@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { createGameLocal, db, getLocalUserId } from '../db/dexie'
+import { addRosterLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
+import { buildRoster, parsePlayerNames, STARTERS_PER_SIDE } from '../lib/roster'
 import { useAuth } from '../auth/AuthProvider'
 import { canCreateGame, FREE_GAME_LIMIT, partitionGameHistory } from '../lib/plans'
 import { trackEvent } from '../lib/analytics'
@@ -31,6 +32,10 @@ export function HomePage() {
   const [periodFormat, setPeriodFormat] = useState<PeriodFormat>(DEFAULT_PERIOD_FORMAT)
   const [startLater, setStartLater] = useState(false)
   const [formErr, setFormErr] = useState<string | null>(null)
+  const [homeLabel, setHomeLabel] = useState('')
+  const [awayLabel, setAwayLabel] = useState('')
+  const [homeNames, setHomeNames] = useState('')
+  const [awayNames, setAwayNames] = useState('')
 
   const targetScore = targetChoice === 'custom' ? Math.round(Number(customTarget)) : Number(targetChoice)
   const targetValid = Number.isFinite(targetScore) && targetScore > 0 && targetScore <= MAX_TARGET_SCORE
@@ -54,11 +59,19 @@ export function HomePage() {
       status: startLater ? 'scheduled' : 'live',
       target_score: targetScore,
       period_format: periodFormat,
+      home_label: homeLabel,
+      away_label: awayLabel,
     })
+    const roster = buildRoster(homeNames, awayNames)
+    if (roster.length > 0) await addRosterLocal(game.id, roster)
     if (!startLater) void trackEvent('game_started', { game_id: game.id, is_team_game: Boolean(teamId) })
     setTitle('')
     setCourt('')
     setSelectedTeamId('')
+    setHomeNames('')
+    setAwayNames('')
+    setHomeLabel('')
+    setAwayLabel('')
     navigate('/games/' + game.id)
   }
 
@@ -148,6 +161,42 @@ export function HomePage() {
             </div>
           </details>
           {formErr && <p role="alert" className="text-xs text-live">{formErr}</p>}
+          <details className="rounded-xl border border-line px-3 py-1" data-testid="manual-roster">
+            <summary className="flex min-h-11 cursor-pointer items-center text-xs font-bold text-muted">
+              Players (no signup needed){(parsePlayerNames(homeNames).length + parsePlayerNames(awayNames).length) > 0 ? ' · ' + (parsePlayerNames(homeNames).length + parsePlayerNames(awayNames).length) + ' added' : ' · type names'}
+            </summary>
+            <div className="space-y-3 pb-2 pt-1">
+              <p className="text-[11px] text-muted">
+                Type names separated by commas or new lines. The first {STARTERS_PER_SIDE} on each side start on court; the rest go to the bench.
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-xs font-bold text-muted">
+                  Home side name
+                  <input className="input min-h-11 text-sm font-normal" placeholder="Home" maxLength={30}
+                    aria-label="Home side name" value={homeLabel} onChange={(e) => setHomeLabel(e.target.value)} />
+                </label>
+                <label className="block text-xs font-bold text-muted">
+                  Away side name
+                  <input className="input min-h-11 text-sm font-normal" placeholder="Away" maxLength={30}
+                    aria-label="Away side name" value={awayLabel} onChange={(e) => setAwayLabel(e.target.value)} />
+                </label>
+              </div>
+              <label className="block text-xs font-bold text-muted">
+                {homeLabel.trim() || 'Home'} players
+                <textarea className="input min-h-20 text-sm font-normal" rows={3}
+                  placeholder="e.g. Tunde, Chidi, Femi, Bola, Seyi, Dapo"
+                  aria-label="Home players" value={homeNames} onChange={(e) => setHomeNames(e.target.value)} />
+                <RosterCount text={homeNames} />
+              </label>
+              <label className="block text-xs font-bold text-muted">
+                {awayLabel.trim() || 'Away'} players
+                <textarea className="input min-h-20 text-sm font-normal" rows={3}
+                  placeholder="e.g. Kunle, Emeka, Yusuf, Ibrahim, Musa"
+                  aria-label="Away players" value={awayNames} onChange={(e) => setAwayNames(e.target.value)} />
+                <RosterCount text={awayNames} />
+              </label>
+            </div>
+          </details>
           <button className="btn min-h-11 w-full" type="submit">{startLater ? 'Create game (start later)' : 'Start game & open Quick-Log'}</button>
           <p className="text-xs text-muted">Saved on this device first, then synced in batches when you are online and signed in.</p>
         </form>
@@ -191,5 +240,16 @@ export function HomePage() {
         />
       )}
     </section>
+  )
+}
+
+function RosterCount({ text }: { text: string }) {
+  const n = parsePlayerNames(text).length
+  if (n === 0) return null
+  const starters = Math.min(n, STARTERS_PER_SIDE)
+  return (
+    <span className="mt-1 block text-[11px] font-semibold text-muted">
+      {starters} starter{starters === 1 ? '' : 's'}{n > starters ? ' · ' + (n - starters) + ' on bench' : ''}
+    </span>
   )
 }

@@ -39,6 +39,7 @@ const migrations = [
   'supabase/migrations/0003_phase3_observability.sql',
   'supabase/migrations/0004_phase4_beta_metrics.sql',
   'supabase/migrations/0005_phase5_game_structure_fouls_feedback.sql',
+  'supabase/migrations/0006_phase5_lineups_and_subs.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -46,7 +47,7 @@ for (const m of migrations) {
   await db.exec(sql)
 }
 await db.exec('grant all on all tables in schema public to service_role')
-ok(true, 'migrations 0001 + 0002 + 0003 + 0004 + 0005 apply twice each (idempotent)')
+ok(true, 'migrations 0001 + 0002 + 0003 + 0004 + 0005 + 0006 apply twice each (idempotent)')
 
 const ids = {}
 for (const [k, email] of [['owner', 'owner@example.test'], ['alice', 'alice@example.test'], ['bob', 'bob@example.test'], ['carol', 'carol@example.test']]) {
@@ -338,6 +339,39 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
   f = await db.query("select count(*)::int n from public.feedback")
   ok(f.rows[0].n === 1, 'migrations 0001-0005 re-apply cleanly on a populated database')
+}
+
+
+// ---- Demo lineups & substitutions (0006) ----
+{
+  let c = await db.query("select column_name, column_default, is_nullable from information_schema.columns where table_schema='public' and table_name='game_players' and column_name in ('on_court','avatar_url') order by column_name")
+  ok(c.rows.length === 2, 'game_players.on_court and avatar_url exist: ' + JSON.stringify(c.rows))
+  c = await db.query("select column_name from information_schema.columns where table_schema='public' and table_name='games' and column_name in ('home_label','away_label')")
+  ok(c.rows.length === 2, 'games.home_label and away_label exist')
+
+  const g = await as('authenticated', ids.bob, () => db.query("insert into public.games (created_by, title, home_label, away_label) values ($1, 'Demo', 'Younger Guys', 'Veterans') returning id", [ids.bob]))
+  const gid = rows(g)[0]?.id
+  ok(!g.error && gid, 'creator sets side labels ' + (g.error || ''))
+  let p = await as('authenticated', ids.bob, () => db.query("insert into public.game_players (game_id, guest_name, side) values ($1, 'Tunde', 'home') returning id, on_court, avatar_url", [gid]))
+  ok(!p.error && rows(p)[0]?.on_court === true && rows(p)[0]?.avatar_url === null, 'game_players.on_court defaults to true ' + (p.error || ''))
+  const starter = rows(p)[0]?.id
+  p = await as('authenticated', ids.bob, () => db.query("insert into public.game_players (game_id, guest_name, side, on_court) values ($1, 'Dapo', 'home', false) returning id, on_court", [gid]))
+  ok(!p.error && rows(p)[0]?.on_court === false, 'bench player stored with on_court false ' + (p.error || ''))
+  const bench = rows(p)[0]?.id
+  p = await as('authenticated', ids.bob, () => db.query("update public.game_players set on_court = (id = $2) where id in ($1, $2) returning id, on_court", [starter, bench]))
+  ok(!p.error && rows(p).length === 2, 'scorer can substitute (update on_court) ' + (p.error || ''))
+  p = await as('authenticated', ids.alice, () => db.query("update public.game_players set on_court = false where game_id = $1 returning id", [gid]))
+  ok(!!p.error || rows(p).length === 0, 'non-scorer cannot change lineups')
+  p = await as('anon', null, () => db.query('select on_court from public.game_players'))
+  ok(!!p.error || rows(p).length === 0, 'anon cannot read game_players lineups')
+  p = await as('anon', null, () => db.query("insert into public.game_players (game_id, guest_name, on_court) values ($1, 'Anon', false)", [gid]))
+  ok(!!p.error, 'anon cannot insert game_players')
+  p = await as('authenticated', ids.bob, () => db.query("update public.games set home_label = $2 where id = $1", [gid, 'x'.repeat(31)]))
+  ok(!!p.error, 'side labels limited to 30 chars')
+
+  for (const m of migrations) { const sql = readFileSync(m, 'utf8'); await db.exec(sql) }
+  p = await db.query("select count(*)::int n from public.game_players where game_id = $1 and on_court = false", [gid])
+  ok(p.rows[0].n === 1, 'migrations 0001-0006 re-apply cleanly and keep lineup data')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

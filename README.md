@@ -24,7 +24,7 @@ See [docs/TESTING.md](docs/TESTING.md) for the full test suite guide.
 npm run lint       # oxlint
 npm run typecheck  # tsc -b (app + api)
 npm test           # vitest unit & integration tests (incl. rapid-tap & 65-event sync stress tests)
-npm run test:sql   # applies migrations 0001 + 0002 + 0003 + 0004 + 0005 to in-memory Postgres (PGlite) and checks RLS
+npm run test:sql   # applies migrations 0001 + 0002 + 0003 + 0004 + 0005 + 0006 to in-memory Postgres (PGlite) and checks RLS
 npm run build      # type-check + production build + service worker
 npm run test:e2e   # Playwright E2E suite (desktop + 360x800 Android viewport)
 ```
