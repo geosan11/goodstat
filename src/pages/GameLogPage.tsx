@@ -17,6 +17,7 @@ import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import { LineupBar } from '../components/LineupBar'
+import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
 import type { EventType, Side } from '../lib/types'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
@@ -255,6 +256,14 @@ export function GameLogPage() {
           </span>
         </div>
       )}
+        <ActivePeriodTeamRollup
+          periodLabel={formatPeriodBadge(flow.currentPeriod, targetScore, periodFormat).split(' · ')[0]}
+          home={flow.currentTeamStats.home}
+          away={flow.currentTeamStats.away}
+          homeLabel={homeLabel}
+          awayLabel={awayLabel}
+          bonus={flow.currentBonus}
+        />
       </div>
 
       {/* Quick-Log Court Tap Targets */}
@@ -383,6 +392,10 @@ export function GameLogPage() {
         onSelectPlayer={setSelectedPlayerId}
         fouls={flow.fouls}
         currentPeriod={flow.currentPeriod}
+        teamStats={flow.teamStats}
+        teamTotals={flow.teamTotals}
+        homeLabel={homeLabel}
+        awayLabel={awayLabel}
       />
 
       {/* Recent Play-by-Play */}

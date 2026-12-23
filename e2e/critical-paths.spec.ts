@@ -192,8 +192,32 @@ test.describe('Goodstat E2E critical paths', () => {
     const history = page.getByTestId('foul-history')
     await expect(history).toContainText('5(Bonus)')
 
-    // Undo back across the boundary -> Q1 restored
-    await page.getByRole('button', { name: /^Undo/ }).click()
+    // Per-period team stats for all core stats (Q1 history kept after advancing to Q2)
+    const teamStats = page.getByTestId('team-stats-history')
+    await expect(teamStats).toContainText('Team stats by period')
+    const ptsRow = teamStats.locator('[data-stat-row="pts"]')
+    await expect(ptsRow).toContainText('27')
+    await expect(teamStats.locator('[data-stat-row="pf"]').first()).toContainText('5(Bonus)')
+    await teamStats.getByRole('button', { name: /^Q1/ }).click()
+    await expect(ptsRow).toContainText('27')
+    await teamStats.getByRole('button', { name: 'All', exact: true }).click()
+    // Q2 active rollup starts empty; log REB/AST/STL for Tunde and see them roll up
+    for (const label of ['REB', 'AST', 'STL']) await page.getByRole('button', { name: label, exact: true }).click()
+    const rollupHome = page.getByTestId('rollup-home')
+    await expect(rollupHome.locator('[data-stat="reb"]')).toHaveText('1')
+    await expect(rollupHome.locator('[data-stat="ast"]')).toHaveText('1')
+    await expect(rollupHome.locator('[data-stat="stl"]')).toHaveText('1')
+    await teamStats.getByRole('button', { name: /^Q2/ }).click()
+    await expect(teamStats.locator('[data-stat-row="reb"]')).toContainText('1')
+    await teamStats.getByRole('button', { name: /^Q1/ }).click()
+    await expect(teamStats.locator('[data-stat-row="reb"]')).toContainText('0')
+    await teamStats.getByRole('button', { name: 'All', exact: true }).click()
+    const overflowStats = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    expect(overflowStats).toBe(false)
+
+    // Undo STL, AST, REB, then the +3 back across the boundary -> Q1 restored
+    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /^Undo/ }).click()
+    await expect(page.getByTestId('home-score')).toHaveText('24')
     await expect(page.getByTestId('period-badge')).toHaveText('Q1 · 0–25')
     await expect(page.getByTestId('bonus-badge')).toBeVisible()
 

@@ -1,6 +1,7 @@
 import { boxScores, sumBoxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer } from '../lib/types'
-import type { PeriodFouls } from '../lib/periods'
+import type { PeriodFouls, PeriodTeamStats, TeamStatLine } from '../lib/periods'
+import { TeamStatsByPeriod } from './TeamPeriodStats'
 
 interface LiveBoxScoreProps {
   players: GamePlayer[]
@@ -10,9 +11,13 @@ interface LiveBoxScoreProps {
   /** Phase 5: historical per-period team fouls (kept after the active period resets). */
   fouls?: PeriodFouls[]
   currentPeriod?: number
+  teamStats?: PeriodTeamStats[]
+  teamTotals?: { home: TeamStatLine; away: TeamStatLine }
+  homeLabel?: string
+  awayLabel?: string
 }
 
-export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod }: LiveBoxScoreProps) {
+export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away' }: LiveBoxScoreProps) {
   const scores = boxScores(events, players.map((p) => p.id))
   const rows = players.map((p) => ({
     player: p,
@@ -103,36 +108,15 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
           </tr>
         </tfoot>
       </table>
-      {fouls && fouls.length > 0 && (
-        <div className="border-t border-line px-4 py-2.5" data-testid="foul-history">
-          <h3 className="mb-1.5 text-[11px] font-black uppercase tracking-wide text-muted">Team fouls by period</h3>
-          <table className="w-full border-collapse text-center text-xs tabular-nums">
-            <thead>
-              <tr className="text-muted">
-                <th className="py-1 text-left font-bold">Side</th>
-                {fouls.map((f) => (
-                  <th key={f.period} className={'py-1 font-bold ' + (f.period === currentPeriod ? 'text-fg underline' : '')}>{f.label}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {(['home', 'away'] as const).map((side) => (
-                <tr key={side}>
-                  <td className="py-1 text-left font-bold">{side === 'home' ? 'Home' : 'Away'}</td>
-                  {fouls.map((f) => {
-                    const n = side === 'home' ? f.home : f.away
-                    const bonus = side === 'home' ? f.homeBonus : f.awayBonus
-                    return (
-                      <td key={f.period} className="py-1">
-                        {n}{bonus && <span className="ml-0.5 text-[10px] font-black text-warn">(Bonus)</span>}
-                      </td>
-                    )
-                  })}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {fouls && fouls.length > 0 && teamStats && teamTotals && (
+        <TeamStatsByPeriod
+          teamStats={teamStats}
+          teamTotals={teamTotals}
+          fouls={fouls}
+          currentPeriod={currentPeriod ?? 1}
+          homeLabel={homeLabel}
+          awayLabel={awayLabel}
+        />
       )}
     </div>
   )

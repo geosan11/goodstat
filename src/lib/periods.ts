@@ -94,6 +94,68 @@ export interface PeriodFouls {
   awayBonus: boolean
 }
 
+/** Team totals for one side, rolled up from individual player taps. */
+export interface TeamStatLine {
+  pts: number
+  ft: number
+  fg2: number
+  fg3: number
+  reb: number
+  reb_off: number
+  reb_def: number
+  ast: number
+  stl: number
+  blk: number
+  tov: number
+  pf: number
+}
+
+export interface PeriodTeamStats {
+  period: number
+  label: string
+  home: TeamStatLine
+  away: TeamStatLine
+}
+
+export const TEAM_STAT_ROWS: { key: keyof TeamStatLine; label: string }[] = [
+  { key: 'pts', label: 'PTS' },
+  { key: 'ft', label: '1PT' },
+  { key: 'fg2', label: '2PT' },
+  { key: 'fg3', label: '3PT' },
+  { key: 'reb', label: 'REB' },
+  { key: 'ast', label: 'AST' },
+  { key: 'stl', label: 'STL' },
+  { key: 'blk', label: 'BLK' },
+  { key: 'tov', label: 'TOV' },
+  { key: 'pf', label: 'PF' },
+]
+
+export function emptyTeamLine(): TeamStatLine {
+  return { pts: 0, ft: 0, fg2: 0, fg3: 0, reb: 0, reb_off: 0, reb_def: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0 }
+}
+
+function applyTeamStat(line: TeamStatLine, t: EventType) {
+  switch (t) {
+    case 'ft_made': line.pts += 1; line.ft++; break
+    case 'fg2_made': line.pts += 2; line.fg2++; break
+    case 'fg3_made': line.pts += 3; line.fg3++; break
+    case 'reb_off': line.reb_off++; line.reb++; break
+    case 'reb_def': line.reb_def++; line.reb++; break
+    case 'ast': line.ast++; break
+    case 'stl': line.stl++; break
+    case 'blk': line.blk++; break
+    case 'tov': line.tov++; break
+    case 'pf': line.pf++; break
+    default: break // misses are not core counted stats
+  }
+}
+
+function addLine(a: TeamStatLine, b: TeamStatLine): TeamStatLine {
+  const out = emptyTeamLine()
+  for (const k of Object.keys(out) as (keyof TeamStatLine)[]) out[k] = a[k] + b[k]
+  return out
+}
+
 export interface GameFlow {
   /** Period in effect for the next event. */
   currentPeriod: number
@@ -106,6 +168,12 @@ export interface GameFlow {
   /** Current-period team fouls. */
   currentFouls: { home: number; away: number }
   currentBonus: { home: boolean; away: boolean }
+  /** All core team stats per period per side (history kept after periods advance). */
+  teamStats: PeriodTeamStats[]
+  /** Full-game team totals per side. */
+  teamTotals: { home: TeamStatLine; away: TeamStatLine }
+  /** Active-period team totals per side. */
+  currentTeamStats: { home: TeamStatLine; away: TeamStatLine }
 }
 
 function pointsOf(t: EventType): number {
@@ -133,6 +201,8 @@ export function computeGameFlow(
   const home = Array.from({ length: count }, () => 0)
   const away = Array.from({ length: count }, () => 0)
   const periodByEventId = new Map<string, number>()
+  const homeStats = Array.from({ length: count }, emptyTeamLine)
+  const awayStats = Array.from({ length: count }, emptyTeamLine)
 
   const ordered = [...events].sort((a, b) => (a.occurred_at < b.occurred_at ? -1 : a.occurred_at > b.occurred_at ? 1 : 0))
   let hs = 0
@@ -146,6 +216,8 @@ export function computeGameFlow(
     const pts = pointsOf(e.event_type)
     if (side === 'home') hs += pts
     else if (side === 'away') as += pts
+    if (side === 'home') applyTeamStat(homeStats[period - 1], e.event_type)
+    else if (side === 'away') applyTeamStat(awayStats[period - 1], e.event_type)
     if (e.event_type === 'pf' && side) {
       if (side === 'home') home[period - 1]++
       else away[period - 1]++
@@ -163,6 +235,12 @@ export function computeGameFlow(
     awayBonus: away[i] >= limit,
   }))
   const cur = fouls[currentPeriod - 1]
+  const teamStats: PeriodTeamStats[] = bands.map((b, i) => ({ period: b.period, label: b.label, home: homeStats[i], away: awayStats[i] }))
+  const teamTotals = {
+    home: homeStats.reduce(addLine, emptyTeamLine()),
+    away: awayStats.reduce(addLine, emptyTeamLine()),
+  }
+  const curStats = teamStats[currentPeriod - 1]
   return {
     currentPeriod,
     leadingScore,
@@ -171,6 +249,9 @@ export function computeGameFlow(
     fouls,
     currentFouls: { home: cur.home, away: cur.away },
     currentBonus: { home: cur.homeBonus, away: cur.awayBonus },
+    teamStats,
+    teamTotals,
+    currentTeamStats: { home: curStats.home, away: curStats.away },
   }
 }
 

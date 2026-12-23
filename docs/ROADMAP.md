@@ -27,6 +27,14 @@ Note: period_number is stored on each event as it is logged. The screens always 
 
 Not done yet: per-player photos for game players (the `avatar_url` column exists and is displayed when set, but there is no upload control for guest players), and a substitution history / minutes-played view.
 
+## Per-period team rollup for all core stats (implemented)
+
+- Every player tap (1PT, 2PT, 3PT, REB including offensive/defensive, AST, STL, BLK, TOV, FOUL) rolls up automatically to that player's side for the active period and the full game. No team-level tap.
+- Periods are recalculated from the event log exactly as for fouls, so Undo across a period boundary fixes both the active-period rollup and the history.
+- Court scoreboard: compact "Q1 team" rollup table for both sides (custom side names) with PTS, 1PT, 2PT, 3PT, REB, AST, STL, BLK, TOV, PF and a B marker for the bonus. The +2 button stays within thumb reach on 360x800.
+- Live Box Score: "Team stats by period" replaces "Team fouls by period", with All / Q1-Q4 (or H1-H2) / Total selector, Home and Away columns per period, and the (Bonus) marker on PF. Earlier periods stay visible after the period advances.
+- No schema change: everything is computed client-side from local game_events.
+
 ## Deferred: Phase 6, live backend and court presence
 
 - Player presence: "active / coming today", "no longer active", bouncing-ball indicator and live active-player count.
