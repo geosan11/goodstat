@@ -66,3 +66,33 @@ Vite inlines these at build time, so redeploy after changing them.
 
 Never expose the `service_role` key in the frontend. Paystack billing (₦2,000/month Pro) is a
 later phase and will need a server function holding the Paystack secret and the service role key.
+
+## 6. Google OAuth ("Continue with Google")
+
+The sign-in and sign-up screens show **Continue with Google**. The app calls
+`supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: window.location.origin, queryParams: { prompt: 'select_account' } } })`.
+Supabase needs a Google OAuth client before the button works; until then users see
+"Google sign-in is not switched on for goodStat yet".
+
+Project: `goodstat`, ref `cxqmlcuaplrgybarncfu`.
+
+### Google Cloud
+1. [Google Cloud Console](https://console.cloud.google.com/) → create or pick a project → **APIs & Services → OAuth consent screen** (Google Auth Platform → Branding/Audience). App name **goodStat**, support email, audience **External**, publish to production (or add test users while in testing).
+2. **APIs & Services → Credentials → Create credentials → OAuth client ID** → Application type **Web application**.
+3. **Authorized JavaScript origins**:
+   - `https://goodstat.vercel.app`
+   - `http://localhost:5173`
+4. **Authorized redirect URIs** (the Supabase callback, not the app URL):
+   - `https://cxqmlcuaplrgybarncfu.supabase.co/auth/v1/callback`
+5. Copy the **Client ID** and **Client secret**.
+
+### Supabase
+1. Dashboard → project `goodstat` → **Authentication → Sign In / Providers → Google**: enable, paste the Client ID and Client secret, save.
+2. **Authentication → URL Configuration**:
+   - Site URL: `https://goodstat.vercel.app`
+   - Redirect URLs: `https://goodstat.vercel.app/**`, `https://goodstat-*.vercel.app/**` (previews, optional), `http://localhost:5173/**`
+
+### What happens after Google sign-in
+- Supabase creates the `auth.users` row; the `handle_new_user` trigger creates the `profiles` row.
+- The app pulls the profile, fills an empty display name / avatar from Google's `user_metadata` (`full_name`/`name`, `avatar_url`/`picture`) without overwriting existing values or unsynced local edits, then calls `claim_email_invites()` and syncs.
+- OAuth errors returned in the URL (`?error=...&error_description=...` or `#error=...`) show a friendly message on the sign-in screen and are removed from the address bar.

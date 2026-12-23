@@ -1,4 +1,6 @@
-import { NavLink, Outlet } from 'react-router-dom'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { useEffect } from 'react'
+import { readOAuthCallbackError, takeOAuthCallbackMessage } from '../lib/oauth'
 import { SetupBanner } from './SetupBanner'
 import { PwaInstallPrompt } from './PwaInstallPrompt'
 import { SyncStatus } from './SyncStatus'
@@ -14,6 +16,17 @@ const tabs = [
 
 export function Layout() {
   const { configured, user } = useAuth()
+  const location = useLocation()
+  const navigate = useNavigate()
+
+  // Google/Supabase return OAuth failures to the Site URL (usually "/").
+  // Move the user to the sign-in screen, which shows a friendly message.
+  useEffect(() => {
+    if (location.pathname === '/auth') return
+    if (!readOAuthCallbackError(window.location.href)) return
+    takeOAuthCallbackMessage()
+    navigate('/auth', { replace: true })
+  }, [location.pathname, location.search, location.hash, navigate])
   return (
     <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg">
       <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">

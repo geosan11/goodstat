@@ -2,6 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { BrandLockup } from '../components/BrandMark'
+import { GoogleSignInButton, OrDivider } from '../components/GoogleSignInButton'
+import { takeOAuthCallbackMessage } from '../lib/oauth'
 
 type Mode = 'signin' | 'signup' | 'magic'
 
@@ -10,8 +12,10 @@ export function AuthPage() {
   const [mode, setMode] = useState<Mode>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
-  const [msg, setMsg] = useState<string | null>(null)
+  // An OAuth error returned in the URL, or one found by the app shell on another route.
+  const [msg, setMsg] = useState<string | null>(() => takeOAuthCallbackMessage())
   const [busy, setBusy] = useState(false)
+
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -36,12 +40,19 @@ export function AuthPage() {
       <h1 className="text-2xl font-black">Your pickup stats</h1>
       {!auth.configured ? (
         <div className="card space-y-3">
+          <button type="button" disabled
+            className="flex min-h-12 w-full items-center justify-center gap-3 rounded-[0.625rem] border border-[#747775] bg-white px-4 py-2.5 text-base font-semibold text-[#1f1f1f] opacity-60">
+            Continue with Google
+          </button>
           <p className="font-semibold">Accounts are not set up in this build.</p>
           <p className="text-sm text-muted">You can still try the app locally. Your profile and games are saved on this device only.</p>
           <Link to="/profile" className="btn inline-block">Set up a local profile</Link>
         </div>
       ) : (
-        <form onSubmit={onSubmit} className="card space-y-3">
+        <div className="card space-y-3">
+          <GoogleSignInButton onError={setMsg} disabled={busy} />
+          <OrDivider />
+        <form onSubmit={onSubmit} className="space-y-3">
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1 text-sm font-bold">
             {(['signin', 'signup', 'magic'] as Mode[]).map((m) => (
               <button key={m} type="button" onClick={() => { setMode(m); setMsg(null) }}
@@ -63,8 +74,9 @@ export function AuthPage() {
           <button className="btn w-full" disabled={busy} type="submit">
             {busy ? 'Please wait…' : mode === 'magic' ? 'Send magic link' : mode === 'signup' ? 'Create account' : 'Sign in'}
           </button>
-          {msg && <p role="alert" className="text-sm">{msg}</p>}
         </form>
+          {msg && <p role="alert" className="text-sm">{msg}</p>}
+        </div>
       )}
     </section>
   )
