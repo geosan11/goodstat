@@ -8,6 +8,7 @@ import {
   correctPlayerStatLocal,
   defaultOnCourtForSide,
   substitutePlayerLocal,
+  switchPlayerSideLocal,
   db,
   getLocalUserId,
   recordEventAndUpdateScoreLocal,
@@ -138,6 +139,15 @@ export function GameLogPage() {
   async function handleAddBenchPlayer(name: string, side: Side) {
     if (!gameId) return
     return addGamePlayerLocal({ game_id: gameId, guest_name: name, side, on_court: false })
+  }
+
+  async function handleSwitchSide(playerId: string) {
+    if (!gameId || !game || game.status === 'completed') return
+    const res = await switchPlayerSideLocal(gameId, playerId)
+    if (!res) return
+    const name = res.player.guest_name ?? 'Player'
+    setSubMsg('⇄ Moved ' + name + ' to ' + (res.to === 'home' ? homeLabel : awayLabel) + (res.onCourt ? ' · on court' : ' · bench'))
+    closeSheet()
   }
 
   const activeEvents = useMemo(() => events.filter((e) => !e.voided), [events])
@@ -483,6 +493,8 @@ export function GameLogPage() {
           onClose={closeSheet}
           onSubstitute={handleSubstitute}
           onAddBenchPlayer={handleAddBenchPlayer}
+          oppositeSideLabel={game.status !== 'completed' && isRecordKeeper ? (sheetPlayer.side === 'home' ? awayLabel : homeLabel) : undefined}
+          onSwitchSide={game.status !== 'completed' && isRecordKeeper ? handleSwitchSide : undefined}
           feedback={(
             <>
         {correcting && isRecordKeeper && (

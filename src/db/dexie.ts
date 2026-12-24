@@ -609,6 +609,40 @@ export async function substitutePlayerLocal(gameId: string, outPlayerId: string,
   return ok
 }
 
+export interface SwitchSideResult {
+  player: LocalGamePlayer
+  from: 'home' | 'away'
+  to: 'home' | 'away'
+  onCourt: boolean
+}
+
+/**
+ * Mid-game team switch: moves a player to the opposite side while the game is not Final.
+ * Placement on the new side follows the latecomer rule: on court while that side has
+ * fewer than STARTERS_PER_SIDE on court, otherwise on its bench. Stat events are never
+ * touched; they stay attached to the player. Writes Dexie first and queues the
+ * game_players upsert (plus the refreshed game score) for incremental sync.
+ */
+export async function switchPlayerSideLocal(gameId: string, playerId: string): Promise<SwitchSideResult | null> {
+  let result: SwitchSideResult | null = null
+  await db.transaction('rw', [db.games, db.game_players, db.game_events, db.sync_queue], async () => {
+    const game = await db.games.get(gameId)
+    const p = await db.game_players.get(playerId)
+    if (!game || !p || p.game_id !== gameId || game.status === 'completed') return
+    const from = p.side
+    const to: 'home' | 'away' = from === 'home' ? 'away' : 'home'
+    const players = await db.game_players.where('game_id').equals(gameId).toArray()
+    const targetOnCourt = players.filter((o) => o.id !== p.id && o.side === to && isOnCourt(o)).length
+    const onCourt = targetOnCourt < STARTERS_PER_SIDE
+    const updated: LocalGamePlayer = { ...p, side: to, on_court: onCourt, updated_at: nowIso(), _dirty: 1 }
+    await db.game_players.put(updated)
+    await enqueue('game_players', 'upsert', updated.id, stripLocal(updated))
+    await recomputeGameScoreInTx(gameId, false)
+    result = { player: updated, from, to, onCourt }
+  })
+  return result
+}
+
 /** Moves a bench player onto the court without sending anyone off (used when a side has an open spot). */
 export async function setPlayerOnCourtLocal(playerId: string, onCourt: boolean): Promise<void> {
   await db.transaction('rw', db.game_players, db.sync_queue, async () => {

@@ -21,20 +21,25 @@ interface PlayerStatSheetProps {
   onClose: () => void
   onSubstitute: (outId: string, inId: string) => Promise<void> | void
   onAddBenchPlayer: (name: string, side: Side) => Promise<GamePlayer | void> | void
+  /** Label of the opposite team; when set (and onSwitchSide given) the switch-team button shows. */
+  oppositeSideLabel?: string
+  onSwitchSide?: (playerId: string) => Promise<void> | void
 }
 
 /** Slide-up bottom sheet with everything to adjust for the tapped court player. */
 export function PlayerStatSheet({
   player, players, events, sideLabel, isRecordKeeper, canCorrect, correcting, onToggleCorrecting,
   correctPad, statPad, feedback, undo, onClose, onSubstitute, onAddBenchPlayer,
+  oppositeSideLabel, onSwitchSide,
 }: PlayerStatSheetProps) {
   const [subOpen, setSubOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [newName, setNewName] = useState('')
+  const [switching, setSwitching] = useState(false)
   const closeRef = useRef<HTMLButtonElement>(null)
   const name = player.guest_name ?? 'Player'
 
-  useEffect(() => { setSubOpen(false); setShowAll(false); setNewName('') }, [player.id])
+  useEffect(() => { setSubOpen(false); setShowAll(false); setNewName(''); setSwitching(false) }, [player.id])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -65,6 +70,11 @@ export function PlayerStatSheet({
   async function pick(inId: string) {
     setSubOpen(false)
     await onSubstitute(player.id, inId)
+  }
+  async function switchSide() {
+    if (!onSwitchSide || switching) return
+    setSwitching(true)
+    try { await onSwitchSide(player.id) } finally { setSwitching(false) }
   }
   async function addBench() {
     const n = newName.trim()
@@ -151,6 +161,15 @@ export function PlayerStatSheet({
               <button type="button" className="btn-ghost min-h-11 px-3 text-xs font-bold" onClick={() => void addBench()}>Sub in</button>
             </div>
           </div>
+        )}
+
+        {onSwitchSide && oppositeSideLabel && (
+          <button type="button" data-testid="switch-team" disabled={switching} onClick={() => void switchSide()}
+            aria-label={'Switch ' + name + ' to ' + oppositeSideLabel}
+            className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-brand bg-brand-soft px-4 py-2 text-sm font-black text-brand shadow-sm transition-transform active:scale-[0.98] disabled:opacity-50">
+            <span aria-hidden className="text-base leading-none">⇄</span>
+            <span className="min-w-0 truncate">{switching ? 'Switching…' : 'Switch to ' + oppositeSideLabel}</span>
+          </button>
         )}
 
         <div className="mt-3 space-y-2">
