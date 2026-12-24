@@ -22,8 +22,8 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
-export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback']
-export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events']
+export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts']
+export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts']
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
@@ -168,7 +168,8 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
         try {
           if (op === 'upsert') {
             const rows = batch.map((b) => b.payload)
-            await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId })) : rows, conflictKey(table))
+            await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId }))
+              : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId })) : rows, conflictKey(table))
           } else if (op === 'void') {
             const clientIds = batch.map((b) => String(b.payload.client_id))
             if (remote.voidEvents) await remote.voidEvents(clientIds, batch.map((b) => b.payload))
@@ -227,6 +228,7 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'game_players': await db.game_players.update(it.record_id, { _dirty: 0 }); break
       case 'game_events': await db.game_events.update(it.record_id, { _dirty: 0 }); break
       case 'feedback': await db.feedback_entries.update(it.record_id, { _dirty: 0 }); break
+      case 'feed_posts': await db.feed_posts.update(it.record_id, { _dirty: 0 }); break
     }
   }
 }

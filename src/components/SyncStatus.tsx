@@ -31,6 +31,8 @@ export function SyncStatus({ signedIn }: { signedIn: boolean }) {
   })
   const canSync = isSupabaseConfigured && signedIn && online && !busy
 
+  // Instagram-clean header: a compact cloud icon + status dot. The full status
+  // text stays in the DOM (screen readers) and in the tooltip.
   return (
     <button
       type="button"
@@ -39,14 +41,18 @@ export function SyncStatus({ signedIn }: { signedIn: boolean }) {
         setBusy(true)
         try { await syncNow(undefined, { force: view.canRetry }) } catch { /* status pill reflects the result */ } finally { setBusy(false) }
       }}
-      className="inline-flex min-h-11 items-center gap-2 rounded-full border border-line px-3 py-1 text-xs font-semibold disabled:opacity-80"
+      className="relative inline-flex h-11 w-11 items-center justify-center rounded-full text-fg transition-colors hover:bg-brand-soft disabled:opacity-90"
       aria-label={'Sync status: ' + view.label}
       aria-live="polite"
       data-testid="sync-status"
-      title={canSync ? 'Sync now' : view.label}
+      title={canSync ? view.label + ' · Sync now' : view.label}
     >
-      <span className={'h-2 w-2 shrink-0 rounded-full ' + TONE_CLASS[view.tone]} aria-hidden />
-      <span className="max-w-[11rem] truncate sm:max-w-none">{view.label}</span>
+      <svg className="h-6 w-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden focusable="false">
+        <path d="M7 18a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 8.5a4.25 4.25 0 0 1 .5 8.47" />
+        <path d="M9 14.5l2.2 2.2L15.5 12" />
+      </svg>
+      <span className={'absolute right-1.5 top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-bg ' + TONE_CLASS[view.tone]} aria-hidden />
+      <span className="sr-only">{view.label}</span>
     </button>
   )
 }

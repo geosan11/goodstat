@@ -41,6 +41,7 @@ const migrations = [
   'supabase/migrations/0005_phase5_game_structure_fouls_feedback.sql',
   'supabase/migrations/0006_phase5_lineups_and_subs.sql',
   'supabase/migrations/0007_phase5_period_modes_and_timers.sql',
+  'supabase/migrations/0008_feed_posts.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -451,6 +452,38 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(ev.rows[0]?.period_mode === 'time' && ev.rows[0]?.period_elapsed_seconds.length === 2, 'migrations 0001-0007 re-apply twice cleanly and keep timer data')
   const caps2 = await db.query("select pg_get_constraintdef(oid) def from pg_constraint where conrelid = 'public.games'::regclass and contype = 'c' and pg_get_constraintdef(oid) ilike '%target_score%'")
   ok(caps2.rows.length === 1 && !/<=/.test(caps2.rows[0].def), 'target_score upper bound stays relaxed after re-applying 0001-0007')
+}
+
+
+// ---- 0008 feed posts ----
+{
+  const t = await db.query("select relrowsecurity r from pg_class where oid = 'public.feed_posts'::regclass")
+  ok(t.rows[0]?.r === true, 'feed_posts exists with RLS enabled')
+  const ins = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, author_name, body, category, court_name) values ($1, 'Alice', 'Run at Rowe Park, 6pm', 'run_alert', 'Rowe Park') returning id, updated_at", [ids.alice]))
+  ok(!ins.error && rows(ins).length === 1, 'author can insert own feed post')
+  const pid = rows(ins)[0]?.id
+  const spoof = await as('authenticated', ids.bob, () => db.query(
+    "insert into public.feed_posts (author_id, body) values ($1, 'spoof')", [ids.alice]))
+  ok(!!spoof.error, 'cannot insert a feed post as another author')
+  const bad = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, category) values ($1, 'x', 'spam')", [ids.alice]))
+  ok(!!bad.error, 'feed post category is constrained')
+  const seen = await as('authenticated', ids.bob, () => db.query("select id from public.feed_posts where id = $1", [pid]))
+  ok(!seen.error && rows(seen).length === 1, 'other signed-in players can read the feed')
+  const anonRead = await as('anon', null, () => db.query("select id from public.feed_posts"))
+  ok(!!anonRead.error || rows(anonRead).length === 0, 'anon cannot read feed posts')
+  const before = rows(ins)[0]?.updated_at
+  await db.query('select pg_sleep(0.01)')
+  const other = await as('authenticated', ids.bob, () => db.query("update public.feed_posts set deleted_at = now() where id = $1 returning id", [pid]))
+  ok(!!other.error || rows(other).length === 0, 'non-author cannot delete/update a feed post')
+  const own = await as('authenticated', ids.alice, () => db.query("update public.feed_posts set deleted_at = now() where id = $1 returning id, updated_at", [pid]))
+  ok(!own.error && rows(own).length === 1, 'author can soft-delete own feed post')
+  ok(rows(own)[0] && new Date(rows(own)[0].updated_at) > new Date(before), 'soft delete bumps updated_at (incremental pull sees it)')
+  const steal = await as('authenticated', ids.alice, () => db.query("update public.feed_posts set author_id = $2 where id = $1", [pid, ids.bob]))
+  ok(!!steal.error, 'author cannot reassign a feed post to someone else')
+  const priv = await db.query("select has_table_privilege('service_role', 'public.feed_posts', 'select') s, has_table_privilege('service_role', 'public.feed_posts', 'update') u, has_table_privilege('anon', 'public.feed_posts', 'select') a")
+  ok(priv.rows[0].s && priv.rows[0].u && !priv.rows[0].a, 'service_role has full access to feed_posts; anon has none')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

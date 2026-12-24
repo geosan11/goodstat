@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import { readOAuthCallbackError, takeOAuthCallbackMessage } from '../lib/oauth'
 import { SetupBanner } from './SetupBanner'
 import { PwaInstallPrompt } from './PwaInstallPrompt'
@@ -7,11 +7,48 @@ import { SyncStatus } from './SyncStatus'
 import { useAuth } from '../auth/AuthProvider'
 import { ThemeToggle } from './ThemeToggle'
 import { BrandLockup } from './BrandMark'
+import { focusStartGame } from '../lib/startGame'
 
-const tabs = [
-  { to: '/', label: 'Games', end: true },
-  { to: '/teams', label: 'Teams' },
-  { to: '/profile', label: 'Profile' },
+type IconProps = { className?: string }
+const svgProps = {
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.9,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+  focusable: 'false' as const,
+}
+const PlusIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}><path d="M12 5v14M5 12h14" /></svg>
+)
+const FeedIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}><path d="M4 10.5 12 4l8 6.5V20a1 1 0 0 1-1 1h-5v-6h-4v6H5a1 1 0 0 1-1-1z" /></svg>
+)
+const GamesIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}>
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M3.5 12h17M12 3.5v17M6 6c3 3.2 3 8.8 0 12M18 6c-3 3.2-3 8.8 0 12" />
+  </svg>
+)
+const TeamsIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}>
+    <circle cx="9" cy="8.5" r="3.2" />
+    <path d="M3.5 19.5c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5" />
+    <circle cx="16.5" cy="9.5" r="2.5" />
+    <path d="M15.5 14.6c2.4.1 4.3 1.8 4.9 4.6" />
+  </svg>
+)
+const ProfileIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}><circle cx="12" cy="8" r="3.8" /><path d="M4.8 20c.8-4 3.6-6 7.2-6s6.4 2 7.2 6" /></svg>
+)
+
+const tabs: { to: string; label: string; end?: boolean; icon: (p: IconProps) => ReactNode }[] = [
+  { to: '/feed', label: 'Feed', icon: FeedIcon },
+  { to: '/', label: 'Games', end: true, icon: GamesIcon },
+  { to: '/teams', label: 'Teams', icon: TeamsIcon },
+  { to: '/profile', label: 'Profile', icon: ProfileIcon },
 ]
 
 export function Layout() {
@@ -27,34 +64,89 @@ export function Layout() {
     takeOAuthCallbackMessage()
     navigate('/auth', { replace: true })
   }, [location.pathname, location.search, location.hash, navigate])
+
+  const onQuickLog = location.pathname.startsWith('/games/')
+
+  function newGame() {
+    if (location.pathname === '/') {
+      focusStartGame()
+      return
+    }
+    navigate('/', { state: { startGame: true } })
+  }
+
   return (
     <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg">
-      <header className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-bg/95 px-4 py-2.5 backdrop-blur">
-        <NavLink to="/" aria-label="goodStat home" className="flex min-h-11 items-center"><BrandLockup className="h-9 w-auto" /></NavLink>
-        <div className="flex items-center gap-2">
+      <header className="app-header sticky top-0 z-20 grid h-14 grid-cols-[1fr_auto_1fr] items-center px-2 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="flex justify-start">
+          <button
+            type="button"
+            aria-label="New game"
+            onClick={newGame}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-fg transition-colors hover:bg-brand-soft"
+          >
+            <PlusIcon className="h-7 w-7" />
+          </button>
+        </div>
+        <NavLink to="/" aria-label="goodStat home" className="flex min-h-11 items-center justify-center px-2">
+          <BrandLockup className="h-8 w-auto" />
+        </NavLink>
+        <div className="flex items-center justify-end gap-0.5">
           <SyncStatus signedIn={Boolean(user)} />
           <ThemeToggle />
         </div>
       </header>
       {!configured && <SetupBanner />}
       <PwaInstallPrompt />
-      <main className="flex-1 px-4 pb-24 pt-4">
+      <main className={"flex-1 px-4 pt-3 " + (onQuickLog ? "pb-10" : "pb-32")}>
         <Outlet />
       </main>
-      <nav className="fixed inset-x-0 bottom-0 z-10 mx-auto grid max-w-xl grid-cols-3 border-t border-line bg-bg pb-[env(safe-area-inset-bottom)]">
-        {tabs.map((t) => (
-          <NavLink
-            key={t.to}
-            to={t.to}
-            end={t.end}
-            className={({ isActive }) =>
-              'flex min-h-12 items-center justify-center text-sm font-bold ' + (isActive ? 'text-fg underline decoration-2 underline-offset-8' : 'text-muted')
-            }
+
+      {/* Floating pill dock + detached circular + button (hidden on Quick-Log so it never covers stat buttons) */}
+      {!onQuickLog && (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-xl items-center justify-center gap-3 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+          data-testid="floating-dock"
+        >
+          <nav
+            aria-label="Main"
+            className="dock-pill pointer-events-auto flex items-center gap-1 rounded-full p-1.5"
           >
-            {t.label}
-          </NavLink>
-        ))}
-      </nav>
+            {tabs.map((t) => {
+              const Icon = t.icon
+              return (
+                <NavLink
+                  key={t.to}
+                  to={t.to}
+                  end={t.end}
+                  className={({ isActive }) =>
+                    'flex h-11 items-center justify-center rounded-full transition-colors ' +
+                    (isActive ? 'dock-active gap-2 px-4 text-sm font-bold' : 'w-11 text-fg/80 hover:bg-brand-soft')
+                  }
+                >
+                  {({ isActive }) => (
+                    <>
+                      <Icon className="h-6 w-6 shrink-0" />
+                      {isActive ? <span>{t.label}</span> : <span className="sr-only">{t.label}</span>}
+                    </>
+                  )}
+                </NavLink>
+              )
+            })}
+          </nav>
+          {!onQuickLog && (
+            <button
+              type="button"
+              aria-label="Start a new game"
+              onClick={newGame}
+              className="fab pointer-events-auto flex h-14 w-14 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95"
+              data-testid="fab-new-game"
+            >
+              <PlusIcon className="h-7 w-7" />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   )
 }

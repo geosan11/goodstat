@@ -6,7 +6,6 @@ import type { Position } from '../lib/types'
 import { HeightInputs } from './HeightInputs'
 import { AvatarPicker } from './AvatarPicker'
 import { isValidHeightCm } from '../lib/height'
-import { BrandLockup } from './BrandMark'
 
 const STORAGE_KEY = 'goodstat-onboarded'
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
@@ -62,20 +61,19 @@ export function OnboardingFlow() {
   if (done) return null
 
   return (
-    <div className="card border-fg/20 space-y-3" data-testid="onboarding-flow">
+    <div className="card space-y-3" data-testid="onboarding-flow">
       <div className="flex items-center justify-between">
-        <span className="text-xs font-black uppercase tracking-wide text-muted">
+        <span className="overline">
           Quick setup · Step {step} of 3
         </span>
-        <button type="button" className="min-h-11 px-2 text-xs font-bold text-muted underline" onClick={finish}>
+        <button type="button" className="link-quiet min-h-11 px-1 text-sm text-fg" onClick={finish}>
           Skip
         </button>
       </div>
 
       {step === 1 && (
         <div className="space-y-2.5">
-          <BrandLockup variant="stacked" className="mx-auto h-24 w-auto" />
-          <h2 className="text-lg font-black">Log your pickup game in 3 taps</h2>
+          <h2 className="text-xl font-black">Log your pickup game in 3 taps</h2>
           <p className="text-sm text-muted">
             Works offline. No sign-up needed to start.
           </p>
@@ -84,7 +82,7 @@ export function OnboardingFlow() {
             <li>Quick-add the players on court</li>
             <li>Pick a player and tap <b>+2</b></li>
           </ol>
-          <button type="button" className="btn min-h-11 w-full text-sm" onClick={() => setStep(2)}>
+          <button type="button" className="btn-brand min-h-12 w-full text-sm" onClick={() => setStep(2)}>
             Set up my player card
           </button>
         </div>

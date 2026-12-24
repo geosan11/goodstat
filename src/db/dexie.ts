@@ -11,6 +11,7 @@ import {
 } from '../lib/clock'
 import type {
   AnalyticsEventEntry, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
+  FeedPost,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
 
@@ -22,6 +23,7 @@ export type LocalGame = Game & LocalFlags
 export type LocalGamePlayer = GamePlayer & LocalFlags
 export type LocalGameEvent = GameEvent & LocalFlags
 export type LocalFeedback = FeedbackEntry & LocalFlags
+export type LocalFeedPost = FeedPost & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -38,6 +40,7 @@ export class GoodstatDB extends Dexie {
   error_logs!: EntityTable<ErrorLogEntry, 'id'>
   analytics_events!: EntityTable<AnalyticsEventEntry, 'id'>
   feedback_entries!: EntityTable<LocalFeedback, 'id'>
+  feed_posts!: EntityTable<LocalFeedPost, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -76,6 +79,10 @@ export class GoodstatDB extends Dexie {
         if (g.clock_running === undefined) g.clock_running = false
         if (g.clock_anchor_at === undefined) g.clock_anchor_at = null
       })
+    })
+    // Feed posts (home/feed page).
+    this.version(6).stores({
+      feed_posts: 'id, author_id, created_at, updated_at, _dirty',
     })
   }
 }
@@ -479,7 +486,7 @@ export async function correctPlayerStatLocal(input: {
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -490,6 +497,7 @@ export async function clearLocalUserData() {
         db.game_players.clear(),
         db.game_events.clear(),
         db.feedback_entries.clear(),
+        db.feed_posts.clear(),
         db.sync_queue.clear(),
         db.sync_meta.clear(),
       ])
@@ -609,4 +617,60 @@ export async function setPlayerOnCourtLocal(playerId: string, onCourt: boolean):
     await db.game_players.put(updated)
     await enqueue('game_players', 'upsert', updated.id, stripLocal(updated))
   })
+}
+
+export const FEED_POST_MAX_LENGTH = 1000
+
+/**
+ * Offline-first feed post: stored in Dexie and queued for the batched incremental
+ * sync outbox (public.feed_posts). No polling.
+ */
+export async function createFeedPostLocal(input: {
+  author_id: string
+  author_name: string | null
+  body: string
+  category: FeedPost['category']
+  court_name?: string | null
+  game?: Pick<Game, 'id' | 'title' | 'home_score' | 'away_score' | 'status'> | null
+}): Promise<LocalFeedPost> {
+  const body = input.body.trim().slice(0, FEED_POST_MAX_LENGTH)
+  if (!body) throw new Error('Post is empty')
+  const ts = nowIso()
+  const row: LocalFeedPost = {
+    id: newId(),
+    author_id: input.author_id,
+    author_name: input.author_name?.trim().slice(0, 60) || null,
+    body,
+    category: input.category,
+    court_name: input.court_name?.trim().slice(0, 80) || null,
+    game_id: input.game?.id ?? null,
+    game_title: input.game ? (input.game.title ?? 'Pickup game').slice(0, 120) : null,
+    game_home_score: input.game?.home_score ?? null,
+    game_away_score: input.game?.away_score ?? null,
+    game_status: input.game?.status ?? null,
+    deleted_at: null,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }
+  await db.transaction('rw', db.feed_posts, db.sync_queue, async () => {
+    await db.feed_posts.add(row)
+    await enqueue('feed_posts', 'upsert', row.id, stripLocal(row))
+  })
+  return row
+}
+
+/** Soft-delete one of your own posts locally and queue the change for sync. */
+export async function deleteFeedPostLocal(postId: string, actorId: string): Promise<boolean> {
+  let ok = false
+  await db.transaction('rw', db.feed_posts, db.sync_queue, async () => {
+    const post = await db.feed_posts.get(postId)
+    if (!post || post.author_id !== actorId) return
+    const ts = nowIso()
+    const next: LocalFeedPost = { ...post, deleted_at: ts, updated_at: ts, _dirty: 1 }
+    await db.feed_posts.put(next)
+    await enqueue('feed_posts', 'upsert', postId, stripLocal(next))
+    ok = true
+  })
+  return ok
 }

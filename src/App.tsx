@@ -9,6 +9,7 @@ import { TeamsPage } from './pages/TeamsPage'
 import { ProfilePage } from './pages/ProfilePage'
 import { AuthPage } from './pages/AuthPage'
 import { PrivacyPage } from './pages/PrivacyPage'
+import { FeedPage } from './pages/FeedPage'
 import { installSyncTriggers, syncNow } from './lib/sync'
 import { installGlobalErrorHandlers } from './lib/errorTracker'
 
@@ -33,6 +34,7 @@ export default function App() {
           <Routes>
             <Route element={<Layout />}>
               <Route index element={<HomePage />} />
+              <Route path="feed" element={<FeedPage />} />
               <Route path="games/:gameId" element={<GameLogPage />} />
               <Route path="teams" element={<TeamsPage />} />
               <Route path="profile" element={<ProfilePage />} />

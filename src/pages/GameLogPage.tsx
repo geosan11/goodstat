@@ -275,7 +275,7 @@ export function GameLogPage() {
           <button
             type="button"
             onClick={() => void endGame()}
-            className="min-h-11 rounded-full border border-live px-3.5 py-1.5 text-xs font-bold text-live"
+            className="min-h-11 rounded-full border border-brand px-3.5 py-1.5 text-xs font-bold text-brand"
           >
             ● Live · End game
           </button>

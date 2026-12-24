@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addRosterLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
 import { buildRoster, parsePlayerNames, STARTERS_PER_SIDE } from '../lib/roster'
@@ -8,6 +8,8 @@ import { canCreateGame, FREE_GAME_LIMIT, partitionGameHistory } from '../lib/pla
 import { trackEvent } from '../lib/analytics'
 import { UpgradeCard } from '../components/UpgradeCard'
 import { OnboardingFlow } from '../components/OnboardingFlow'
+import { StoriesStrip } from '../components/StoriesStrip'
+import { focusStartGame } from '../lib/startGame'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, MAX_TARGET_SCORE, TARGET_PRESETS,
   formatPeriodBadge, periodCount,
@@ -20,6 +22,16 @@ import type { PeriodFormat, PeriodMode } from '../lib/types'
 export function HomePage() {
   const { user, configured } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+  useEffect(() => {
+    const wantsStart = location.hash === '#start-game' || Boolean((location.state as { startGame?: boolean } | null)?.startGame)
+    if (!wantsStart) return
+    const id = window.setTimeout(() => {
+      focusStartGame()
+      if (location.state) navigate(location.pathname, { replace: true, state: null })
+    }, 60)
+    return () => window.clearTimeout(id)
+  }, [location.hash, location.state, location.pathname, navigate])
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
 
@@ -91,19 +103,21 @@ export function HomePage() {
 
   return (
     <section className="space-y-5">
+      <StoriesStrip />
+
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-black">Games</h1>
-        {configured && !user && <Link to="/auth" className="text-sm font-bold underline">Sign in</Link>}
+        {configured && !user && <Link to="/auth" className="link-quiet text-sm">Sign in</Link>}
       </div>
 
       <OnboardingFlow />
 
       {allowedToCreate ? (
-        <form onSubmit={(e) => void addGame(e)} className="card space-y-3">
+        <form id="start-game" onSubmit={(e) => void addGame(e)} className="card scroll-mt-20 space-y-3">
           <div className="flex items-center justify-between">
-            <h2 className="font-bold">Start a game</h2>
+            <h2 className="text-lg font-black">Start a game</h2>
             {profile?.subscription_status !== 'active' && (
-              <span className="text-xs text-muted">
+              <span className="text-sm font-semibold text-brand-muted">
                 {games.length}/{FREE_GAME_LIMIT} free test games
               </span>
             )}
@@ -257,7 +271,7 @@ export function HomePage() {
             </div>
           </details>
           <button className="btn min-h-11 w-full" type="submit">{startLater ? 'Create game (start later)' : 'Start game & open Quick-Log'}</button>
-          <p className="text-xs text-muted">Saved on this device first, then synced in batches when you are online and signed in.</p>
+          <p className="text-xs text-muted">Saved on this device first, then synced in batches</p>
         </form>
       ) : (
         <UpgradeCard
@@ -269,25 +283,42 @@ export function HomePage() {
       {visible.length === 0 ? (
         <p className="text-sm text-muted">No games yet. Tap Start game, add players, then tap +2. Works offline.</p>
       ) : (
-        <ul className="space-y-2">
-          {visible.map((g) => (
+        <ul className="space-y-3">
+          {visible.map((g) => {
+            const isLive = g.status === 'live'
+            const overline = (isLive ? (g.title ?? 'Pickup game') + ' live card' : g.status === 'completed' ? 'Final' : 'Scheduled')
+            return (
             <li key={g.id}>
-              <Link to={'/games/' + g.id} className="card flex min-h-16 items-center justify-between gap-2 transition-colors hover:bg-surface">
+              <Link to={'/games/' + g.id} className="card flex min-h-20 items-center justify-between gap-3 transition-colors hover:bg-surface-2/40">
                 <div className="min-w-0">
-                  <p className="truncate font-bold">{g.title ?? 'Pickup game'}</p>
-                  <p className="truncate text-xs text-muted">
-                    {g.court_name ?? 'Court not set'} · {new Date(g.played_at).toLocaleString()}
+                  <div className="flex items-center gap-2">
+                    <span className="overline truncate">{overline}</span>
+                    {isLive && (
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#6e0d25] px-2.5 py-0.5 text-xs font-bold text-white">
+                        <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> Live
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-1 truncate text-xl font-black">{g.title ?? 'Pickup game'}</p>
+                  <p className="truncate text-sm text-muted">
+                    {g.court_name ?? 'Court not set'} · {new Date(g.played_at).toLocaleDateString()}
+                    {' · ' + (g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup')}
                   </p>
                 </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-lg font-black tabular-nums">{g.home_score}–{g.away_score}</p>
-                  <span className={'text-xs font-bold ' + (g.status === 'live' ? 'text-live' : 'text-muted')}>
-                    {g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup'} · {g.status}
-                  </span>
+                <div className="shrink-0 text-center">
+                  <p className="flex items-baseline justify-center gap-2 text-3xl font-black tabular-nums tracking-tight">
+                    <span>{g.home_score}</span><span className="text-2xl text-muted">–</span><span>{g.away_score}</span>
+                  </p>
+                  <p className="mt-0.5 flex justify-center gap-5 text-[10px] font-bold uppercase tracking-wider text-muted">
+                    <span className="max-w-[4.5rem] truncate">{g.home_label?.trim() || 'Home'}</span>
+                    <span className="max-w-[4.5rem] truncate">{g.away_label?.trim() || 'Away'}</span>
+                  </p>
+                  <span className="sr-only">{g.status}</span>
                 </div>
               </Link>
             </li>
-          ))}
+            )
+          })}
         </ul>
       )}
 

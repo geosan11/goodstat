@@ -187,7 +187,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -205,4 +205,24 @@ export interface SyncQueueItem {
 export interface SyncMeta {
   key: string
   value: string
+}
+
+export type FeedCategory = 'court_info' | 'run_alert' | 'game_recap' | 'general'
+
+/** A post on the home/feed page. Deletes are soft (deleted_at) so sync can propagate them. */
+export interface FeedPost {
+  id: string
+  author_id: string
+  author_name: string | null
+  body: string
+  category: FeedCategory
+  court_name: string | null
+  game_id: string | null
+  game_title: string | null
+  game_home_score: number | null
+  game_away_score: number | null
+  game_status: GameStatus | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
 }
