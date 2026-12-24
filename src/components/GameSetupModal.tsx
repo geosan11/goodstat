@@ -344,9 +344,9 @@ export function GameSetupModal({
               ) : (
                 <ul className="space-y-3" aria-label="Assign players to sides">
                   {included.map((p) => (
-                    <li key={p.key} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-2.5" data-testid="assign-row">
-                      <PlayerAvatar name={p.name} avatarUrl={avatars.forName(p.name, p.user_id)} size="sm" />
-                      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.name}{p.isMe ? ' (you)' : ''}</span>
+                    <li key={p.key} className="space-y-2.5 rounded-xl border border-line bg-surface px-4 py-3" data-testid="assign-row">
+                      <span className="block break-words text-base font-bold leading-snug" data-testid="assign-name">{p.name}{p.isMe ? ' (you)' : ''}</span>
+                      <div className="flex items-center justify-between gap-3">
                       <select
                         aria-label={'Position today for ' + p.name}
                         value={p.position ?? ''}
@@ -368,6 +368,7 @@ export function GameSetupModal({
                           style={p.side === 'away' ? { background: '#6E0D25' } : undefined}>
                           {awayName}
                         </button>
+                      </div>
                       </div>
                     </li>
                   ))}
