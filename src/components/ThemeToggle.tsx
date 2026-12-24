@@ -1,16 +1,9 @@
 import { useEffect, useState } from 'react'
-
-type Theme = 'light' | 'dark' | 'system'
-
-function apply(theme: Theme) {
-  const root = document.documentElement
-  if (theme === 'system') root.removeAttribute('data-theme')
-  else root.setAttribute('data-theme', theme)
-}
+import { applyTheme, readStoredTheme, wipeTheme, type Theme } from '../lib/themeTransition'
 
 export function ThemeToggle() {
-  const [theme, setTheme] = useState<Theme>(() => (localStorage.getItem('goodstat-theme') as Theme) || 'system')
-  useEffect(() => { apply(theme); localStorage.setItem('goodstat-theme', theme) }, [theme])
+  const [theme, setTheme] = useState<Theme>(readStoredTheme)
+  useEffect(() => { applyTheme(theme) }, [theme])
   const next: Theme = theme === 'system' ? 'dark' : theme === 'dark' ? 'light' : 'system'
   const icon = theme === 'dark'
     ? <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z" />
@@ -20,7 +13,10 @@ export function ThemeToggle() {
   return (
     <button
       type="button"
-      onClick={() => setTheme(next)}
+      onClick={(e) => {
+        const target = next
+        wipeTheme(() => { applyTheme(target); setTheme(target) }, e)
+      }}
       className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg transition-colors hover:bg-brand-soft"
       aria-label={'Theme: ' + theme}
       title={'Theme: ' + theme}

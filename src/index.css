@@ -286,3 +286,20 @@ button, a, [role="button"], select, label { touch-action: manipulation; }
   }
   :root:not([data-theme="light"]) .back-btn:hover { background: #2a2a33; border-color: var(--brand-strong); }
 }
+
+/* Ink-wipe theme transition (View Transitions API).
+   The incoming theme is revealed as a circle spreading from the theme toggle. */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) { z-index: 1; }
+::view-transition-new(root) { z-index: 9999; }
+/* No competing colour fades while the ink wipe runs. */
+html.theme-wiping,
+html.theme-wiping *,
+html.theme-wiping *::before,
+html.theme-wiping *::after {
+  transition: none !important;
+}
