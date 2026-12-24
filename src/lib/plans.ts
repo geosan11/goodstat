@@ -30,10 +30,9 @@ export function subscriptionLabel(status?: SubscriptionStatus | null): string {
   }
 }
 
-/** Free tier can log up to FREE_GAME_LIMIT (2) test games; Pro is unlimited. */
-export function canCreateGame(existingGameCount: number, profile?: Pick<Profile, 'subscription_status'> | null): boolean {
-  if (isProActive(profile)) return true
-  return existingGameCount < FREE_GAME_LIMIT
+/** Game creation is unlimited on every tier (the 2 free test-game cap was removed). */
+export function canCreateGame(_existingGameCount: number, _profile?: Pick<Profile, 'subscription_status'> | null): boolean {
+  return true
 }
 
 /** Full history beyond FREE_GAME_LIMIT is gated behind an active subscription. */

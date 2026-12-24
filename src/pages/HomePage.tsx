@@ -5,7 +5,7 @@ import { addGamePlayerLocal, createGameLocal, db, getLocalUserId } from '../db/d
 import { STARTERS_PER_SIDE } from '../lib/roster'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
 import { useAuth } from '../auth/AuthProvider'
-import { canCreateGame, FREE_GAME_LIMIT, partitionGameHistory } from '../lib/plans'
+import { canCreateGame, partitionGameHistory } from '../lib/plans'
 import { UpgradeCard } from '../components/UpgradeCard'
 import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
@@ -95,11 +95,6 @@ export function HomePage() {
         <form id="start-game" onSubmit={(e) => { e.preventDefault(); setSetupOpen(true) }} className="card scroll-mt-20 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <h2 className="section-title min-w-0">Start a game</h2>
-            {profile?.subscription_status !== 'active' && (
-              <span className="shrink-0 text-xs font-semibold text-brand-muted">
-                {games.length}/{FREE_GAME_LIMIT} free test games
-              </span>
-            )}
           </div>
           <label className="block text-xs font-semibold text-muted">
             Team (optional)
@@ -120,12 +115,7 @@ export function HomePage() {
           <button className="btn min-h-12 w-full text-[15px]" type="submit">Create game &amp; open Quick-Log</button>
           <p className="text-xs text-muted">Next: pick the game format, add players and assign sides</p>
         </form>
-      ) : (
-        <UpgradeCard
-          title="Free test game limit reached"
-          description={'Free accounts can log up to ' + FREE_GAME_LIMIT + ' test games. Upgrade to Pro for unlimited games and full history.'}
-        />
-      )}
+      ) : null}
 
       {visible.length === 0 ? (
         <p className="text-sm text-muted">No games yet. Tap Start game, add players, then tap +2. Works offline.</p>

@@ -15,12 +15,14 @@ describe('Free tier vs Pro gating & Paystack plan constants', () => {
     expect(FREE_GAME_LIMIT).toBe(2)
   })
 
-  it('allows free tier up to 2 test games, then blocks', () => {
+  it('never blocks game creation, even past 2 games on the free tier', () => {
     expect(canCreateGame(0, null)).toBe(true)
     expect(canCreateGame(1, { subscription_status: 'free' })).toBe(true)
-    expect(canCreateGame(2, { subscription_status: 'free' })).toBe(false)
-    expect(canCreateGame(2, { subscription_status: 'canceled' })).toBe(false)
-    expect(canCreateGame(2, { subscription_status: 'past_due' })).toBe(false)
+    expect(canCreateGame(2, { subscription_status: 'free' })).toBe(true)
+    expect(canCreateGame(3, { subscription_status: 'free' })).toBe(true)
+    expect(canCreateGame(10, { subscription_status: 'free' })).toBe(true)
+    expect(canCreateGame(2, { subscription_status: 'canceled' })).toBe(true)
+    expect(canCreateGame(2, { subscription_status: 'past_due' })).toBe(true)
   })
 
   it('unlocks unlimited games when subscription_status is active', () => {

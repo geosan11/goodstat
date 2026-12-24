@@ -63,11 +63,19 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     expect(games.some((g) => g.team_id === team.id)).toBe(true)
   })
 
-  it('enforces the Free-tier 2-game limit and shows Upgrade to Pro card', async () => {
+  it('lets a free user create a 3rd and 4th game after 2 existing games', async () => {
     await createGameLocal({ created_by: 'u1', title: 'Test Game 1' })
     await createGameLocal({ created_by: 'u1', title: 'Test Game 2' })
     render(<App />)
-    expect(await screen.findByText('Free test game limit reached')).toBeInTheDocument()
-    expect(screen.getByTestId('upgrade-card')).toBeInTheDocument()
+    expect(screen.queryByText('Free test game limit reached')).not.toBeInTheDocument()
+    for (const title of ['Test Game 3', 'Test Game 4']) {
+      await userEvent.type(await screen.findByLabelText('Game title'), title)
+      await userEvent.click(screen.getByRole('button', { name: /Create game/ }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
+      await userEvent.click(await screen.findByRole('button', { name: 'Open Quick-Log' }))
+      expect(await screen.findByRole('heading', { name: title })).toBeInTheDocument()
+      await userEvent.click(await screen.findByRole('link', { name: '← Games' }))
+    }
+    expect((await db.games.toArray()).length).toBe(4)
   })
 })
