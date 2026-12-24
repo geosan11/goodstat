@@ -27,14 +27,14 @@ export function ActivePeriodTeamRollup({
       <table className="w-full min-w-max border-collapse text-center text-xs tabular-nums">
         <thead>
           <tr className="text-muted">
-            <th className="min-w-[76px] whitespace-nowrap py-1.5 pl-3 pr-2 text-left text-[10px] font-bold uppercase tracking-[0.06em]">{periodLabel} team</th>
+            <th className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] min-w-[76px] whitespace-nowrap py-1.5 pl-3 pr-2 text-left text-[10px] font-bold uppercase tracking-[0.06em]">{periodLabel} team</th>
             {cols.map((c) => <th key={c.key} className={'min-w-[40px] whitespace-nowrap px-2 py-1.5 text-center text-[10px] font-bold uppercase tracking-wide ' + (c.key === 'pts' ? 'text-fg' : '')}>{c.label}</th>)}
           </tr>
         </thead>
         <tbody>
           {([['home', homeLabel, home, bonus.home], ['away', awayLabel, away, bonus.away]] as [Side, string, TeamStatLine, boolean][]).map(([side, label, line, b]) => (
             <tr key={side} data-testid={'rollup-' + side}>
-              <td className="min-w-[76px] max-w-[6rem] truncate py-2 pl-3 pr-2 text-left font-semibold" title={label}>{short(label)}</td>
+              <td className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] min-w-[76px] max-w-[6rem] truncate py-2 pl-3 pr-2 text-left font-semibold" title={label}>{short(label)}</td>
               {cols.map((c) => (
                 <td key={c.key} className={'min-w-[40px] whitespace-nowrap px-2 py-2 text-center ' + (c.key === 'pts' ? 'text-sm font-black' : '')} data-stat={c.key}>
                   {line[c.key]}{c.key === 'pf' && b && <span className="ml-0.5 text-[9px] font-black text-warn">B</span>}
@@ -115,7 +115,7 @@ export function TeamStatsByPeriod({
           <table className="w-full min-w-max border-collapse text-center text-xs tabular-nums" data-testid="team-stats-table" data-view={periodView ? 'p' + periodView.period : 'all'}>
             <thead>
               <tr className="border-b border-line bg-surface-2/60">
-                <th scope="col" className="min-w-[88px] whitespace-nowrap bg-surface px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Team</th>
+                <th scope="col" className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] min-w-[88px] whitespace-nowrap px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Team</th>
                 {TEAM_STAT_ROWS.map((c) => (
                   <th key={c.key} scope="col" className={th + (c.key === 'pts' ? ' !text-fg' : '')}>{c.label}</th>
                 ))}
@@ -127,7 +127,7 @@ export function TeamStatsByPeriod({
                 const label = s === 'home' ? homeLabel : awayLabel
                 return (
                   <tr key={s} className="border-b border-line last:border-0" data-testid={'team-stats-' + s}>
-                    <th scope="row" className="min-w-[88px] break-words bg-surface px-3 py-3 text-left text-[11px] font-semibold leading-tight" title={label}>{label}</th>
+                    <th scope="row" className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] min-w-[88px] break-words px-3 py-3 text-left text-[11px] font-semibold leading-tight" title={label}>{label}</th>
                     {TEAM_STAT_ROWS.map((c) => {
                       const b = c.key === 'pf' && bonusOf(s)
                       return (

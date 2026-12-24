@@ -38,15 +38,17 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
   }
 
   return (
-    <div className="card overflow-x-auto p-0" data-testid="live-box-score">
+    <div className="card overflow-hidden p-0" data-testid="live-box-score">
       <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <h2 className="text-sm font-black uppercase tracking-wide">Live Box Score</h2>
         <span className="text-xs text-muted">Computed locally</span>
       </div>
+      {/* Only the stat columns scroll horizontally; the Player column stays pinned. */}
+      <div className="no-scrollbar overflow-x-auto" data-testid="box-score-scroll">
       <table className="w-full min-w-[520px] border-collapse text-right text-xs tabular-nums">
         <thead>
           <tr className="border-b border-line bg-surface text-muted">
-            <th className="px-3 py-2 text-left font-bold">Player</th>
+            <th className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] py-2 pl-4 pr-3 text-left font-bold">Player</th>
             <th className="px-2 py-2 font-black text-fg">PTS</th>
             <th className="px-2 py-2 font-bold">FT</th>
             <th className="px-2 py-2 font-bold">2PT</th>
@@ -73,7 +75,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
                   (selected ? 'bg-surface font-semibold' : '')
                 }
               >
-                <td className="px-3 py-2.5 text-left font-semibold">
+                <td className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] py-2.5 pl-4 pr-3 text-left font-semibold">
                   <span className="inline-flex items-center gap-2">
                     <PlayerAvatar name={label} avatarUrl={avatars.forPlayer(player)} size="sm" />
                     {positionPill(player.jersey_number) && (
@@ -99,7 +101,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
         </tbody>
         <tfoot>
           <tr className="bg-surface font-black">
-            <td className="px-3 py-2 text-left">TOTAL</td>
+            <td className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] py-2 pl-4 pr-3 text-left">TOTAL</td>
             <td className="px-2 py-2">{totals.pts}</td>
             <td className="px-2 py-2">{totals.ftm}</td>
             <td className="px-2 py-2">{totals.fg2m}</td>
@@ -113,6 +115,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
           </tr>
         </tfoot>
       </table>
+      </div>
       {fouls && fouls.length > 0 && teamStats && teamTotals && (
         <TeamStatsByPeriod
           teamStats={teamStats}
