@@ -1,2 +1,66 @@
 import 'fake-indexeddb/auto'
 import '@testing-library/jest-dom/vitest'
+import { afterEach, beforeEach } from 'vitest'
+import { cleanup } from '@testing-library/react'
+import { db } from '../db/dexie'
+
+// Test isolation without closing the Dexie handle.
+//
+// Tests reset local data with `db.delete()`. Deleting closes the database, and any
+// live query (useLiveQuery) or async Dexie read that is still settling from the
+// previous render then rejects with DatabaseClosedError, which Vitest reports as an
+// unhandled error (exit code 1) even though every test passed.
+//
+// For tests, `db.delete()` instead clears every table while keeping the open
+// connection, then resolves. Isolation stays the same (all tables empty and
+// sync_meta cleared); only the close/reopen is avoided.
+db.delete = (async () => {
+  if (!db.isOpen()) await db.open()
+  await db.transaction('rw', db.tables, async () => {
+    await Promise.all(db.tables.map((t) => t.clear()))
+  })
+}) as typeof db.delete
+
+// Unmount React trees after every test so components stop their live queries and
+// effects before the next test resets data.
+afterEach(() => {
+  cleanup()
+})
+beforeEach(() => {
+  cleanup()
+})
+
+// jsdom replaces globalThis.Event with its own class, but Node's built-in (undici)
+// WebSocket dispatches Node Event instances, which then fail Node's
+// "event must be an instance of Event" check and crash the run as an unhandled
+// exception whenever a live-game screen opens its Realtime channel (local .env
+// configures Supabase). Unit tests never need a real socket, so use an inert
+// WebSocket that stays CONNECTING and closes quietly.
+class InertWebSocket {
+  static readonly CONNECTING = 0
+  static readonly OPEN = 1
+  static readonly CLOSING = 2
+  static readonly CLOSED = 3
+  readonly CONNECTING = 0
+  readonly OPEN = 1
+  readonly CLOSING = 2
+  readonly CLOSED = 3
+  readyState = 0
+  url: string
+  protocol = ''
+  bufferedAmount = 0
+  binaryType = 'blob'
+  onopen: unknown = null
+  onclose: unknown = null
+  onerror: unknown = null
+  onmessage: unknown = null
+  constructor(url: string | URL) { this.url = String(url) }
+  send() { /* inert in unit tests */ }
+  close() { this.readyState = 3 }
+  addEventListener() { /* inert */ }
+  removeEventListener() { /* inert */ }
+  dispatchEvent() { return true }
+}
+if (typeof window !== 'undefined') {
+  ;(globalThis as { WebSocket: unknown }).WebSocket = InertWebSocket
+}
