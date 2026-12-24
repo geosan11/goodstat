@@ -23,11 +23,12 @@ describe('Quick-Log court-side feedback', () => {
       </AuthProvider>,
     )
     expect(await screen.findByTestId('last-tap')).toBeInTheDocument()
+    await userEvent.click(await screen.findByRole('button', { name: /^Tunde, / }))
     await userEvent.click(await screen.findByRole('button', { name: '+2' }))
     await waitFor(() => expect(screen.getByTestId('last-tap')).toHaveTextContent('✓ Logged +2 · Tunde'))
     expect(screen.getByRole('button', { name: 'Undo (+2 · Tunde)' })).toBeEnabled()
-    // Player chips sit inside the Quick-Log card, next to the keypad
+    // The mini court lineup sits inside the Quick-Log card
     const keypad = screen.getByLabelText('Quick-Log controls')
-    expect(keypad.querySelector('[aria-label="Select player"]')).not.toBeNull()
+    expect(keypad.querySelector('[data-testid="mini-court-lineup"]')).not.toBeNull()
   })
 })

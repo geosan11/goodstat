@@ -1,5 +1,31 @@
 import { expect, test, type Page } from '@playwright/test'
 
+/** Stat buttons live in the slide-up sheet: close any open sheet, then tap the player on the mini court. */
+async function openPlayer(page: Page, name: RegExp) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) {
+    await page.getByTestId('player-sheet').getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(sheet).toHaveCount(0)
+  }
+  await page.getByTestId('mini-court-lineup').getByRole('button', { name }).click()
+  await expect(sheet).toBeVisible()
+}
+
+async function openSheetForActive(page: Page) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) return
+  await page.locator('[data-testid="court-player"]').first().click()
+  await expect(sheet).toBeVisible()
+}
+
+async function closeSheet(page: Page) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) {
+    await sheet.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(sheet).toHaveCount(0)
+  }
+}
+
 async function openFormat(page: Page) {
   await page.goto('/')
   const skip = page.getByRole('button', { name: 'Skip' })
@@ -48,7 +74,7 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(page.getByTestId('period-elapsed')).toContainText('Q1 elapsed')
     await addPlayers(page)
 
-    await page.getByRole('button', { name: /^Marcus/ }).click()
+    await openPlayer(page, /^Marcus/)
     for (let i = 0; i < 11; i++) await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('33')
     await expect(page.getByTestId('period-badge')).toHaveText('Q2 · 31–60')
@@ -63,6 +89,7 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(timeRow).toContainText(/\d+m \d\ds/)
     await expect(page.getByTestId('period-durations')).toContainText(/Q1 \d+m \d\ds/)
 
+    await closeSheet(page)
     await page.getByRole('button', { name: /End game/ }).click()
     await expect(page.getByTestId('clock-state')).toContainText('Stopped')
     const { game } = await readGame(page)
@@ -90,24 +117,31 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(page.getByTestId('period-countdown')).toHaveText(/^7:5\d$|^8:00$/)
     await addPlayers(page)
 
+    await closeSheet(page)
     await page.getByRole('button', { name: 'Pause clock' }).click()
     await expect(page.getByRole('button', { name: 'Resume clock' })).toBeVisible()
+    await closeSheet(page)
     const paused = await page.getByTestId('period-countdown').textContent()
     await page.waitForTimeout(1200)
+    await closeSheet(page)
     expect(await page.getByTestId('period-countdown').textContent()).toBe(paused)
+    await closeSheet(page)
     await page.getByRole('button', { name: 'Resume clock' }).click()
     await expect(page.getByRole('button', { name: 'Pause clock' })).toBeVisible()
 
     // Scoring far past the target does not change the period
-    await page.getByRole('button', { name: /^Marcus/ }).click()
+    await openPlayer(page, /^Marcus/)
     for (let i = 0; i < 35; i++) await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('105')
     await expect(page.getByTestId('period-badge')).toHaveText('Q1')
 
+    await closeSheet(page)
     await page.getByRole('button', { name: 'Next period ›' }).click()
     await expect(page.getByTestId('period-badge')).toHaveText('Q2')
     await expect(page.getByTestId('period-countdown')).toHaveText('8:00')
+    await openPlayer(page, /^Marcus/)
     await page.getByRole('button', { name: '+2', exact: true }).click()
+    await closeSheet(page)
     await page.getByRole('button', { name: '‹ Prev period' }).click()
     await expect(page.getByTestId('period-badge')).toHaveText('Q1')
 
@@ -169,17 +203,17 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await page.getByRole('button', { name: /Start game/ }).click()
     await addPlayers(page)
 
-    await page.getByRole('button', { name: /^Marcus/ }).click()
+    await openPlayer(page, /^Marcus/)
     await page.getByRole('button', { name: '+2', exact: true }).click()
     await page.getByRole('button', { name: 'AST', exact: true }).click()
     await page.getByRole('button', { name: '+3', exact: true }).click()
-    await page.getByRole('button', { name: /^Kunle/ }).click()
+    await openPlayer(page, /^Kunle/)
     for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'FOUL', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('5')
     await expect(page.getByTestId('bonus-badge')).toBeVisible()
 
     // Correct Marcus's earlier +2 without undoing the actions after it
-    await page.getByRole('button', { name: /^Marcus/ }).click()
+    await openPlayer(page, /^Marcus/)
     await page.getByTestId('correct-toggle').click()
     await expect(page.getByTestId('correct-pad')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Remove one 1PT from Marcus' })).toBeDisabled()
@@ -192,7 +226,7 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(page.getByTestId('audit-entry').first()).toContainText('−2PT · Marcus · Q1')
 
     // Correct one of Kunle's fouls: bonus clears, rollup updates
-    await page.getByRole('button', { name: /^Kunle/ }).click()
+    await openPlayer(page, /^Kunle/)
     await page.getByRole('button', { name: 'Remove one FOUL from Kunle' }).click()
     await expect(page.getByTestId('team-fouls')).toHaveText('Fouls H 0 · A 4')
     await expect(page.getByTestId('bonus-badge')).toHaveCount(0)
@@ -207,7 +241,8 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(page.getByTestId('audit-entry')).toHaveCount(2)
 
     // Existing Undo still reverts the latest action (Kunle FOUL -> back to 5 fouls)
-    await page.getByRole('button', { name: /^Undo/ }).click()
+    await closeSheet(page)
+    await page.getByRole("button", { name: /^Undo/ }).click()
     const { events } = await readGame(page)
     const corrections = events.filter((e) => e.void_reason === 'correction')
     expect(corrections).toHaveLength(2)

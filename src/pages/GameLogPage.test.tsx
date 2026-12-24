@@ -32,6 +32,11 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     await userEvent.click(screen.getByRole('button', { name: '+ Add player to game' }))
     expect(await screen.findByRole('button', { name: /^George/ })).toBeInTheDocument()
 
+    // Stat buttons live in the slide-up player sheet: tap the player on the court first
+    expect(screen.queryByRole('button', { name: '+2' })).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: /^George/ }))
+    expect(await screen.findByTestId('player-sheet')).toBeInTheDocument()
+
     // Tap every Quick-Log court action
     for (const label of ['+1', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
       await userEvent.click(screen.getByRole('button', { name: label }))

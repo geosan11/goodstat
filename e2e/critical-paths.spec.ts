@@ -1,4 +1,30 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
+
+/** Stat buttons live in the slide-up sheet: close any open sheet, then tap the player on the mini court. */
+async function openPlayer(page: Page, name: RegExp) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) {
+    await page.getByTestId('player-sheet').getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(sheet).toHaveCount(0)
+  }
+  await page.getByTestId('mini-court-lineup').getByRole('button', { name }).click()
+  await expect(sheet).toBeVisible()
+}
+
+async function openSheetForActive(page: Page) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) return
+  await page.locator('[data-testid="court-player"]').first().click()
+  await expect(sheet).toBeVisible()
+}
+
+async function closeSheet(page: Page) {
+  const sheet = page.getByTestId('player-sheet')
+  if (await sheet.count()) {
+    await sheet.getByRole('button', { name: 'Done', exact: true }).click()
+    await expect(sheet).toHaveCount(0)
+  }
+}
 
 test.describe('Goodstat E2E critical paths', () => {
   test('1. Onboarding flow + player profile setup persists to Dexie', async ({ page }) => {
@@ -35,14 +61,14 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Select Home player Chidi and rapid-tap all stats
-    await page.getByRole('button', { name: /^Chidi/ }).click()
+    await openPlayer(page, /^Chidi/)
     for (const label of ['+1', '+2', '+3', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
       await page.getByRole('button', { name: label, exact: true }).click()
     }
     await expect(page.getByTestId('home-score')).toHaveText('11')
 
     // Select Away player Bola and log +3
-    await page.getByRole('button', { name: /^Bola/ }).click()
+    await openPlayer(page, /^Bola/)
     await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('away-score')).toHaveText('3')
 
@@ -61,6 +87,7 @@ test.describe('Goodstat E2E critical paths', () => {
     await expect(page.getByTestId('home-score')).toHaveText('11')
 
     // End game
+    await closeSheet(page)
     await page.getByRole('button', { name: /End game/ }).click()
     await expect(page.getByRole('button', { name: /Final · Resume/ })).toBeVisible()
   })
@@ -72,6 +99,7 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: /Start game/ }).click()
     await page.getByLabel('Quick-add player name').fill('Femi')
     await page.getByRole('button', { name: '+ Add player to game' }).click()
+    await openPlayer(page, /^Femi/)
 
     // Go offline mid-game and log stats
     await context.setOffline(true)
@@ -121,7 +149,7 @@ test.describe('Goodstat E2E critical paths', () => {
       await page.getByLabel('Game title').fill(title)
       await page.getByRole('button', { name: /Start game/ }).click()
       await expect(page.getByRole('heading', { name: title })).toBeVisible()
-      await page.getByRole('link', { name: '← Games' }).click()
+            await page.getByRole('link', { name: '← Games' }).click()
     }
 
     // 3rd game is gated behind Pro (₦2,000/mo)
@@ -142,7 +170,8 @@ test.describe('Goodstat E2E critical paths', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
     expect(overflow).toBe(false)
 
-    // Quick-Log tap targets must be >= 44px tall for mid-range Android thumbs
+    // Quick-Log tap targets must be >= 44px tall for mid-range Android thumbs (inside the player sheet)
+    await openPlayer(page, /^Dami/)
     for (const label of ['+1', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV', 'Undo']) {
       const box = await page.getByRole('button', { name: label, exact: true }).boundingBox()
       expect(box).not.toBeNull()
@@ -171,19 +200,21 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Away player commits 5 fouls -> away team bonus
-    await page.getByRole('button', { name: /^Bola/ }).click()
+    await openPlayer(page, /^Bola/)
     for (let i = 0; i < 5; i++) await page.getByRole('button', { name: 'FOUL', exact: true }).click()
     await expect(page.getByTestId('team-fouls')).toHaveText('Fouls H 0 · A 5')
     await expect(page.getByTestId('bonus-badge')).toContainText('BONUS · Free Throws')
 
     // Undo one foul -> bonus clears
-    await page.getByRole('button', { name: /^Undo/ }).click()
+    await closeSheet(page)
+    await page.getByRole("button", { name: /^Undo/ }).click()
     await expect(page.getByTestId('bonus-badge')).toHaveCount(0)
+    await openPlayer(page, /^Bola/)
     await page.getByRole('button', { name: 'FOUL', exact: true }).click()
     await expect(page.getByTestId('bonus-badge')).toBeVisible()
 
     // Home scores 27 -> Q2, team fouls reset, Q1 history kept
-    await page.getByRole('button', { name: /^Tunde/ }).click()
+    await openPlayer(page, /^Tunde/)
     for (let i = 0; i < 9; i++) await page.getByRole('button', { name: '+3', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('27')
     await expect(page.getByTestId('period-badge')).toHaveText('Q2 · 26–50')
@@ -198,30 +229,38 @@ test.describe('Goodstat E2E critical paths', () => {
     const ptsRow = teamStats.locator('[data-stat-row="pts"]')
     await expect(ptsRow).toContainText('27')
     await expect(teamStats.locator('[data-stat-row="pf"]').first()).toContainText('5(Bonus)')
+    await closeSheet(page)
     await teamStats.getByRole('button', { name: /^Q1/ }).click()
     await expect(ptsRow).toContainText('27')
+    await closeSheet(page)
     await teamStats.getByRole('button', { name: 'All', exact: true }).click()
     // Q2 active rollup starts empty; log REB/AST/STL for Tunde and see them roll up
+    await openPlayer(page, /^Tunde/)
     for (const label of ['REB', 'AST', 'STL']) await page.getByRole('button', { name: label, exact: true }).click()
     const rollupHome = page.getByTestId('rollup-home')
     await expect(rollupHome.locator('[data-stat="reb"]')).toHaveText('1')
     await expect(rollupHome.locator('[data-stat="ast"]')).toHaveText('1')
     await expect(rollupHome.locator('[data-stat="stl"]')).toHaveText('1')
+    await closeSheet(page)
     await teamStats.getByRole('button', { name: /^Q2/ }).click()
     await expect(teamStats.locator('[data-stat-row="reb"]')).toContainText('1')
+    await closeSheet(page)
     await teamStats.getByRole('button', { name: /^Q1/ }).click()
     await expect(teamStats.locator('[data-stat-row="reb"]')).toContainText('0')
+    await closeSheet(page)
     await teamStats.getByRole('button', { name: 'All', exact: true }).click()
     const overflowStats = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
     expect(overflowStats).toBe(false)
 
     // Undo STL, AST, REB, then the +3 back across the boundary -> Q1 restored
-    for (let i = 0; i < 4; i++) await page.getByRole('button', { name: /^Undo/ }).click()
+    await closeSheet(page)
+    for (let i = 0; i < 4; i++) await page.getByRole("button", { name: /^Undo/ }).click()
     await expect(page.getByTestId('home-score')).toHaveText('24')
     await expect(page.getByTestId('period-badge')).toHaveText('Q1 · 0–25')
     await expect(page.getByTestId('bonus-badge')).toBeVisible()
 
     // Early end before target
+    await closeSheet(page)
     await page.getByRole('button', { name: /End game/ }).click()
     await expect(page.getByRole('button', { name: /Final · Resume/ })).toBeVisible()
   })
@@ -285,7 +324,7 @@ test.describe('Goodstat E2E critical paths', () => {
     await expect(page.getByTestId('sub-dropdown')).toHaveCount(0)
 
     // Log stats for a starter
-    await page.getByRole('button', { name: /^Tunde/ }).click()
+    await openPlayer(page, /^Tunde/)
     await page.getByRole('button', { name: '+2', exact: true }).click()
     await page.getByRole('button', { name: 'FOUL', exact: true }).click()
     await expect(page.getByTestId('home-score')).toHaveText('2')
@@ -320,6 +359,7 @@ test.describe('Goodstat E2E critical paths', () => {
     expect(overflow).toBe(false)
 
     // Substitution touch targets >= 44px
+    await openPlayer(page, /^Dapo/)
     const subBtn = await page.getByRole('button', { name: 'Substitute Dapo' }).boundingBox()
     expect(subBtn!.height).toBeGreaterThanOrEqual(44)
     expect(subBtn!.width).toBeGreaterThanOrEqual(44)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -18,7 +18,8 @@ import { useActiveGameRealtime } from '../lib/realtime'
 import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
-import { LineupBar } from '../components/LineupBar'
+import { MiniCourtLineup } from '../components/MiniCourtLineup'
+import { PlayerStatSheet } from '../components/PlayerStatSheet'
 import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
 import { PeriodClock } from '../components/PeriodClock'
 import type { EventType, GameEvent, Side } from '../lib/types'
@@ -66,6 +67,12 @@ export function GameLogPage() {
   useActiveGameRealtime(gameId ?? null, game?.status === 'live')
 
   const [selectedPlayerId, setSelectedPlayerId] = useState<string | null>(null)
+  const [sheetPlayerId, setSheetPlayerId] = useState<string | null>(null)
+  const closeSheet = useCallback(() => setSheetPlayerId(null), [])
+  function openSheet(id: string) {
+    setSelectedPlayerId(id)
+    setSheetPlayerId(id)
+  }
   const [newPlayerName, setNewPlayerName] = useState('')
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
   const [newPlayerJersey, setNewPlayerJersey] = useState('')
@@ -119,6 +126,7 @@ export function GameLogPage() {
     const ok = await substitutePlayerLocal(gameId, outId, inId)
     if (!ok) return
     setSelectedPlayerId(inId)
+    setSheetPlayerId((cur) => (cur ? inId : cur))
     setSubMsg('⇄ Subbed in ' + inName + ' for ' + outName)
   }
 
@@ -264,18 +272,19 @@ export function GameLogPage() {
     )
   }
 
+  const sheetPlayer = sheetPlayerId ? players.find((p) => p.id === sheetPlayerId) ?? null : null
   const isScheduled = game.status === 'scheduled'
   const recent = activeEvents.slice(-5).reverse()
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <Link to="/" className="inline-flex min-h-11 items-center text-sm font-bold underline">← Games</Link>
+    <section className="quicklog-page space-y-2">
+      <div className="-my-1 flex items-center justify-between gap-2">
+        <Link to="/" className="inline-flex min-h-9 items-center text-sm font-bold underline">← Games</Link>
         {game.status === 'live' ? (
           <button
             type="button"
             onClick={() => void endGame()}
-            className="min-h-11 rounded-full border border-brand px-3.5 py-1.5 text-xs font-bold text-brand"
+            className="min-h-9 rounded-full border border-brand px-3.5 py-1 text-xs font-bold text-brand"
           >
             ● Live · End game
           </button>
@@ -300,7 +309,7 @@ export function GameLogPage() {
       )}
 
       {/* Scoreboard */}
-      <div className="card space-y-2">
+      <div className="card quicklog-scoreboard space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <div className="min-w-0">
           <h1 className="truncate text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
@@ -364,50 +373,32 @@ export function GameLogPage() {
         />
       </div>
 
-      {/* Quick-Log Court Tap Targets */}
-      <div className="card space-y-3" aria-label="Quick-Log controls">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black uppercase tracking-wide text-muted">
-            Quick-Log {activePlayerId ? '· ' + (playerNameById.get(activePlayerId) ?? '') : ''}
-          </span>
-          {!activePlayerId && <span className="text-xs text-warn">Add a player first</span>}
-          {isRecordKeeper && activePlayerId && game.status !== 'completed' && (
-            <button
-              type="button"
-              aria-pressed={correcting}
-              data-testid="correct-toggle"
-              onClick={() => { setCorrecting((c) => !c); setCorrectMsg(null) }}
-              className={'min-h-11 rounded-full border px-3 text-xs font-black ' + (correcting ? 'border-warn bg-warn text-bg' : 'border-line bg-surface')}
-            >
-              {correcting ? 'Done correcting' : 'Correct (−)'}
-            </button>
-          )}
+      {/* Quick-Log: mini court lineup. Tap a player to slide up their stat sheet. */}
+      <div className="card space-y-2 !p-2" aria-label="Quick-Log controls">
+        <div className="flex items-center justify-between px-1 leading-4">
+          <span className="text-xs font-black uppercase tracking-wide text-muted">Quick-Log · Court</span>
+          {players.length === 0
+            ? <span className="text-xs text-warn">Add a player first</span>
+            : <span className="text-xs font-bold text-muted">Tap a player to log stats</span>}
         </div>
-        {correcting && isRecordKeeper && (
-          <p role="status" data-testid="correct-hint" className="rounded-lg border border-warn/60 bg-warn/10 px-3 py-1.5 text-xs font-black">
-            Correction mode: tap − to remove {playerNameById.get(activePlayerId ?? '') ?? 'the selected player'}&apos;s latest matching stat. Stats never go below 0.
-          </p>
-        )}
-        {correctMsg && (
-          <p role="status" data-testid="correct-confirmation" className="rounded-lg bg-surface px-3 py-1.5 text-xs font-black">{correctMsg}</p>
-        )}
 
-        <LineupBar
+        <MiniCourtLineup
           players={players}
           events={events}
           activePlayerId={activePlayerId}
+          sheetOpen={sheetPlayerId !== null}
           homeLabel={homeLabel}
           awayLabel={awayLabel}
-          onSelectPlayer={setSelectedPlayerId}
-          onSubstitute={handleSubstitute}
-          onAddBenchPlayer={handleAddBenchPlayer}
+          onSelectPlayer={openSheet}
         />
         {subMsg && (
           <p role="status" data-testid="sub-confirmation" className="rounded-lg bg-surface px-3 py-1.5 text-xs font-black">{subMsg}</p>
         )}
 
-        {/* Tap feedback: confirms the last logged stat + player right above the keypad */}
-        <p
+
+        {/* Tap feedback stays visible on the court after the sheet closes */}
+        {!sheetPlayer && (
+                <p
           role="status"
           aria-live="polite"
           data-testid="last-tap"
@@ -418,7 +409,62 @@ export function GameLogPage() {
             : activePlayerId ? 'Tap a stat to log it' : 'Add a player, pick them, then tap +2'}
         </p>
 
-        {correcting && isRecordKeeper ? (
+
+        )}
+        {!sheetPlayer && (
+                <button
+          type="button"
+          disabled={!lastEvent}
+          onClick={() => void handleUndo()}
+          className="btn-ghost min-h-12 w-full border-warn/50 text-sm font-black disabled:opacity-40"
+        >
+          {lastEvent
+            ? 'Undo (' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player') + ')'
+            : 'Undo'}
+        </button>
+
+        )}
+      </div>
+
+      {sheetPlayer && (
+        <PlayerStatSheet
+          player={sheetPlayer}
+          players={players}
+          events={events}
+          sideLabel={sheetPlayer.side === 'home' ? homeLabel : awayLabel}
+          isRecordKeeper={isRecordKeeper}
+          canCorrect={Boolean(isRecordKeeper && game.status !== 'completed')}
+          correcting={correcting}
+          onToggleCorrecting={() => { setCorrecting((c) => !c); setCorrectMsg(null) }}
+          onClose={closeSheet}
+          onSubstitute={handleSubstitute}
+          onAddBenchPlayer={handleAddBenchPlayer}
+          feedback={(
+            <>
+        {correcting && isRecordKeeper && (
+          <p role="status" data-testid="correct-hint" className="rounded-lg border border-warn/60 bg-warn/10 px-3 py-1.5 text-xs font-black">
+            Correction mode: tap − to remove {playerNameById.get(activePlayerId ?? '') ?? 'the selected player'}&apos;s latest matching stat. Stats never go below 0.
+          </p>
+        )}
+        {correctMsg && (
+          <p role="status" data-testid="correct-confirmation" className="rounded-lg bg-surface px-3 py-1.5 text-xs font-black">{correctMsg}</p>
+        )}
+
+
+                <p
+          role="status"
+          aria-live="polite"
+          data-testid="last-tap"
+          className={'flex min-h-9 items-center rounded-lg px-3 text-sm font-black ' + (lastEvent ? 'bg-surface text-fg' : 'text-muted')}
+        >
+          {lastEvent
+            ? '✓ Logged ' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player')
+            : activePlayerId ? 'Tap a stat to log it' : 'Add a player, pick them, then tap +2'}
+        </p>
+
+            </>
+          )}
+          correctPad={(
           <div className="grid grid-cols-3 gap-2" data-testid="correct-pad" aria-label="Correction buttons">
             {CORRECTABLE.map((c) => {
               const n = playerStatCount(c.types)
@@ -437,7 +483,11 @@ export function GameLogPage() {
               )
             })}
           </div>
-        ) : (
+        
+          )}
+          statPad={(
+            <>
+
           <>
             {/* Scoring Row: +1 / +2 / +3 */}
             <div className="grid grid-cols-3 gap-2">
@@ -469,10 +519,10 @@ export function GameLogPage() {
               ))}
             </div>
           </>
-        )}
-
-        {/* Instant Undo */}
-        <button
+            </>
+          )}
+          undo={(
+                <button
           type="button"
           disabled={!lastEvent}
           onClick={() => void handleUndo()}
@@ -482,7 +532,10 @@ export function GameLogPage() {
             ? 'Undo (' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player') + ')'
             : 'Undo'}
         </button>
-      </div>
+
+          )}
+        />
+      )}
 
       {/* Player selector & quick-add */}
       <div className="card space-y-3">
@@ -529,7 +582,7 @@ export function GameLogPage() {
         players={players}
         events={events}
         activePlayerId={activePlayerId}
-        onSelectPlayer={setSelectedPlayerId}
+        onSelectPlayer={openSheet}
         fouls={flow.fouls}
         currentPeriod={flow.currentPeriod}
         teamStats={flow.teamStats}
