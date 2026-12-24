@@ -11,6 +11,7 @@ import {
 import { STARTERS_PER_SIDE } from '../lib/roster'
 import type { PeriodFormat, PeriodMode, Side } from '../lib/types'
 import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
+import { BackButton } from './BackButton'
 import { GAME_POSITIONS } from '../lib/gamePosition'
 
 export interface SetupPlayer {
@@ -385,7 +386,7 @@ export function GameSetupModal({
             </>
           ) : (
             <>
-              <button type="button" className="btn-ghost min-h-12 shrink-0 px-5 text-sm font-black" onClick={() => setStep(1)}>← Back</button>
+              <BackButton onClick={() => setStep(1)} className="min-h-12 shrink-0 px-5 text-sm" />
               <button type="button" className="btn min-h-12 flex-1 text-sm font-black" disabled={busy} onClick={() => void create()}>Open Quick-Log</button>
             </>
           )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { useParams } from 'react-router-dom'
+import { BackButton } from '../components/BackButton'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addGamePlayerLocal,
@@ -271,7 +272,7 @@ export function GameLogPage() {
     return (
       <section className="space-y-3">
         <p className="font-bold">Game not found on this device.</p>
-        <Link to="/" className="btn inline-flex min-h-11 items-center text-sm">Back to Games</Link>
+        <BackButton to="/" label="Back to Games" />
       </section>
     )
   }
@@ -283,7 +284,7 @@ export function GameLogPage() {
   return (
     <section className="quicklog-page space-y-3.5">
       <div className="flex min-h-11 items-center justify-between gap-3">
-        <Link to="/" className="inline-flex min-h-9 items-center text-sm font-bold underline">← Games</Link>
+        <BackButton to="/" label="Games" aria-label="← Games" />
         <div className="flex shrink-0 items-center gap-2.5" data-testid="game-controls">
           {game.status === 'scheduled' && (
             <button

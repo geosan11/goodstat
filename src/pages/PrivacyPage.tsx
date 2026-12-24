@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import { BrandLockup } from '../components/BrandMark'
+import { BackButton } from '../components/BackButton'
 
 const CONTACT_EMAIL = 'geoflashsanni@gmail.com'
 
@@ -106,7 +106,7 @@ export function PrivacyPage() {
       </Section>
 
       <p className="pt-2 text-sm">
-        <Link to="/" className="font-semibold underline">Back to goodStat</Link>
+        <BackButton to="/" label="Back to goodStat" />
       </p>
     </article>
   )

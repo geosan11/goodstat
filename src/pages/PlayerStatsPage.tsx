@@ -5,6 +5,7 @@ import { gamePosition } from '../lib/gamePosition'
 import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
+import { BackButton } from '../components/BackButton'
 import { computePlayerProfileStats, type PlayerProfileStats } from '../lib/playerProfileStats'
 
 type Tab = 'matches' | 'career' | 'courts'
@@ -291,17 +292,9 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
   return (
     <div className="space-y-5" data-testid="player-stats-page">
-      <button
-        type="button"
-        onClick={goBack}
-        aria-label="Back"
-        className="-mb-2 -ml-2 flex h-10 items-center gap-1 rounded-full px-2 text-sm font-bold text-fg hover:bg-surface-2"
-      >
-        <svg className="h-5 w-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M15 18l-6-6 6-6" />
-        </svg>
-        Back
-      </button>
+      <div className="flex">
+        <BackButton onClick={goBack} aria-label="Back" />
+      </div>
 
       <section className="card !p-0 overflow-hidden" data-testid="player-stats-header">
         <div className="px-5 pt-5">
