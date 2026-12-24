@@ -22,6 +22,7 @@ import {
 import type { LocalTeamInvite } from '../db/dexie'
 import { SeasonPlayerCompare } from '../components/SeasonPlayerCompare'
 import { StandingsShortcut } from '../components/StandingsShortcut'
+import { PlayerAvatar } from '../components/PlayerAvatar'
 
 export function TeamsPage() {
   const { user } = useAuth()
@@ -126,7 +127,7 @@ export function TeamsPage() {
   return (
     <section className="space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-black">Teams &amp; invites</h1>
+        <h1 className="page-title">Teams &amp; invites</h1>
         <StandingsShortcut />
       </div>
       <p className="text-sm text-muted">
@@ -135,7 +136,7 @@ export function TeamsPage() {
 
       <SeasonPlayerCompare />
 
-      <form onSubmit={(e) => void createTeam(e)} className="card flex gap-2">
+      <form onSubmit={(e) => void createTeam(e)} className="card flex items-center gap-3">
         <input className="input mt-0" placeholder="New team name" value={name} onChange={(e) => setName(e.target.value)} aria-label="New team name" />
         <button className="btn" type="submit">Create</button>
       </form>
@@ -160,7 +161,7 @@ export function TeamsPage() {
         const teamInvites = invites.filter((i) => i.team_id === t.id)
         const teamMembers = members.filter((m) => m.team_id === t.id)
         return (
-          <div key={t.id} className="card space-y-3">
+          <div key={t.id} className="card space-y-4">
             <div className="flex items-center justify-between">
               <p className="font-bold">{t.name}</p>
               <span className="text-xs font-bold text-muted">
@@ -174,10 +175,11 @@ export function TeamsPage() {
                 {teamMembers.map((m) => {
                   const removable = Boolean(localId && canRemoveMember(m, t, localId))
                   return (
-                    <li key={m.key} className="flex items-center justify-between gap-2">
+                    <li key={m.key} className="flex items-center justify-between gap-3 py-1">
                       <span>
-                        <Link to={'/players/' + encodeURIComponent('u:' + m.user_id)} className="font-semibold hover:underline" data-testid="team-member-player-link">
-                          {memberLabel(m.user_id)}
+                        <Link to={'/players/' + encodeURIComponent('u:' + m.user_id)} className="inline-flex min-w-0 items-center gap-2.5 font-semibold hover:underline" data-testid="team-member-player-link">
+                          <PlayerAvatar name={memberLabel(m.user_id)} avatarUrl={profileById.get(m.user_id)?.avatar_url ?? null} size="sm" />
+                          <span className="truncate">{memberLabel(m.user_id)}</span>
                         </Link>{' '}
                         <span className="text-xs text-muted">· {m.role}</span>
                       </span>

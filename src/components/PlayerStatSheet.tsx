@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isOnCourt } from '../lib/roster'
 import { boxScores } from '../lib/stats'
 import { PlayerAvatar } from './LineupBar'
+import { positionPill } from '../lib/gamePosition'
 import type { GameEvent, GamePlayer, Side } from '../lib/types'
 
 interface PlayerStatSheetProps {
@@ -53,7 +54,7 @@ export function PlayerStatSheet({
 
   const box = boxScores(events, [player.id]).get(player.id)
   const summary: [string, number][] = [
-    ['PTS', box?.pts ?? 0], ['REB', box?.reb ?? 0], ['AST', box?.ast ?? 0], ['STL', box?.stl ?? 0],
+    ['PTS', box?.pts ?? 0], ['FT', box?.ftm ?? 0], ['REB', box?.reb ?? 0], ['AST', box?.ast ?? 0], ['STL', box?.stl ?? 0],
     ['BLK', box?.blk ?? 0], ['TO', box?.tov ?? 0], ['PF', box?.pf ?? 0],
   ]
   const boxes = boxScores(events, players.map((p) => p.id))
@@ -82,14 +83,14 @@ export function PlayerStatSheet({
         aria-modal="true"
         aria-label={'Adjust stats for ' + name}
         data-testid="player-sheet"
-        className="sheet-panel absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-surface px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
+        className="sheet-panel absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
       >
         <div aria-hidden className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-line" />
         <div className="flex items-center gap-3">
           <PlayerAvatar player={player} size="h-12 w-12" />
           <div className="min-w-0 flex-1">
             <p className="truncate text-lg font-black leading-tight" data-testid="sheet-player-name">
-              {player.jersey_number != null ? '#' + player.jersey_number + ' ' : ''}{name}
+              {name}{positionPill(player.jersey_number) && <span className="ml-2 inline-flex rounded-md bg-brand-soft px-1.5 py-0.5 align-middle text-[11px] font-black text-brand" data-testid="sheet-position">{positionPill(player.jersey_number)}</span>}
             </p>
             <span className="mt-0.5 inline-block rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-brand">{sideLabel}</span>
           </div>
@@ -104,7 +105,7 @@ export function PlayerStatSheet({
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 text-lg font-black">✕</button>
         </div>
 
-        <dl className="mt-3 grid grid-cols-7 gap-1 rounded-xl bg-surface-2 p-1.5 text-center" data-testid="sheet-summary">
+        <dl className="mt-3 grid grid-cols-8 gap-1 rounded-xl bg-surface-2 px-1.5 py-2.5 text-center" data-testid="sheet-summary">
           {summary.map(([k, v]) => (
             <div key={k}>
               <dt className="text-[10px] font-black uppercase text-muted">{k}</dt>

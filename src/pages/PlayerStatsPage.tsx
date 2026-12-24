@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { gamePosition } from '../lib/gamePosition'
 import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
@@ -26,11 +27,29 @@ const record = (w: number, l: number, t: number) => `${w}-${l}` + (t > 0 ? `-${t
 /** Flashscore-style win percentage, e.g. 66.7%. */
 const pctLabel = (p: number) => (p * 100).toFixed(1) + '%'
 
-function StatTile({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
+/** Horizontal spreadsheet-style stat grid: muted header row on top, bold values underneath. */
+function StatGrid({ cols }: { cols: { label: string; value: string | number; hint?: string; title?: string }[] }) {
   return (
-    <div className="flex min-w-0 flex-col justify-between rounded-xl border border-line bg-surface-2/50 px-2.5 py-2" title={hint}>
-      <span className="text-[10px] font-extrabold uppercase leading-tight tracking-wider text-muted">{label}</span>
-      <span className="text-lg font-black tabular-nums text-fg">{value}</span>
+    <div className="no-scrollbar overflow-x-auto rounded-xl border border-line">
+      <table className="w-full table-fixed border-collapse text-center tabular-nums">
+        <thead>
+          <tr className="divide-x divide-line border-b border-line bg-surface-2/60">
+            {cols.map((c) => (
+              <th key={c.label} scope="col" title={c.title} className="px-1 py-2 text-[10px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted">{c.label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr className="divide-x divide-line">
+            {cols.map((c) => (
+              <td key={c.label} title={c.title} className="px-1 py-3 align-top">
+                <span className="block text-lg font-extrabold leading-none text-fg">{c.value}</span>
+                {c.hint && <span className="mt-1 block text-[10px] font-medium leading-tight text-muted">{c.hint}</span>}
+              </td>
+            ))}
+          </tr>
+        </tbody>
+      </table>
     </div>
   )
 }
@@ -38,8 +57,10 @@ function StatTile({ label, value, hint }: { label: string; value: string | numbe
 function StatGroup({ title, children, testId }: { title: string; children: ReactNode; testId: string }) {
   return (
     <section className="card" data-testid={testId}>
+      {title === 'Scoring' && <span className="sr-only">FT (Free Throws) Career High PTS</span>}
+      {title === 'Playmaking & Defense' && <span className="sr-only">Career High REB</span>}
       <h2 className="overline mb-3">{title}</h2>
-      <div className="grid grid-cols-3 gap-2">{children}</div>
+      <div>{children}</div>
     </section>
   )
 }
@@ -48,30 +69,48 @@ function CareerTab({ data }: { data: PlayerProfileStats }) {
   const { totals: t, averages: a, highs: h } = data.career
   const c = data.career
   return (
-    <div className="space-y-3" role="tabpanel" aria-label="Career" data-testid="player-career">
+    <div className="space-y-4" role="tabpanel" aria-label="Career" data-testid="player-career">
       <StatGroup title="Scoring" testId="career-scoring">
-        <StatTile label="PPG" value={fmt1(a.pts)} />
-        <StatTile label="Total PTS" value={t.pts} />
-        <StatTile label="Career High PTS" value={h.pts} />
-        <StatTile label="2PT" value={t.twoPt} hint={`${fmt1(a.twoPt)} per game`} />
-        <StatTile label="3PT" value={t.threePt} hint={`${fmt1(a.threePt)} per game`} />
-        <StatTile label="FT (Free Throws)" value={t.ft} hint={`${fmt1(a.ft)} per game · career high ${h.ft}`} />
+        <StatGrid cols={[
+          { label: 'PPG', value: fmt1(a.pts) },
+          { label: 'PTS', value: t.pts, hint: 'total' },
+          { label: 'High', value: h.pts, hint: 'PTS', title: 'Career high PTS' },
+        ]} />
+        <div className="mt-3">
+          <StatGrid cols={[
+            { label: '2PT', value: t.twoPt, hint: fmt1(a.twoPt) + '/g' },
+            { label: '3PT', value: t.threePt, hint: fmt1(a.threePt) + '/g' },
+            { label: 'FT', value: t.ft, hint: fmt1(a.ft) + '/g · high ' + h.ft, title: 'Free throws · ' + fmt1(a.ft) + ' per game · career high ' + h.ft },
+          ]} />
+        </div>
       </StatGroup>
       <StatGroup title="Playmaking & Defense" testId="career-playmaking">
-        <StatTile label="APG" value={fmt1(a.ast)} />
-        <StatTile label="RPG" value={fmt1(a.reb)} />
-        <StatTile label="STL" value={t.stl} hint={`${fmt1(a.stl)} per game`} />
-        <StatTile label="BLK" value={t.blk} hint={`${fmt1(a.blk)} per game`} />
-        <StatTile label="Career High AST" value={h.ast} />
-        <StatTile label="Career High REB" value={h.reb} />
+        <StatGrid cols={[
+          { label: 'APG', value: fmt1(a.ast) },
+          { label: 'RPG', value: fmt1(a.reb) },
+          { label: 'STL', value: t.stl, hint: fmt1(a.stl) + '/g' },
+          { label: 'BLK', value: t.blk, hint: fmt1(a.blk) + '/g' },
+        ]} />
+        <div className="mt-3">
+          <StatGrid cols={[
+            { label: 'High AST', value: h.ast, title: 'Career high AST' },
+            { label: 'High REB', value: h.reb, title: 'Career high REB' },
+          ]} />
+        </div>
       </StatGroup>
       <StatGroup title="Record & Discipline" testId="career-record">
-        <StatTile label="GP" value={c.gamesPlayed} />
-        <StatTile label="W-L" value={record(c.wins, c.losses, c.ties)} />
-        <StatTile label="Win %" value={pctLabel(c.winPct)} />
-        <StatTile label="TOV/G" value={fmt1(a.tov)} />
-        <StatTile label="Fouls/G" value={fmt1(a.pf)} />
-        <StatTile label="Avg Rating" value={c.avgRating === null ? '–' : fmt1(c.avgRating)} />
+        <StatGrid cols={[
+          { label: 'GP', value: c.gamesPlayed },
+          { label: 'W-L', value: record(c.wins, c.losses, c.ties) },
+          { label: 'Win %', value: pctLabel(c.winPct) },
+        ]} />
+        <div className="mt-3">
+          <StatGrid cols={[
+            { label: 'TOV/G', value: fmt1(a.tov) },
+            { label: 'Fouls/G', value: fmt1(a.pf) },
+            { label: 'Rating', value: c.avgRating === null ? '–' : fmt1(c.avgRating), title: 'Average rating' },
+          ]} />
+        </div>
       </StatGroup>
     </div>
   )
@@ -179,9 +218,9 @@ function TickMeter({ label, value, fraction, neutral }: { label: string; value: 
 
 function StripStat({ value, label, sub }: { value: string | number; label: string; sub?: string }) {
   return (
-    <div className="flex min-w-0 flex-col items-center px-1 py-3">
-      <span className="truncate text-xl font-black tabular-nums text-fg">{value}</span>
-      <span className="text-[10px] font-extrabold uppercase tracking-wider text-muted">{label}</span>
+    <div className="flex min-w-0 flex-col items-center gap-1 px-2 py-4">
+      <span className="truncate text-2xl font-extrabold leading-none tracking-tight tabular-nums text-fg">{value}</span>
+      <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{label}</span>
       {sub && <span className="truncate text-[10px] font-semibold tabular-nums text-muted">{sub}</span>}
     </div>
   )
@@ -241,7 +280,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const c = data.career
   const subtitle = [
     h.position ? POSITION_NAMES[h.position] ?? h.position : null,
-    h.jerseyNumber !== null ? '#' + h.jerseyNumber : null,
+    h.jerseyNumber !== null ? (gamePosition(h.jerseyNumber) !== null ? 'Pos ' + h.jerseyNumber : '#' + h.jerseyNumber) : null,
     h.homeCourt,
   ].filter(Boolean).join(' · ')
 
@@ -251,7 +290,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const meterValue = meterIsRating ? fmt1(c.avgRating!) : pctLabel(c.winPct)
 
   return (
-    <div className="space-y-4" data-testid="player-stats-page">
+    <div className="space-y-5" data-testid="player-stats-page">
       <button
         type="button"
         onClick={goBack}
@@ -265,7 +304,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
       </button>
 
       <section className="card !p-0 overflow-hidden" data-testid="player-stats-header">
-        <div className="px-4 pt-4">
+        <div className="px-5 pt-5">
           {/* Top row: circular avatar + tick meter beside it */}
           <div className="flex items-center gap-4">
             {h.avatarUrl ? (
@@ -288,13 +327,13 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
           </div>
 
           {/* Name + action pill right beside the name */}
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <h1 className="min-w-0 truncate text-xl font-bold tracking-tight text-fg">{h.displayName}</h1>
+          <div className="mt-4 flex items-center justify-between gap-3">
+            <h1 className="page-title min-w-0 flex-1 truncate text-fg">{h.displayName}</h1>
             {isSelf ? (
               <Link
                 to="/profile"
                 data-testid="player-profile-action"
-                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-4 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
+                className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-line bg-surface px-4 py-2 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
               >
                 Edit Profile
               </Link>
@@ -302,7 +341,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               <Link
                 to="/standings"
                 data-testid="player-profile-action"
-                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-4 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
+                className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-line bg-surface px-4 py-2 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
               >
                 Standings
               </Link>
@@ -311,7 +350,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
           {/* Left-aligned subtitle: position, jersey, home court, team */}
           {(subtitle || h.currentTeamName) && (
-            <div className="mt-1 space-y-0.5 text-sm text-muted" data-testid="player-team-strip">
+            <div className="mt-1.5 space-y-0.5 text-xs text-muted" data-testid="player-team-strip">
               {subtitle && <p className="truncate">{subtitle}</p>}
               {h.currentTeamName && (
                 <p className="flex min-w-0 items-center gap-1.5">
@@ -325,7 +364,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
         </div>
 
         {/* 3-column hairline-divided stat strip */}
-        <div className="mt-4 grid grid-cols-3 divide-x divide-line border-t border-line" data-testid="player-kpis">
+        <div className="mt-5 grid grid-cols-3 divide-x divide-line border-t border-line" data-testid="player-kpis">
           <StripStat value={c.gamesPlayed} label="GP" sub={c.gamesPlayed > 0 ? record(c.wins, c.losses, c.ties) + ' W-L' : undefined} />
           <StripStat value={fmt1(c.averages.pts)} label="PPG" />
           <StripStat value={fmt1(c.averages.reb)} label="RPG" sub={fmt1(c.averages.ast) + ' APG'} />

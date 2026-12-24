@@ -1,5 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { StatCompareBars } from './StatCompareBars'
+import { useProfileAvatars } from './PlayerAvatar'
+import { positionPill } from '../lib/gamePosition'
 import {
   aggregateLine, eventsInPeriod, gameCompareSections, gameFlowFor, periodOptions, topScorer,
 } from '../lib/compare'
@@ -13,7 +15,7 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'box', label: 'Box Score' },
 ]
 
-const playerName = (p: GamePlayer) => (p.jersey_number != null ? '#' + p.jersey_number + ' ' : '') + (p.guest_name ?? 'Player')
+const playerName = (p: GamePlayer) => (positionPill(p.jersey_number) ? positionPill(p.jersey_number) + ' · ' : '') + (p.guest_name ?? 'Player')
 
 /** Game stats hub: Team vs Team and Player vs Player split bars + the existing box score. All local. */
 export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, boxScore }: {
@@ -24,6 +26,7 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
   awayLabel: string
   boxScore: ReactNode
 }) {
+  const avatars = useProfileAvatars()
   const [tab, setTab] = useState<Tab>('box')
   const [periodKey, setPeriodKey] = useState('match')
   const flow = useMemo(() => gameFlowFor(game, events, players), [game, events, players])
@@ -75,8 +78,8 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
   )
 
   return (
-    <div className="space-y-2" data-testid="game-stats-panel">
-      <div className="card flex gap-1 !p-1" role="tablist" aria-label="Game stats views" data-testid="stats-tabs">
+    <div className="space-y-3.5" data-testid="game-stats-panel">
+      <div className="card flex gap-1 !p-1.5" role="tablist" aria-label="Game stats views" data-testid="stats-tabs">
         {TABS.map((t) => {
           const on = tab === t.key
           return (
@@ -88,7 +91,7 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
               aria-selected={on}
               aria-controls={'stats-panel-' + t.key}
               onClick={() => setTab(t.key)}
-              className={'min-h-10 flex-1 whitespace-nowrap rounded-[18px] px-1 text-[11px] font-black uppercase tracking-tight transition-colors ' +
+              className={'min-h-11 min-w-0 flex-1 whitespace-nowrap rounded-[18px] px-2 py-2 text-[11px] font-bold uppercase tracking-wide transition-colors ' +
                 (on ? 'bg-fg text-bg' : 'text-muted hover:text-fg')}
             >
               {t.label}
@@ -116,7 +119,7 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
       )}
 
       {tab === 'players' && (
-        <div role="tabpanel" id="stats-panel-players" aria-labelledby="stats-tab-players" className="card space-y-3" data-testid="player-compare">
+        <div role="tabpanel" id="stats-panel-players" aria-labelledby="stats-tab-players" className="card space-y-4" data-testid="player-compare">
           {players.length < 2 || !leftP || !rightP ? <p className="text-sm text-muted">Add at least two players to compare.</p> : (
             <>
               <div className="flex gap-2">
@@ -124,8 +127,8 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
                 {selector('right', rightP, leftP)}
               </div>
               <StatCompareBars
-                left={{ name: leftP.guest_name ?? 'Player', sub: sideLabel(leftP), headline: leftLine.pts, headlineLabel: 'pts', avatarUrl: leftP.avatar_url, kind: 'player' }}
-                right={{ name: rightP.guest_name ?? 'Player', sub: sideLabel(rightP), headline: rightLine.pts, headlineLabel: 'pts', avatarUrl: rightP.avatar_url, kind: 'player' }}
+                left={{ name: leftP.guest_name ?? 'Player', sub: sideLabel(leftP), headline: leftLine.pts, headlineLabel: 'pts', avatarUrl: avatars.forPlayer(leftP), kind: 'player' }}
+                right={{ name: rightP.guest_name ?? 'Player', sub: sideLabel(rightP), headline: rightLine.pts, headlineLabel: 'pts', avatarUrl: avatars.forPlayer(rightP), kind: 'player' }}
                 sections={gameCompareSections(leftLine, rightLine)}
                 periods={periods}
                 activePeriod={activePeriod}

@@ -18,6 +18,7 @@ import { useActiveGameRealtime } from '../lib/realtime'
 import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
+import { GAME_POSITIONS, gamePosition } from '../lib/gamePosition'
 import { GameStatsPanel } from '../components/GameStatsPanel'
 import { MiniCourtLineup } from '../components/MiniCourtLineup'
 import { PlayerStatSheet } from '../components/PlayerStatSheet'
@@ -77,7 +78,7 @@ export function GameLogPage() {
   }
   const [newPlayerName, setNewPlayerName] = useState('')
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
-  const [newPlayerJersey, setNewPlayerJersey] = useState('')
+  const [newPlayerJersey, setNewPlayerJersey] = useState('') // game-day position 1–5, stored in jersey_number
   const [subMsg, setSubMsg] = useState<string | null>(null)
   const [lateOpen, setLateOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
@@ -214,7 +215,7 @@ export function GameLogPage() {
     const name = newPlayerName.trim()
     if (!gameId || !name) return
     const side = newPlayerSide
-    const jersey = newPlayerJersey === '' ? null : Number(newPlayerJersey)
+    const jersey = newPlayerJersey === '' ? null : gamePosition(Number(newPlayerJersey))
     setNewPlayerName('')
     setNewPlayerJersey('')
     const added = await addGamePlayerLocal({
@@ -280,15 +281,15 @@ export function GameLogPage() {
   const recent = activeEvents.slice(-5).reverse()
 
   return (
-    <section className="quicklog-page space-y-2">
-      <div className="-my-1 flex items-center justify-between gap-2">
+    <section className="quicklog-page space-y-3.5">
+      <div className="flex min-h-11 items-center justify-between gap-3">
         <Link to="/" className="inline-flex min-h-9 items-center text-sm font-bold underline">← Games</Link>
-        <div className="flex shrink-0 items-center gap-1.5" data-testid="game-controls">
+        <div className="flex shrink-0 items-center gap-2.5" data-testid="game-controls">
           {game.status === 'scheduled' && (
             <button
               type="button"
               onClick={() => void startGame()}
-              className="btn min-h-10 rounded-full px-5 py-1.5 text-sm font-black"
+              className="btn min-h-11 rounded-full px-6 py-2.5 text-sm font-black"
               data-testid="game-start"
             >
               Start
@@ -300,7 +301,7 @@ export function GameLogPage() {
                 <button
                   type="button"
                   onClick={() => void clockAction('pause')}
-                  className="min-h-10 rounded-full border border-line bg-surface px-4 py-1.5 text-xs font-black"
+                  className="min-h-11 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-black"
                   data-testid="game-pause"
                 >
                   Pause
@@ -310,7 +311,7 @@ export function GameLogPage() {
                   type="button"
                   onClick={() => void clockAction('start')}
                   disabled={resumeBlocked}
-                  className="min-h-10 rounded-full border border-line bg-surface px-4 py-1.5 text-xs font-black disabled:opacity-40"
+                  className="min-h-11 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-black disabled:opacity-40"
                   data-testid="game-resume"
                 >
                   Resume
@@ -319,7 +320,7 @@ export function GameLogPage() {
               <button
                 type="button"
                 onClick={() => void endGame()}
-                className="btn min-h-10 rounded-full px-4 py-1.5 text-xs font-black"
+                className="btn min-h-11 rounded-full px-5 py-2.5 text-sm font-black"
                 data-testid="game-end"
               >
                 End
@@ -330,7 +331,7 @@ export function GameLogPage() {
             <button
               type="button"
               onClick={() => void startGame()}
-              className="btn min-h-11 rounded-full px-4 py-1.5 text-xs font-black"
+              className="btn min-h-11 rounded-full px-5 py-2.5 text-sm font-black"
             >
               Final · Resume
             </button>
@@ -339,38 +340,38 @@ export function GameLogPage() {
       </div>
 
       {game.status === 'scheduled' && (
-        <p className="rounded-xl border border-line bg-surface px-3 py-2 text-center text-xs font-black" role="status" data-testid="scheduled-banner">
+        <p className="rounded-xl border border-line bg-surface px-4 py-2.5 text-center text-xs font-semibold text-muted" role="status" data-testid="scheduled-banner">
           Not started · tap Start to begin
         </p>
       )}
 
       {/* Scoreboard */}
-      <div className="card quicklog-scoreboard space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0">
-          <h1 className="truncate text-lg font-black leading-tight">{game.title ?? 'Pickup game'}</h1>
-          <p className="truncate text-xs text-muted">
+      <div className="card quicklog-scoreboard space-y-3">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <h1 className="truncate text-xl font-bold leading-tight tracking-tight">{game.title ?? 'Pickup game'}</h1>
+          <p className="mt-1 truncate text-xs text-muted">
             {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}{(game.home_label || game.away_label) ? ' · ' + homeLabel + ' vs ' + awayLabel : ''}
           </p>
         </div>
         <div className="flex shrink-0 items-baseline gap-2 text-right tabular-nums" aria-label="Scoreboard">
-          <div>
-            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase text-muted">{homeLabel}</span>
-            <span className="text-2xl font-black" data-testid="home-score">{homeScore}</span>
+          <div className="flex shrink-0 flex-col items-center gap-1">
+            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{homeLabel}</span>
+            <span className="hero-num" data-testid="home-score">{homeScore}</span>
           </div>
-          <span className="text-xl font-black text-muted">–</span>
-          <div>
-            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase text-muted">{awayLabel}</span>
-            <span className="text-2xl font-black" data-testid="away-score">{awayScore}</span>
+          <span className="shrink-0 self-end pb-1 text-2xl font-bold text-muted">–</span>
+          <div className="flex shrink-0 flex-col items-center gap-1">
+            <span className="block max-w-[4.5rem] truncate text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{awayLabel}</span>
+            <span className="hero-num" data-testid="away-score">{awayScore}</span>
           </div>
         </div>
       </div>
-      <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-black" data-testid="period-status">
-        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="period-badge">
+      <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold" data-testid="period-status">
+        <span className="rounded-full border border-line bg-surface px-3 py-1" data-testid="period-badge">
           {periodBadge}
         </span>
-        <span className="rounded-full bg-surface px-2.5 py-1" data-testid="target-badge">{timeMode ? 'Target ' + targetScore + ' (advisory)' : 'To ' + targetScore}</span>
-        <span className="rounded-full bg-surface px-2.5 py-1 tabular-nums" data-testid="team-fouls">
+        <span className="rounded-full border border-line bg-surface px-3 py-1" data-testid="target-badge">{timeMode ? 'Target ' + targetScore + ' (advisory)' : 'To ' + targetScore}</span>
+        <span className="rounded-full border border-line bg-surface px-3 py-1 tabular-nums" data-testid="team-fouls">
           Fouls H {flow.currentFouls.home} · A {flow.currentFouls.away}
         </span>
         {flow.targetReached && game.status !== 'completed' && (
@@ -408,20 +409,20 @@ export function GameLogPage() {
       </div>
 
       {/* Quick-Log: mini court lineup. Tap a player to slide up their stat sheet. */}
-      <div className="card space-y-2 !p-2" aria-label="Quick-Log controls">
-        <div className="flex items-center justify-between px-1 leading-4">
-          <span className="whitespace-nowrap text-xs font-black uppercase tracking-wide text-muted">Quick-Log · Court</span>
-          <div className="flex items-center gap-2">
+      <div className="card space-y-3 !px-3 !pb-3 !pt-4" aria-label="Quick-Log controls">
+        <div className="flex items-center justify-between gap-3 px-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-1">
+            <span className="eyebrow truncate">Quick-Log · Court</span>
             {players.length === 0
               ? <span className="text-xs text-warn">Add a player first</span>
-              : <span className="text-xs font-bold text-muted">Tap a player to log stats</span>}
-            {game.status !== 'completed' && isRecordKeeper && (
-              <button type="button" onClick={() => setLateOpen(true)} data-testid="add-latecomer"
-                className="min-h-9 whitespace-nowrap rounded-full border border-fg px-3 text-xs font-black">
-                + Add player
-              </button>
-            )}
+              : <span className="text-xs text-muted">Tap a player to log stats</span>}
           </div>
+          {game.status !== 'completed' && isRecordKeeper && (
+            <button type="button" onClick={() => setLateOpen(true)} data-testid="add-latecomer"
+              className="min-h-10 shrink-0 whitespace-nowrap rounded-full border border-fg px-4 py-2 text-xs font-black">
+              + Add player
+            </button>
+          )}
         </div>
 
         <MiniCourtLineup
@@ -582,20 +583,20 @@ export function GameLogPage() {
       {/* Player selector & quick-add */}
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-black uppercase tracking-wide text-muted">{players.length > 0 ? 'Players' : 'Add players to start logging'}</h2>
+          <h2 className="eyebrow">{players.length > 0 ? 'Players' : 'Add players to start logging'}</h2>
           <span className="text-xs text-muted">{players.length} on court</span>
         </div>
 
-        <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2">
+        <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2.5">
           <input
-            className="input col-span-6 mt-0 min-h-11 py-2 text-sm"
+            className="input col-span-12 mt-0 min-h-11 py-2 text-sm"
             placeholder="Quick-add player"
             aria-label="Quick-add player name"
             value={newPlayerName}
             onChange={(e) => setNewPlayerName(e.target.value)}
           />
           <select
-            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
+            className="input col-span-7 mt-0 min-h-11 py-2 text-sm"
             aria-label="Player side"
             value={newPlayerSide}
             onChange={(e) => setNewPlayerSide(e.target.value as Side)}
@@ -603,16 +604,15 @@ export function GameLogPage() {
             <option value="home">Home</option>
             <option value="away">Away</option>
           </select>
-          <input
-            className="input col-span-3 mt-0 min-h-11 py-2 text-sm"
-            type="number"
-            min={0}
-            max={99}
-            placeholder="#"
-            aria-label="Jersey number"
+          <select
+            className="input col-span-5 mt-0 min-h-11 py-2 text-sm"
+            aria-label="Position today"
             value={newPlayerJersey}
             onChange={(e) => setNewPlayerJersey(e.target.value)}
-          />
+          >
+            <option value="">Pos</option>
+            {GAME_POSITIONS.map((p) => <option key={p.value} value={String(p.value)}>{p.label}</option>)}
+          </select>
           <button type="submit" className="btn-ghost col-span-12 min-h-11 text-sm">
             + Add player to game
           </button>
@@ -644,12 +644,33 @@ export function GameLogPage() {
       />
 
       {/* Recorded time per period (accountability in both period modes) */}
-      <div className="card space-y-1" data-testid="period-durations">
-        <h2 className="text-xs font-black uppercase tracking-wide text-muted">Time per period</h2>
-        <p className="text-xs font-bold tabular-nums">
+      <div className="card space-y-3" data-testid="period-durations">
+        <h2 className="eyebrow">Time per period</h2>
+        {/* Horizontal spreadsheet-style grid: period headers on top, times underneath. */}
+        <div className="no-scrollbar overflow-x-auto rounded-xl border border-line">
+          <table className="w-full table-fixed border-collapse text-center tabular-nums">
+            <thead>
+              <tr className="divide-x divide-line border-b border-line bg-surface-2/60">
+                {flow.teamStats.map((p) => (
+                  <th key={p.period} scope="col" className="whitespace-nowrap px-1 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{p.label}</th>
+                ))}
+                <th scope="col" className="whitespace-nowrap px-1 py-2 text-[11px] font-semibold uppercase tracking-[0.08em] text-fg">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr className="divide-x divide-line">
+                {flow.teamStats.map((p) => (
+                  <td key={p.period} className="whitespace-nowrap px-1 py-2.5 text-[13px] font-medium text-fg" data-period={p.period}>{formatElapsed(periodDurations[p.period - 1] ?? 0)}</td>
+                ))}
+                <td className="whitespace-nowrap px-1 py-2.5 text-[13px] font-black text-fg" data-period="game">{formatElapsed(periodDurations.reduce((a, b) => a + b, 0))}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <span className="sr-only">
           {flow.teamStats.map((p) => p.label + ' ' + formatElapsed(periodDurations[p.period - 1] ?? 0)).join(' · ')}
           {' · Game ' + formatElapsed(periodDurations.reduce((a, b) => a + b, 0))}
-        </p>
+        </span>
       </div>
 
       {/* Audit trail of corrections (Minus flow) */}

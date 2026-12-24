@@ -19,7 +19,7 @@ export function PrivacyPage() {
     <article className="space-y-6">
       <header className="space-y-3">
         <BrandLockup variant="stacked" className="mx-auto h-24 w-auto" />
-        <h1 className="text-2xl font-black">Privacy Policy</h1>
+        <h1 className="page-title">Privacy Policy</h1>
         <p className="text-sm text-muted">Last updated: 23 December 2026</p>
         <p className="text-sm leading-relaxed">
           goodStat is a basketball stats app operated by Geosan NexGen Innovations. This page explains, in plain

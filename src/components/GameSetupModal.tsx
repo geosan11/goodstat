@@ -10,12 +10,16 @@ import {
 } from '../lib/clock'
 import { STARTERS_PER_SIDE } from '../lib/roster'
 import type { PeriodFormat, PeriodMode, Side } from '../lib/types'
+import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
+import { GAME_POSITIONS } from '../lib/gamePosition'
 
 export interface SetupPlayer {
   name: string
   /** Set for the signed-in account so the game player links to their profile. */
   user_id: string | null
   side: Side
+  /** Game-day position 1–5 (stored in game_players.jersey_number). */
+  position?: number | null
 }
 
 export interface GameSetupResult {
@@ -31,9 +35,9 @@ export interface GameSetupResult {
 const SIDE_PRESETS: [string, string][] = [['Team A', 'Team B'], ['White', 'Black'], ['Home', 'Away']]
 
 const pill = (active: boolean) =>
-  'min-h-11 rounded-xl border px-2 text-xs font-black ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')
+  'min-h-11 rounded-xl border px-3 py-2.5 text-sm font-bold ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')
 
-interface DraftPlayer { key: string; name: string; user_id: string | null; included: boolean; side: Side; isMe: boolean }
+interface DraftPlayer { key: string; name: string; user_id: string | null; included: boolean; side: Side; isMe: boolean; position: number | null }
 
 export function GameSetupModal({
   open, teamId, teamName, signedInUserId, accountName, onCancel, onCreate,
@@ -61,6 +65,7 @@ export function GameSetupModal({
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const seeded = useRef(false)
+  const avatars = useProfileAvatars()
 
   // Suggestions: saved team roster members + recent players on this device.
   const suggestions = useLiveQuery(async () => {
@@ -93,7 +98,7 @@ export function GameSetupModal({
       seeded.current = true
       const me = accountName?.trim()
       setPlayers(signedInUserId && me
-        ? [{ key: 'me', name: me, user_id: signedInUserId, included: true, side: 'home', isMe: true }]
+        ? [{ key: 'me', name: me, user_id: signedInUserId, included: true, side: 'home', isMe: true, position: null }]
         : [])
     }
   }, [open, signedInUserId, accountName])
@@ -128,7 +133,7 @@ export function GameSetupModal({
     setPlayers((prev) => {
       const existing = prev.find((p) => p.name.toLowerCase() === name.toLowerCase())
       if (existing) return prev.map((p) => (p === existing ? { ...p, included: true } : p))
-      return [...prev, { key: 'p' + Date.now() + Math.random(), name, user_id, included: true, side: 'home', isMe: false }]
+      return [...prev, { key: 'p' + Date.now() + Math.random(), name, user_id, included: true, side: 'home', isMe: false, position: null }]
     })
   }
 
@@ -145,7 +150,7 @@ export function GameSetupModal({
     setPlayers((prev) => {
       let i = 0
       const pending = newName.trim() && !prev.some((p) => p.name.toLowerCase() === newName.trim().toLowerCase())
-        ? [...prev, { key: 'p' + Date.now(), name: newName.trim().slice(0, 40), user_id: null, included: true, side: 'home' as Side, isMe: false }]
+        ? [...prev, { key: 'p' + Date.now(), name: newName.trim().slice(0, 40), user_id: null, included: true, side: 'home' as Side, isMe: false, position: null }]
         : prev
       return pending.map((p) => (p.included ? { ...p, side: i++ % 2 === 0 ? 'home' : 'away' } : p))
     })
@@ -163,7 +168,7 @@ export function GameSetupModal({
         period_duration_seconds: (minutesValid ? minutes : DEFAULT_PERIOD_MINUTES) * 60,
         home_label: homeLabel.trim() || 'Home',
         away_label: awayLabel.trim() || 'Away',
-        players: included.map((p) => ({ name: p.name, user_id: p.user_id, side: p.side })),
+        players: included.map((p) => ({ name: p.name, user_id: p.user_id, side: p.side, ...(p.position ? { position: p.position } : {}) })),
       })
     } finally {
       setBusy(false)
@@ -186,21 +191,21 @@ export function GameSetupModal({
         data-step={step}
         className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-bg card sm:rounded-3xl"
       >
-        <div className="flex items-center justify-between border-b border-line px-4 py-3">
-          <div>
-            <p className="text-[10px] font-black uppercase tracking-wide text-muted">Step {step} of 2{teamName ? ' · ' + teamName : ''}</p>
-            <h2 className="text-lg font-black">{step === 1 ? 'Game format & players' : 'Assign sides'}</h2>
+        <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
+          <div className="min-w-0 flex-1">
+            <p className="eyebrow">Step {step} of 2{teamName ? ' · ' + teamName : ''}</p>
+            <h2 className="mt-1 truncate text-xl font-bold tracking-tight">{step === 1 ? 'Game format & players' : 'Assign sides'}</h2>
           </div>
           <button type="button" aria-label="Close game setup" onClick={onCancel}
-            className="flex h-10 w-10 items-center justify-center rounded-full border border-line text-lg font-black">×</button>
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line text-lg font-black">×</button>
         </div>
 
-        <div className="flex-1 space-y-4 overflow-y-auto px-4 py-3">
+        <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {step === 1 ? (
             <>
-              <div role="radiogroup" aria-label="Periods" className="space-y-1">
+              <div role="radiogroup" aria-label="Periods" className="space-y-2">
                 <span className="block text-xs font-bold text-muted">Periods</span>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   {(['quarters', 'halves'] as PeriodFormat[]).map((f) => (
                     <button key={f} type="button" role="radio" aria-checked={periodFormat === f} onClick={() => setPeriodFormat(f)} className={pill(periodFormat === f)}>
                       {f === 'halves' ? 'Halves' : 'Quarters'}
@@ -208,9 +213,9 @@ export function GameSetupModal({
                   ))}
                 </div>
               </div>
-              <div role="radiogroup" aria-label="Period mode" className="space-y-1">
+              <div role="radiogroup" aria-label="Period mode" className="space-y-2">
                 <span className="block text-xs font-bold text-muted">Periods advance by</span>
-                <div className="grid grid-cols-2 gap-1.5">
+                <div className="grid grid-cols-2 gap-2.5">
                   {([['points', 'By points'], ['time', 'By time']] as [PeriodMode, string][]).map(([m, label]) => (
                     <button key={m} type="button" role="radio" aria-checked={periodMode === m} onClick={() => setPeriodMode(m)} className={pill(periodMode === m)}>
                       {label}
@@ -221,7 +226,7 @@ export function GameSetupModal({
               {timeMode && (
                 <div role="radiogroup" aria-label={'Time per ' + periodWord} className="space-y-1" data-testid="period-duration-options">
                   <span className="block text-xs font-bold text-muted">Minutes per {periodWord}</span>
-                  <div className="grid grid-cols-5 gap-1.5">
+                  <div className="grid grid-cols-5 gap-2">
                     {PERIOD_MINUTE_PRESETS.map((m) => (
                       <button key={m} type="button" role="radio" aria-checked={minutesChoice === String(m)} onClick={() => setMinutesChoice(String(m))} className={pill(minutesChoice === String(m))}>{m}</button>
                     ))}
@@ -234,9 +239,9 @@ export function GameSetupModal({
                   )}
                 </div>
               )}
-              <div role="radiogroup" aria-label="Target score" className="space-y-1">
+              <div role="radiogroup" aria-label="Target score" className="space-y-2">
                 <span className="block text-xs font-bold text-muted">{timeMode ? 'Target score (advisory)' : 'Play to'}</span>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-3 gap-2">
                   {TARGET_PRESETS.map((t) => (
                     <button key={t} type="button" role="radio" aria-checked={targetChoice === String(t)} onClick={() => setTargetChoice(String(t))} className={pill(targetChoice === String(t))}>{t}</button>
                   ))}
@@ -257,7 +262,7 @@ export function GameSetupModal({
                 </p>
               </div>
 
-              <div className="space-y-2" data-testid="setup-players">
+              <div className="space-y-3" data-testid="setup-players">
                 <div className="flex items-baseline justify-between">
                   <span className="text-xs font-bold text-muted">Players</span>
                   <span className="text-[11px] font-bold text-muted">{included.length} selected · optional</span>
@@ -270,31 +275,33 @@ export function GameSetupModal({
                     {players.map((p) => (
                       <li key={p.key}>
                         <button type="button" aria-pressed={p.included} onClick={() => toggle(p.key)}
-                          className={'min-h-10 rounded-full border px-3 text-xs font-black ' + (p.included ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-muted line-through')}>
-                          {p.included ? '✓ ' : ''}{p.name}{p.isMe ? ' (you)' : ''}
+                          className={'inline-flex min-h-10 items-center gap-2 rounded-full border py-1.5 pl-1.5 pr-3.5 text-xs font-bold ' + (p.included ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-muted line-through')}>
+                          <PlayerAvatar name={p.name} avatarUrl={avatars.forName(p.name, p.user_id)} size="xs" />
+                          <span>{p.included ? '✓ ' : ''}{p.name}{p.isMe ? ' (you)' : ''}</span>
                         </button>
                       </li>
                     ))}
                   </ul>
                 )}
                 {chips.length > 0 && (
-                  <div className="space-y-1">
+                  <div className="space-y-2">
                     <span className="block text-[11px] font-bold text-muted">{teamId ? 'Team roster & recent players' : 'Recent players'}</span>
                     <div className="flex flex-wrap gap-1.5" data-testid="setup-suggestions">
                       {chips.map((c) => (
                         <button key={c.name} type="button" onClick={() => addName(c.name, c.user_id)}
-                          className="min-h-10 rounded-full border border-line bg-surface px-3 text-xs font-bold">
-                          + {c.name}
+                          className="inline-flex min-h-10 items-center gap-2 rounded-full border border-line bg-surface py-1.5 pl-1.5 pr-3.5 text-xs font-bold">
+                          <PlayerAvatar name={c.name} avatarUrl={avatars.forName(c.name, c.user_id)} size="xs" />
+                          <span>+ {c.name}</span>
                         </button>
                       ))}
                     </div>
                   </div>
                 )}
-                <div className="flex gap-1.5">
-                  <input className="input min-h-11 flex-1" placeholder="Add player name" aria-label="Add player name" value={newName}
+                <div className="flex gap-2.5">
+                  <input className="input min-h-11 min-w-0 flex-1" placeholder="Add player name" aria-label="Add player name" value={newName}
                     onChange={(e) => setNewName(e.target.value)}
                     onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addName(newName); setNewName('') } }} />
-                  <button type="button" className="btn-ghost min-h-11 shrink-0 px-3 text-xs font-black" onClick={() => { addName(newName); setNewName('') }}>+ Add</button>
+                  <button type="button" className="btn-ghost min-h-11 shrink-0 px-4 text-sm font-black" onClick={() => { addName(newName); setNewName('') }}>+ Add</button>
                 </div>
               </div>
               {err && <p role="alert" className="text-xs text-live">{err}</p>}
@@ -334,10 +341,20 @@ export function GameSetupModal({
                   No players yet. You can add players on the court in Quick-Log.
                 </p>
               ) : (
-                <ul className="space-y-1.5" aria-label="Assign players to sides">
+                <ul className="space-y-3" aria-label="Assign players to sides">
                   {included.map((p) => (
-                    <li key={p.key} className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="assign-row">
-                      <span className="min-w-0 truncate text-sm font-black">{p.name}{p.isMe ? ' (you)' : ''}</span>
+                    <li key={p.key} className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-4 py-2.5" data-testid="assign-row">
+                      <PlayerAvatar name={p.name} avatarUrl={avatars.forName(p.name, p.user_id)} size="sm" />
+                      <span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.name}{p.isMe ? ' (you)' : ''}</span>
+                      <select
+                        aria-label={'Position today for ' + p.name}
+                        value={p.position ?? ''}
+                        onChange={(e) => { const v = e.target.value === '' ? null : Number(e.target.value); setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, position: v } : x))) }}
+                        className="min-h-10 shrink-0 rounded-full border border-line bg-surface px-2 text-xs font-bold"
+                      >
+                        <option value="">Pos</option>
+                        {GAME_POSITIONS.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
+                      </select>
                       <div className="flex shrink-0 overflow-hidden rounded-full border border-line" role="group" aria-label={'Side for ' + p.name}>
                         <button type="button" aria-pressed={p.side === 'home'}
                           onClick={() => setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, side: 'home' } : x)))}
@@ -360,16 +377,16 @@ export function GameSetupModal({
           )}
         </div>
 
-        <div className="flex gap-2 border-t border-line px-4 py-3">
+        <div className="flex gap-3 border-t border-line px-5 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))]">
           {step === 1 ? (
             <>
-              <button type="button" className="btn-ghost min-h-11 px-4 text-sm font-black" onClick={onCancel}>Cancel</button>
-              <button type="button" className="btn min-h-11 flex-1 text-sm font-black" onClick={goNext}>Next: Assign sides</button>
+              <button type="button" className="btn-ghost min-h-12 shrink-0 px-5 text-sm font-black" onClick={onCancel}>Cancel</button>
+              <button type="button" className="btn min-h-12 flex-1 text-sm font-black" onClick={goNext}>Next: Assign sides</button>
             </>
           ) : (
             <>
-              <button type="button" className="btn-ghost min-h-11 px-4 text-sm font-black" onClick={() => setStep(1)}>← Back</button>
-              <button type="button" className="btn min-h-11 flex-1 text-sm font-black" disabled={busy} onClick={() => void create()}>Open Quick-Log</button>
+              <button type="button" className="btn-ghost min-h-12 shrink-0 px-5 text-sm font-black" onClick={() => setStep(1)}>← Back</button>
+              <button type="button" className="btn min-h-12 flex-1 text-sm font-black" disabled={busy} onClick={() => void create()}>Open Quick-Log</button>
             </>
           )}
         </div>

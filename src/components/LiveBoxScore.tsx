@@ -2,6 +2,8 @@ import { boxScores, sumBoxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer } from '../lib/types'
 import type { PeriodFouls, PeriodTeamStats, TeamStatLine } from '../lib/periods'
 import { TeamStatsByPeriod } from './TeamPeriodStats'
+import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
+import { positionPill } from '../lib/gamePosition'
 
 interface LiveBoxScoreProps {
   players: GamePlayer[]
@@ -19,6 +21,7 @@ interface LiveBoxScoreProps {
 }
 
 export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations }: LiveBoxScoreProps) {
+  const avatars = useProfileAvatars()
   const scores = boxScores(events, players.map((p) => p.id))
   const rows = players.map((p) => ({
     player: p,
@@ -36,7 +39,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
 
   return (
     <div className="card overflow-x-auto p-0" data-testid="live-box-score">
-      <div className="flex items-center justify-between border-b border-line px-4 py-2.5">
+      <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-3.5">
         <h2 className="text-sm font-black uppercase tracking-wide">Live Box Score</h2>
         <span className="text-xs text-muted">Computed locally</span>
       </div>
@@ -70,10 +73,11 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
                   (selected ? 'bg-surface font-semibold' : '')
                 }
               >
-                <td className="px-3 py-2 text-left font-bold">
-                  <span className="inline-flex items-center gap-1.5">
-                    {player.jersey_number != null && (
-                      <span className="text-muted">#{player.jersey_number}</span>
+                <td className="px-3 py-2.5 text-left font-semibold">
+                  <span className="inline-flex items-center gap-2">
+                    <PlayerAvatar name={label} avatarUrl={avatars.forPlayer(player)} size="sm" />
+                    {positionPill(player.jersey_number) && (
+                      <span className="rounded-md bg-brand-soft px-1.5 py-0.5 text-[10px] font-black text-brand" title="Position today" data-testid="box-position">{positionPill(player.jersey_number)}</span>
                     )}
                     <span>{label}</span>
                     <span className="text-[10px] uppercase text-muted">{player.side === 'home' ? 'H' : 'A'}</span>

@@ -80,18 +80,18 @@ export function FeedPage() {
   }
 
   return (
-    <section className="space-y-4">
+    <section className="space-y-5">
       <StoriesStrip />
 
       <div className="flex items-baseline justify-between">
-        <h1 className="text-2xl font-black">Feed</h1>
+        <h1 className="page-title">Feed</h1>
         <div className="flex items-center gap-3">
           <StandingsShortcut />
           <Link to="/" className="link-quiet text-sm">Games</Link>
         </div>
       </div>
 
-      <form onSubmit={(e) => void submit(e)} className="card space-y-3" aria-label="New post" data-testid="feed-composer">
+      <form onSubmit={(e) => void submit(e)} className="card space-y-4" aria-label="New post" data-testid="feed-composer">
         <div className="flex items-center gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-xs font-black">
             {profile?.avatar_url
@@ -151,7 +151,7 @@ export function FeedPage() {
           </p>
         </div>
       ) : (
-        <ul className="space-y-3" aria-label="Posts">
+        <ul className="space-y-4" aria-label="Posts">
           {visible.map((p) => {
             const author = profileById.get(p.author_id)
             const name = p.author_id === uid
@@ -164,7 +164,7 @@ export function FeedPage() {
             const gAway = linked ? linked.away_score : p.game_away_score
             const gStatus = linked ? linked.status : p.game_status
             return (
-              <li key={p.id} className="card space-y-2.5" data-testid="feed-post">
+              <li key={p.id} className="card space-y-3" data-testid="feed-post">
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-xs font-black">
                     {author?.avatar_url

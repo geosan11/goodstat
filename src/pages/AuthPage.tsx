@@ -37,7 +37,7 @@ export function AuthPage() {
   return (
     <section className="space-y-5">
       <BrandLockup variant="stacked" className="mx-auto h-32 w-auto" />
-      <h1 className="text-2xl font-black">Your pickup stats</h1>
+      <h1 className="page-title">Your pickup stats</h1>
       {!auth.configured ? (
         <div className="card space-y-3">
           <button type="button" disabled

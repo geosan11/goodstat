@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from 'react'
 import { initials, isOnCourt } from '../lib/roster'
+import { useProfileAvatars } from './PlayerAvatar'
+import { positionPill } from '../lib/gamePosition'
 import { boxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer, Side } from '../lib/types'
 
-export function PlayerAvatar({ player, size = 'h-11 w-11' }: { player: Pick<GamePlayer, 'guest_name' | 'avatar_url'>; size?: string }) {
-  if (player.avatar_url) {
-    return <img src={player.avatar_url} alt="" className={size + ' shrink-0 rounded-full object-cover'} />
+export function PlayerAvatar({ player, size = 'h-11 w-11' }: { player: Pick<GamePlayer, 'guest_name' | 'avatar_url'> & { user_id?: string | null }; size?: string }) {
+  const avatars = useProfileAvatars()
+  const url = avatars.forPlayer(player)
+  if (url) {
+    return <img src={url} alt="" data-testid="player-avatar-img" className={size + ' shrink-0 rounded-full object-cover'} />
   }
   return (
-    <span aria-hidden className={size + ' flex shrink-0 items-center justify-center rounded-full bg-surface text-xs font-black text-fg ring-1 ring-line'}>
+    <span aria-hidden data-testid="player-avatar-initials" className={size + ' flex shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-black text-brand'}>
       {initials(player.guest_name)}
     </span>
   )
@@ -123,7 +127,7 @@ export function LineupBar({ players, events, activePlayerId, homeLabel, awayLabe
                       aria-pressed={selected}
                       className="min-h-12 whitespace-nowrap rounded-r-xl pl-1 pr-3 text-sm font-bold"
                     >
-                      {p.jersey_number != null ? '#' + p.jersey_number + ' ' : ''}{name}
+                      {positionPill(p.jersey_number) ? positionPill(p.jersey_number) + ' · ' : ''}{name}
                     </button>
                   </div>
                 )

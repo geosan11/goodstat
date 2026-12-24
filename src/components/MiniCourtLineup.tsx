@@ -2,6 +2,8 @@ import { useMemo } from 'react'
 import { initials, isOnCourt } from '../lib/roster'
 import { boxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer, Side } from '../lib/types'
+import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
+import { gamePosition } from '../lib/gamePosition'
 
 export type Pt = { x: number; y: number }
 
@@ -41,6 +43,9 @@ export function shortLabel(name: string | null | undefined, jersey: number | nul
   const n = (name ?? 'Player').trim() || 'Player'
   const parts = n.split(/\s+/)
   const short = n.length > 9 && parts.length > 1 ? parts[parts.length - 1] : n
+  const pos = gamePosition(jersey)
+  if (pos !== null) return 'P' + pos + ' ' + short
+  // Legacy jersey numbers (outside 1–5) keep their old prefix.
   return (jersey != null ? jersey + ' ' : '') + short
 }
 
@@ -75,7 +80,8 @@ function CourtSvg({ solo, soloSide }: { solo: boolean; soloSide: Side }) {
   )
 }
 
-function CourtNode({ player, pos, pts, selected, onSelect }: {
+function CourtNode({ player, pos, pts, selected, onSelect, avatarUrl }: {
+  avatarUrl: string | null
   player: GamePlayer; pos: Pt; pts: number; selected: boolean; onSelect: (id: string) => void
 }) {
   const name = player.guest_name ?? 'Player'
@@ -92,8 +98,8 @@ function CourtNode({ player, pos, pts, selected, onSelect }: {
       style={{ left: pos.x + '%', top: pos.y + '%' }}
     >
       <span className="relative block">
-        {player.avatar_url ? (
-          <img src={player.avatar_url} alt="" className={'block h-10 w-10 rounded-full object-cover ring-2 ' + (selected ? 'court-selected-ring' : 'ring-[var(--surface)]')} />
+        {avatarUrl ? (
+          <img src={avatarUrl} alt="" className={'block h-10 w-10 rounded-full object-cover ring-2 ' + (selected ? 'court-selected-ring' : 'ring-[var(--surface)]')} />
         ) : (
           <span aria-hidden className={'flex h-10 w-10 items-center justify-center rounded-full bg-surface-2 text-sm font-black text-fg ring-2 ' + (selected ? 'court-selected-ring' : 'ring-line')}>
             {player.jersey_number != null ? player.jersey_number : initials(name)}
@@ -129,6 +135,7 @@ interface MiniCourtLineupProps {
 
 /** Vertical mini basketball court with both teams' on-court players as 1-tap buttons. */
 export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, homeLabel, awayLabel, onSelectPlayer }: MiniCourtLineupProps) {
+  const avatars = useProfileAvatars()
   const boxes = useMemo(() => boxScores(events, players.map((p) => p.id)), [events, players])
   if (players.length === 0) {
     return (
@@ -148,7 +155,7 @@ export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, ho
   const renderSide = (list: GamePlayer[], side: Side) => {
     const slots = formationPositions(list.length, side, solo)
     return list.slice(0, 5).map((p, i) => (
-      <CourtNode key={p.id} player={p} pos={slots[i]} pts={boxes.get(p.id)?.pts ?? 0} selected={sheetOpen && p.id === activePlayerId} onSelect={onSelectPlayer} />
+      <CourtNode key={p.id} avatarUrl={avatars.forPlayer(p)} player={p} pos={slots[i]} pts={boxes.get(p.id)?.pts ?? 0} selected={sheetOpen && p.id === activePlayerId} onSelect={onSelectPlayer} />
     ))
   }
   const overflow = [...home.slice(5).map((p) => ({ p, side: 'home' as Side })), ...away.slice(5).map((p) => ({ p, side: 'away' as Side }))]
@@ -188,8 +195,9 @@ export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, ho
             return (
               <button key={p.id} type="button" onClick={() => onSelectPlayer(p.id)} aria-pressed={selected} data-testid="court-player"
                 aria-label={(p.guest_name ?? 'Player') + ', ' + (boxes.get(p.id)?.pts ?? 0) + ' pts'}
-                className={'min-h-11 rounded-full border px-3 text-xs font-black ' + (selected ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
-                {side === 'home' ? homeLabel : awayLabel} · {shortLabel(p.guest_name, p.jersey_number)} · {boxes.get(p.id)?.pts ?? 0}
+                className={'inline-flex min-h-11 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-xs font-black ' + (selected ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
+                <PlayerAvatar name={p.guest_name} avatarUrl={avatars.forPlayer(p)} size="sm" />
+                <span>{side === 'home' ? homeLabel : awayLabel} · {shortLabel(p.guest_name, p.jersey_number)} · {boxes.get(p.id)?.pts ?? 0}</span>
               </button>
             )
           })}

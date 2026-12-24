@@ -117,7 +117,7 @@ export function Layout() {
       </header>
       {!configured && <SetupBanner />}
       <PwaInstallPrompt />
-      <main className={"flex-1 px-4 pt-3 " + (onQuickLog ? "pb-10" : "pb-32")}>
+      <main className={"flex-1 px-4 pt-4 " + (onQuickLog ? "pb-12" : "pb-40")}>
         <Outlet />
       </main>
 

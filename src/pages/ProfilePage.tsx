@@ -114,7 +114,7 @@ export function ProfilePage() {
 
   return (
     <section className="space-y-5">
-      <h1 className="text-2xl font-black">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
+      <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
       {/* Identity card matching the Player Stats header: circular avatar, name with the action pill beside it */}
       <div className="card" data-testid="profile-identity-card">
         <div className="flex items-center gap-4">
@@ -144,7 +144,7 @@ export function ProfilePage() {
         </div>
       </div>
       {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
-      <form onSubmit={(e) => void save(e)} className="card space-y-3">
+      <form onSubmit={(e) => void save(e)} className="card space-y-4">
         <AvatarPicker value={avatar} onChange={edit(setAvatar)} />
         <label className="block text-sm font-semibold">Handle
           <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => edit(setHandle)(e.target.value)} autoCapitalize="none" />
@@ -169,7 +169,7 @@ export function ProfilePage() {
       </form>
 
       {pro ? (
-        <div className="card flex items-center justify-between">
+        <div className="card flex items-center justify-between gap-3">
           <div>
             <p className="text-sm font-bold text-ok">Plan: {subscriptionLabel(profile?.subscription_status)}</p>
             <p className="text-xs text-muted">Unlimited pickup & team games and full history unlocked.</p>
@@ -185,7 +185,7 @@ export function ProfilePage() {
       <FeedbackForm />
 
       {configured && (
-        <div className="card flex items-center justify-between">
+        <div className="card flex items-center justify-between gap-3">
           <span className="text-sm font-semibold">{user ? user.email : 'Not signed in'}</span>
           {user
             ? <button className="btn-ghost text-sm" type="button" onClick={() => void signOut()}>Sign out</button>

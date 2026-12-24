@@ -47,18 +47,18 @@ export function initials(name: string): string {
 function EntityBadge({ e, side }: { e: CompareEntity; side: 'left' | 'right' }) {
   const round = e.kind === 'player' ? 'rounded-full' : 'rounded-xl'
   return (
-    <div className={'flex min-w-0 flex-1 items-center gap-2 ' + (side === 'right' ? 'flex-row-reverse text-right' : '')} data-testid={'compare-' + side + '-entity'}>
+    <div className={'flex min-w-0 flex-1 items-center gap-2.5 ' + (side === 'right' ? 'flex-row-reverse text-right' : '')} data-testid={'compare-' + side + '-entity'}>
       <span
         className={'flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden text-sm font-black ' + round + ' ' +
           (side === 'right' ? 'bg-[#6e0d25] text-white' : 'bg-fg text-bg')}
         aria-hidden="true"
       >
-        {e.avatarUrl ? <img src={e.avatarUrl} alt="" className="h-full w-full object-cover" /> : initials(e.name)}
+        {e.avatarUrl ? <img src={e.avatarUrl} alt="" data-testid="player-avatar-img" className="h-full w-full object-cover" /> : initials(e.name)}
       </span>
       <span className="min-w-0">
-        <span className="block break-words text-sm font-black leading-tight" title={e.name} data-testid={'compare-' + side + '-name'}>{e.name}</span>
+        <span className="block break-words text-sm font-semibold leading-snug" title={e.name} data-testid={'compare-' + side + '-name'}>{e.name}</span>
         {e.sub && <span className="block truncate text-[10px] font-bold uppercase tracking-wide text-muted">{e.sub}</span>}
-        <span className="block text-2xl font-black leading-tight tabular-nums" data-testid={'compare-' + side + '-headline'}>
+        <span className="mt-0.5 block text-3xl font-extrabold leading-none tracking-tight tabular-nums" data-testid={'compare-' + side + '-headline'}>
           {e.headline}
           {e.headlineLabel && <span className="ml-1 text-[10px] font-bold uppercase text-muted">{e.headlineLabel}</span>}
         </span>
@@ -72,7 +72,7 @@ function StatRow({ row }: { row: CompareRow }) {
   const w = barWidths(row.left.value, row.right.value)
   const valCls = (side: 'left' | 'right') => 'min-w-0 truncate text-sm tabular-nums ' + (leader === side ? 'font-black text-fg' : 'font-semibold text-muted')
   return (
-    <div className="py-1.5" data-stat-row={row.key} data-leader={leader ?? 'none'}>
+    <div className="py-2.5" data-stat-row={row.key} data-leader={leader ?? 'none'}>
       <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-baseline gap-2">
         <span className={'text-left ' + valCls('left')} data-testid="compare-left-value">{row.left.text}</span>
         <span className="max-w-[11rem] text-center text-xs font-bold text-fg">
@@ -81,7 +81,7 @@ function StatRow({ row }: { row: CompareRow }) {
         </span>
         <span className={'text-right ' + valCls('right')} data-testid="compare-right-value">{row.right.text}</span>
       </div>
-      <div className="mt-1 flex items-center gap-[3px]" aria-hidden="true">
+      <div className="mt-1.5 flex items-center gap-[3px]" aria-hidden="true">
         <div className="flex h-1.5 flex-1 justify-end overflow-hidden rounded-l-full bg-surface-2">
           <div className="compare-bar-left h-full rounded-l-full transition-[width] duration-300" style={{ width: w.left + '%' }} data-testid="compare-left-bar" data-width={w.left} />
         </div>
@@ -101,7 +101,7 @@ export function PeriodPills({ periods, active, onChange, label = 'Show stats for
 }) {
   if (periods.length <= 1) return null
   return (
-    <div className="no-scrollbar -mx-1 flex gap-1.5 overflow-x-auto px-1 py-0.5" role="group" aria-label={label} data-testid="compare-period-pills">
+    <div className="no-scrollbar -mx-1 flex gap-2 overflow-x-auto px-1 py-0.5" role="group" aria-label={label} data-testid="compare-period-pills">
       {periods.map((p) => {
         const on = p.key === active
         return (
@@ -110,7 +110,7 @@ export function PeriodPills({ periods, active, onChange, label = 'Show stats for
             type="button"
             aria-pressed={on}
             onClick={() => onChange(p.key)}
-            className={'min-h-9 shrink-0 rounded-full px-3.5 text-[11px] font-black uppercase tracking-wide transition-colors ' +
+            className={'min-h-10 shrink-0 rounded-full px-4 py-2 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors ' +
               (on ? 'compare-pill-active text-white' : 'bg-surface-2 text-muted hover:text-fg')}
           >
             {p.label}
@@ -132,8 +132,8 @@ export function StatCompareBars({ left, right, sections, periods, activePeriod, 
   footer?: ReactNode
 }) {
   return (
-    <div className="space-y-3" data-testid="stat-compare-bars">
-      <div className="flex items-center gap-2">
+    <div className="space-y-5" data-testid="stat-compare-bars">
+      <div className="flex items-center gap-3">
         <EntityBadge e={left} side="left" />
         <span className="shrink-0 text-xs font-black uppercase text-muted">vs</span>
         <EntityBadge e={right} side="right" />
@@ -141,7 +141,7 @@ export function StatCompareBars({ left, right, sections, periods, activePeriod, 
       {periods && onPeriodChange && <PeriodPills periods={periods} active={activePeriod ?? periods[0]?.key ?? 'match'} onChange={onPeriodChange} />}
       {sections.map((s) => (
         <section key={s.title} aria-label={s.title} data-compare-section={s.title}>
-          <h3 className="mb-0.5 text-base font-black">{s.title}</h3>
+          <h3 className="section-title mb-1.5">{s.title}</h3>
           <div className="divide-y divide-line/60">
             {s.rows.map((r) => <StatRow key={r.key} row={r} />)}
           </div>

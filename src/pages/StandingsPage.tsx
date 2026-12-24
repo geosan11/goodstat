@@ -60,13 +60,13 @@ export function StandingsPage() {
   const hasCompleted = (games ?? []).some((g) => g.status === 'completed')
 
   return (
-    <div className="space-y-4" data-testid="standings-page">
+    <div className="space-y-5" data-testid="standings-page">
       <header>
-        <h1 className="text-2xl font-black tracking-tight">Standings &amp; Leaderboards</h1>
-        <p className="text-sm text-muted">Ranked from your completed games on this device.</p>
+        <h1 className="page-title">Standings &amp; Leaderboards</h1>
+        <p className="mt-1 text-xs text-muted">Ranked from your completed games on this device.</p>
       </header>
 
-      <div className="flex gap-1 rounded-full bg-surface-2 p-1" role="tablist" aria-label="Standings sections">
+      <div className="flex gap-1 rounded-full bg-surface-2 p-1.5" role="tablist" aria-label="Standings sections">
         {TABS.map((t) => (
           <button
             key={t.key}
@@ -74,7 +74,7 @@ export function StandingsPage() {
             role="tab"
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
-            className={'min-h-10 flex-1 rounded-full px-3 text-sm font-extrabold transition-colors '
+            className={'min-h-11 flex-1 rounded-full px-3.5 text-sm font-bold transition-colors '
               + (tab === t.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
           >
             {t.label}
@@ -91,7 +91,7 @@ export function StandingsPage() {
           <Link to="/" className="btn mt-4 inline-flex items-center justify-center">Start or log a game</Link>
         </div>
       ) : tab === 'players' ? (
-        <div className="space-y-3" role="tabpanel">
+        <div className="space-y-4" role="tabpanel">
           <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label="Court">
             {[ALL_COURTS, ...courts].map((c) => (
               <button
@@ -99,7 +99,7 @@ export function StandingsPage() {
                 type="button"
                 aria-pressed={activeCourt === c}
                 onClick={() => setCourt(c)}
-                className={'shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors '
+                className={'min-h-10 shrink-0 rounded-full border px-4 py-2 text-xs font-bold transition-colors '
                   + (activeCourt === c ? 'border-[#6e0d25] bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
               >
                 {c}

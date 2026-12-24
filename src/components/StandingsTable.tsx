@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { initials } from '../lib/roster'
+import { PlayerAvatar } from './PlayerAvatar'
 import { formatPct, PLAYER_CATEGORIES, type FormResult, type PlayerStatKey } from '../lib/standings'
 
 export type StandingsMode = 'overall' | 'form'
@@ -44,7 +45,7 @@ export interface StandingsTableProps {
 export type PlayerCategory = 'overall' | 'form' | PlayerStatKey
 
 
-const pillBase = 'shrink-0 rounded-full px-2.5 py-2 text-[11px] font-extrabold uppercase tracking-wide transition-colors min-h-9'
+const pillBase = 'min-h-10 shrink-0 rounded-full px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors'
 const pillActive = 'bg-[#6e0d25] text-white shadow-sm'
 const pillIdle = 'bg-surface-2 text-muted hover:text-fg'
 
@@ -69,11 +70,11 @@ function RankBadge({ rank }: { rank: number }) {
 }
 
 function RowAvatar({ row, variant }: { row: StandingsRow; variant: StandingsVariant }) {
-  if (row.avatarUrl) {
-    return <img src={row.avatarUrl} alt="" className="h-7 w-7 shrink-0 rounded-full object-cover" />
+  if (variant !== 'courts' || row.avatarUrl) {
+    return <PlayerAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" className="!h-8 !w-8" />
   }
   return (
-    <span className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[10px] font-black text-brand" aria-hidden>
+    <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[10px] font-black text-brand" aria-hidden>
       {variant === 'courts' ? '📍' : initials(row.name)}
     </span>
   )
@@ -96,8 +97,8 @@ function FormPills({ form }: { form: FormResult[] }) {
   )
 }
 
-const th = 'px-2 py-2 text-right text-[11px] font-bold uppercase tracking-wider text-muted'
-const td = 'px-2 py-3 text-right text-sm tabular-nums'
+const th = 'px-2 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-muted'
+const td = 'px-2 py-3.5 text-right text-sm tabular-nums'
 
 /** Flashscore-inspired standings table in goodStat's burgundy + monochrome theme. */
 export function StandingsTable({
@@ -118,7 +119,7 @@ export function StandingsTable({
   return (
     <section className="card !p-0 overflow-hidden" data-testid="standings-table" data-variant={variant}>
       {variant !== 'courts' && (
-        <div className="flex flex-wrap gap-1 px-3 pt-4 pb-2" role="group" aria-label="Standings view">
+        <div className="flex flex-wrap gap-2 px-4 pb-2 pt-5" role="group" aria-label="Standings view">
           {variant === 'players'
             ? PLAYER_CATEGORIES.map((c) => <Pill key={c.key} active={cat === c.key} label={c.label} onClick={() => setCat(c.key)} />)
             : (['overall', 'form'] as const).map((m) => <Pill key={m} active={cat === m} label={m} onClick={() => setCat(m)} />)}
@@ -126,18 +127,18 @@ export function StandingsTable({
       )}
 
       {title && (
-        <h2 className="mx-3 mt-3 rounded-lg bg-surface-2 px-3 py-2 text-base font-extrabold" data-testid="standings-title">{title}</h2>
+        <h2 className="section-title mx-4 mt-3 rounded-xl bg-surface-2 px-4 py-2.5" data-testid="standings-title">{title}</h2>
       )}
 
       {rows.length === 0 ? (
         <p className="px-4 py-8 text-center text-sm text-muted" data-testid="standings-table-empty">{emptyText ?? 'No completed games yet.'}</p>
       ) : (
-        <div className="overflow-x-auto px-1 pb-2 pt-1">
+        <div className="overflow-x-auto px-2 pb-3 pt-2">
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-line">
-                <th scope="col" className="w-10 px-2 py-2 text-left text-[11px] font-bold uppercase text-muted">#</th>
-                <th scope="col" className="px-2 py-2 text-left text-[11px] font-bold uppercase tracking-wider text-muted">{nameHeader}</th>
+                <th scope="col" className="w-10 px-2 py-3 text-left text-[11px] font-semibold uppercase text-muted">#</th>
+                <th scope="col" className="px-2 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{nameHeader}</th>
                 <th scope="col" className={th}>MP</th>
                 {variant === 'courts' ? (
                   <>
@@ -151,7 +152,7 @@ export function StandingsTable({
                   </>
                 ) : formMode ? (
                   <>
-                    <th scope="col" className="px-2 py-2 text-center text-[11px] font-bold uppercase tracking-wider text-muted">Last 5</th>
+                    <th scope="col" className="px-2 py-3 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Last 5</th>
                     <th scope="col" className={th}>PCT</th>
                   </>
                 ) : (
@@ -173,7 +174,7 @@ export function StandingsTable({
                 const nameContent = (
                   <>
                     <RowAvatar row={row} variant={variant} />
-                    <span className="truncate text-sm font-semibold leading-tight [overflow-wrap:anywhere]">{row.name}</span>
+                    <span className="truncate text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{row.name}</span>
                     {highlighted && <span className="sr-only">(you)</span>}
                   </>
                 )
@@ -184,19 +185,19 @@ export function StandingsTable({
                     data-highlight={highlighted ? 'true' : undefined}
                     className={'border-b border-line/60 last:border-0 ' + (highlighted ? 'bg-brand-soft' : '') + (playerHref ? ' transition-colors hover:bg-surface-2/60' : '')}
                   >
-                    <td className="px-2 py-3"><RankBadge rank={rank} /></td>
-                    <td className="px-2 py-3">
+                    <td className="px-2 py-3.5"><RankBadge rank={rank} /></td>
+                    <td className="px-2 py-3.5">
                       {playerHref ? (
                         <Link
                           to={playerHref}
-                          className="flex min-h-8 items-center gap-2 rounded-md hover:underline focus-visible:underline"
+                          className="flex min-h-8 min-w-0 items-center gap-2.5 rounded-md hover:underline focus-visible:underline"
                           aria-label={row.name + ', view player stats'}
                           data-testid="standings-player-link"
                         >
                           {nameContent}
                         </Link>
                       ) : (
-                        <span className="flex items-center gap-2">{nameContent}</span>
+                        <span className="flex min-w-0 items-center gap-2.5">{nameContent}</span>
                       )}
                     </td>
                     <td className={td}>{row.mp}</td>
@@ -212,7 +213,7 @@ export function StandingsTable({
                       </>
                     ) : formMode ? (
                       <>
-                        <td className="px-2 py-3 text-center"><FormPills form={row.form ?? []} /></td>
+                        <td className="px-2 py-3.5 text-center"><FormPills form={row.form ?? []} /></td>
                         <td className={td + ' font-bold'}>{formatPct(row.pct ?? 0)}</td>
                       </>
                     ) : (

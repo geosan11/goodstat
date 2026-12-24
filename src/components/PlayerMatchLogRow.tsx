@@ -41,22 +41,22 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
       aria-label={label}
       data-testid="player-match-row"
       data-result={match.result}
-      className="flex items-center gap-2 px-3 py-2.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2 sm:gap-3"
+      className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
     >
       {/* Left: date + stacked matchup */}
       {/* Date sits above the matchup on phones so side names keep their width; inline from sm up. */}
       <div className="flex w-[5.75rem] shrink-0 flex-col items-start gap-0.5 leading-tight sm:w-[9.5rem] sm:flex-row sm:items-center sm:gap-2">
         <span className="shrink-0 text-[10px] font-semibold tabular-nums text-muted sm:w-[2.4rem] sm:text-[11px]">{match.dateLabel}</span>
         <span className="flex w-full min-w-0 flex-col leading-tight sm:w-auto sm:flex-1">
-          <span className="truncate text-[13px] font-extrabold text-fg">{match.playerSideLabel}</span>
-          <span className="truncate text-[12px] font-medium text-muted">{match.opponentSideLabel}</span>
+          <span className="truncate text-sm font-semibold text-fg">{match.playerSideLabel}</span>
+          <span className="truncate text-xs font-medium text-muted">{match.opponentSideLabel}</span>
         </span>
       </div>
 
       {/* Center: stat capsule + rating */}
       <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
         <div
-          className="inline-flex max-w-full items-center divide-x divide-line rounded-full border border-line bg-surface-2/60 px-0.5 py-0.5"
+          className="inline-flex max-w-full items-center divide-x divide-line rounded-full border border-line bg-surface-2/60 px-1 py-1"
           data-testid="player-match-stats"
         >
           <StatCell value={s.pts} label="PTS" />
