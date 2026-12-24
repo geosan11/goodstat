@@ -24,19 +24,19 @@ export function ActivePeriodTeamRollup({
   const cols = TEAM_STAT_ROWS
   return (
     <div className="overflow-x-auto" data-testid="active-period-rollup">
-      <table className="w-full border-collapse text-center text-xs tabular-nums">
+      <table className="w-full min-w-max border-collapse text-center text-xs tabular-nums">
         <thead>
           <tr className="text-muted">
-            <th className="py-1.5 pr-1.5 text-left text-[10px] font-bold uppercase tracking-[0.08em]">{periodLabel} team</th>
-            {cols.map((c) => <th key={c.key} className={'px-0.5 py-1.5 text-[10px] font-bold uppercase tracking-wide ' + (c.key === 'pts' ? 'text-fg' : '')}>{c.label}</th>)}
+            <th className="min-w-[76px] whitespace-nowrap py-1.5 pl-3 pr-2 text-left text-[10px] font-bold uppercase tracking-[0.06em]">{periodLabel} team</th>
+            {cols.map((c) => <th key={c.key} className={'min-w-[40px] whitespace-nowrap px-2 py-1.5 text-center text-[10px] font-bold uppercase tracking-wide ' + (c.key === 'pts' ? 'text-fg' : '')}>{c.label}</th>)}
           </tr>
         </thead>
         <tbody>
           {([['home', homeLabel, home, bonus.home], ['away', awayLabel, away, bonus.away]] as [Side, string, TeamStatLine, boolean][]).map(([side, label, line, b]) => (
             <tr key={side} data-testid={'rollup-' + side}>
-              <td className="max-w-[5rem] truncate py-2 pr-1.5 text-left font-semibold" title={label}>{short(label)}</td>
+              <td className="min-w-[76px] max-w-[6rem] truncate py-2 pl-3 pr-2 text-left font-semibold" title={label}>{short(label)}</td>
               {cols.map((c) => (
-                <td key={c.key} className={'px-0.5 py-2 ' + (c.key === 'pts' ? 'text-sm font-black' : '')} data-stat={c.key}>
+                <td key={c.key} className={'min-w-[40px] whitespace-nowrap px-2 py-2 text-center ' + (c.key === 'pts' ? 'text-sm font-black' : '')} data-stat={c.key}>
                   {line[c.key]}{c.key === 'pf' && b && <span className="ml-0.5 text-[9px] font-black text-warn">B</span>}
                 </td>
               ))}
@@ -83,19 +83,19 @@ export function TeamStatsByPeriod({
     : null
 
   const chip = (active: boolean) =>
-    'min-h-10 shrink-0 rounded-full border px-4 py-2 text-xs font-bold transition-colors ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-muted hover:text-fg')
+    'min-h-9 shrink-0 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface text-muted hover:text-fg')
 
-  const th = 'px-0.5 py-2.5 text-center text-[10px] font-bold uppercase tracking-normal text-muted'
+  const th = 'min-w-[40px] whitespace-nowrap px-2.5 py-2.5 text-center text-[10px] font-bold uppercase tracking-normal text-muted'
 
   return (
     <div className="border-t border-line px-4 py-4" data-testid="team-stats-history">
       {/* Kept for Phase 5 foul-history assertions */}
       <div data-testid="foul-history">
-        <div className="mb-3 flex items-center justify-between gap-3">
-          <h3 className="eyebrow min-w-0 truncate">Team stats by period</h3>
-          <span className="shrink-0 text-[11px] text-muted">Auto from player taps</span>
+        <div className="mb-3 flex flex-col gap-1">
+          <h3 className="eyebrow whitespace-nowrap">Team stats by period</h3>
+          <span className="text-[11px] text-muted">Auto from player taps</span>
         </div>
-        <div className="no-scrollbar -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 py-0.5" role="group" aria-label="Show team stats for period">
+        <div className="no-scrollbar -mx-1 mb-3 flex flex-wrap gap-1.5 px-1 py-0.5" role="group" aria-label="Show team stats for period">
           <button type="button" className={chip(view === 'all' || view === 'total')} aria-pressed={view === 'all' || view === 'total'} onClick={() => setView('all')}>All</button>
           {teamStats.map((p) => (
             <button key={p.period} type="button" className={chip(view === p.period)} aria-pressed={view === p.period} onClick={() => setView(p.period)}>
@@ -112,10 +112,10 @@ export function TeamStatsByPeriod({
           </div>
         )}
         <div className="no-scrollbar overflow-x-auto rounded-xl border border-line">
-          <table className="w-full table-fixed border-collapse text-center text-xs tabular-nums" data-testid="team-stats-table" data-view={periodView ? 'p' + periodView.period : 'all'}>
+          <table className="w-full min-w-max border-collapse text-center text-xs tabular-nums" data-testid="team-stats-table" data-view={periodView ? 'p' + periodView.period : 'all'}>
             <thead>
               <tr className="border-b border-line bg-surface-2/60">
-                <th scope="col" className="w-[4.6rem] bg-surface px-2 py-2.5 text-left text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Team</th>
+                <th scope="col" className="min-w-[88px] whitespace-nowrap bg-surface px-3 py-2.5 text-left text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Team</th>
                 {TEAM_STAT_ROWS.map((c) => (
                   <th key={c.key} scope="col" className={th + (c.key === 'pts' ? ' !text-fg' : '')}>{c.label}</th>
                 ))}
@@ -127,11 +127,11 @@ export function TeamStatsByPeriod({
                 const label = s === 'home' ? homeLabel : awayLabel
                 return (
                   <tr key={s} className="border-b border-line last:border-0" data-testid={'team-stats-' + s}>
-                    <th scope="row" className="break-words bg-surface px-2 py-3 text-left text-[11px] font-semibold leading-tight" title={label}>{label}</th>
+                    <th scope="row" className="min-w-[88px] break-words bg-surface px-3 py-3 text-left text-[11px] font-semibold leading-tight" title={label}>{label}</th>
                     {TEAM_STAT_ROWS.map((c) => {
                       const b = c.key === 'pf' && bonusOf(s)
                       return (
-                        <td key={c.key} data-stat={c.key} className={'px-0.5 py-3 ' + (c.key === 'pts' ? 'text-[13px] font-black text-fg' : 'text-fg/90')}>
+                        <td key={c.key} data-stat={c.key} className={'min-w-[40px] whitespace-nowrap px-2.5 py-3 text-center ' + (c.key === 'pts' ? 'text-[13px] font-black text-fg' : 'text-fg/90')}>
                           {line[c.key]}{b && <span className="ml-0.5 text-[10px] font-black text-warn">(Bonus)</span>}
                         </td>
                       )

@@ -9,10 +9,10 @@ import type { Game, GameEvent, GamePlayer } from '../lib/types'
 
 type Tab = 'team' | 'players' | 'box'
 
-const TABS: { key: Tab; label: string }[] = [
-  { key: 'team', label: 'Team Stats' },
-  { key: 'players', label: 'Compare Players' },
-  { key: 'box', label: 'Box Score' },
+const TABS: { key: Tab; label: string; aria: string }[] = [
+  { key: 'team', label: 'Team', aria: 'Team Stats' },
+  { key: 'players', label: 'Compare', aria: 'Compare Players' },
+  { key: 'box', label: 'Box Score', aria: 'Box Score' },
 ]
 
 const playerName = (p: GamePlayer) => (positionPill(p.jersey_number) ? positionPill(p.jersey_number) + ' · ' : '') + (p.guest_name ?? 'Player')
@@ -79,7 +79,7 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
 
   return (
     <div className="space-y-3.5" data-testid="game-stats-panel">
-      <div className="card flex gap-1 !p-1.5" role="tablist" aria-label="Game stats views" data-testid="stats-tabs">
+      <div className="card grid grid-cols-3 gap-1 !p-1.5" role="tablist" aria-label="Game stats views" data-testid="stats-tabs">
         {TABS.map((t) => {
           const on = tab === t.key
           return (
@@ -89,9 +89,10 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
               role="tab"
               id={'stats-tab-' + t.key}
               aria-selected={on}
+              aria-label={t.aria}
               aria-controls={'stats-panel-' + t.key}
               onClick={() => setTab(t.key)}
-              className={'min-h-11 min-w-0 flex-1 whitespace-nowrap rounded-[18px] px-2 py-2 text-[11px] font-bold uppercase tracking-wide transition-colors ' +
+              className={'min-h-11 min-w-0 whitespace-nowrap rounded-[18px] px-1.5 py-2 text-center text-[11px] leading-tight font-bold uppercase tracking-wide transition-colors ' +
                 (on ? 'bg-fg text-bg' : 'text-muted hover:text-fg')}
             >
               {t.label}
