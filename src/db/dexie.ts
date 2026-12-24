@@ -280,7 +280,8 @@ export async function recordEventAndUpdateScoreLocal(input: {
     ev.period = ev.period_number
     await db.game_events.add(ev)
     await enqueue('game_events', 'upsert', ev.id, stripLocal(ev))
-    await recomputeGameScoreInTx(input.game_id, true)
+    // Logging a stat never starts a not-yet-started game: only the explicit Start button does.
+    await recomputeGameScoreInTx(input.game_id, false)
     await syncPeriodClockInTx(input.game_id, before)
   })
   return ev

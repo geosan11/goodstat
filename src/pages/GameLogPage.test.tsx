@@ -38,7 +38,7 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     expect(await screen.findByTestId('player-sheet')).toBeInTheDocument()
 
     // Tap every Quick-Log court action
-    for (const label of ['+1', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
+    for (const label of ['+1 FT', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
       await userEvent.click(screen.getByRole('button', { name: label }))
     }
 

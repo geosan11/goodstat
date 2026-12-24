@@ -10,6 +10,8 @@ import { ProfilePage } from './pages/ProfilePage'
 import { AuthPage } from './pages/AuthPage'
 import { PrivacyPage } from './pages/PrivacyPage'
 import { FeedPage } from './pages/FeedPage'
+import { StandingsPage } from './pages/StandingsPage'
+import { PlayerStatsPage } from './pages/PlayerStatsPage'
 import { installSyncTriggers, syncNow } from './lib/sync'
 import { installGlobalErrorHandlers } from './lib/errorTracker'
 
@@ -37,6 +39,9 @@ export default function App() {
               <Route path="feed" element={<FeedPage />} />
               <Route path="games/:gameId" element={<GameLogPage />} />
               <Route path="teams" element={<TeamsPage />} />
+              <Route path="standings" element={<StandingsPage />} />
+              <Route path="players" element={<PlayerStatsPage />} />
+              <Route path="players/:playerId" element={<PlayerStatsPage />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="auth" element={<AuthPage />} />
               <Route path="privacy" element={<PrivacyPage />} />

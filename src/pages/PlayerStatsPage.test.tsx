@@ -1,0 +1,145 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { cleanup, render, screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { AuthProvider } from '../auth/AuthProvider'
+import { PlayerStatsPage } from './PlayerStatsPage'
+import { db, getLocalUserId } from '../db/dexie'
+import type { EventType, GameStatus, Side } from '../lib/types'
+
+beforeEach(async () => {
+  await Promise.all(db.tables.map((t) => t.clear()))
+  localStorage.clear()
+})
+afterEach(() => cleanup())
+
+const ts = (d: number) => new Date(2026, 11, d, 12).toISOString()
+let k = 0
+
+async function addGame(id: string, court: string | null, d: number, labels?: [string, string], status: GameStatus = 'completed', extra: Record<string, unknown> = {}) {
+  await db.games.add({
+    id, created_by: 'me', team_id: null, title: null, court_name: court, played_at: ts(d), status,
+    home_score: 0, away_score: 0, home_label: labels?.[0] ?? null, away_label: labels?.[1] ?? null,
+    created_at: ts(d), updated_at: ts(d), ...extra,
+  })
+}
+async function addPlayer(game_id: string, name: string, side: Side, user_id: string | null = null) {
+  await db.game_players.add({ id: game_id + '-' + name, game_id, user_id, guest_name: name, side, jersey_number: null, created_at: ts(1), updated_at: ts(1) })
+}
+async function addEvents(game_id: string, name: string, type: EventType, count = 1, voided = false) {
+  for (let i = 0; i < count; i++) {
+    k++
+    await db.game_events.add({ id: 'e' + k, client_id: 'c' + k, game_id, game_player_id: game_id + '-' + name, recorded_by: 'me', event_type: type, period: 1, voided, occurred_at: ts(1), created_at: ts(1), updated_at: ts(1) })
+  }
+}
+
+async function seed() {
+  await addGame('g1', 'Rowe Park', 10, ['Younger Guys', 'Veterans'], 'completed', { period_elapsed_seconds: [600, 640, 638, 0] })
+  await addPlayer('g1', 'Ann', 'home'); await addPlayer('g1', 'Cy', 'away')
+  await addEvents('g1', 'Ann', 'fg2_made', 4); await addEvents('g1', 'Ann', 'fg3_made'); await addEvents('g1', 'Ann', 'ft_made', 3)
+  await addEvents('g1', 'Ann', 'reb_def', 5); await addEvents('g1', 'Ann', 'ast', 3)
+  await addEvents('g1', 'Ann', 'ft_made', 4, true) // undone free throws must not count
+  await addEvents('g1', 'Cy', 'fg2_made', 2)
+
+  await addGame('g2', 'Lekki Court', 12, ['Veterans', 'Younger Guys'])
+  await addPlayer('g2', 'Cy', 'home'); await addPlayer('g2', 'Ann', 'away')
+  await addEvents('g2', 'Ann', 'ft_made', 2); await addEvents('g2', 'Ann', 'fg2_made', 2)
+  await addEvents('g2', 'Cy', 'fg2_made', 5)
+}
+
+const renderAt = (path: string) => render(
+  <AuthProvider>
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/players/:playerId" element={<PlayerStatsPage />} />
+        <Route path="/me" element={<PlayerStatsPage />} />
+        <Route path="/games/:gameId" element={<p>game detail</p>} />
+      </Routes>
+    </MemoryRouter>
+  </AuthProvider>,
+)
+
+describe('PlayerStatsPage', () => {
+  it('renders the header, KPIs and the match log newest first with FT labels', async () => {
+    await seed()
+    renderAt('/players/' + encodeURIComponent('n:ann'))
+    const header = await screen.findByTestId('player-stats-header')
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('Ann')
+    expect(within(header).getByTestId('player-avatar-fallback')).toHaveTextContent('A')
+    expect(within(header).getByTestId('player-team-strip')).toHaveTextContent('Younger Guys')
+    const kpis = within(header).getByTestId('player-kpis')
+    expect(kpis).toHaveTextContent('GP')
+    expect(kpis).toHaveTextContent('1-1')
+    expect(kpis).toHaveTextContent('10.0') // PPG (14 + 6) / 2
+
+    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Matches', 'Career', 'Courts'])
+    expect(screen.getByRole('tab', { name: 'Matches' })).toHaveAttribute('aria-selected', 'true')
+
+    const rows = screen.getAllByTestId('player-match-row')
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveAttribute('href', '/games/g2')
+    expect(rows[1]).toHaveAttribute('href', '/games/g1')
+
+    const g1 = rows[1]!
+    expect(g1).toHaveTextContent('10.12.')
+    expect(g1).toHaveTextContent('31:18')
+    const stats = within(g1).getByTestId('player-match-stats')
+    expect(stats).toHaveTextContent('14PTS')
+    expect(stats).toHaveTextContent('5REB')
+    expect(stats).toHaveTextContent('3AST')
+    expect(stats).toHaveTextContent('3FT')
+    expect(stats).not.toHaveTextContent('1PT')
+    expect(within(g1).getByTestId('player-match-rating')).toHaveTextContent('7.0')
+    expect(within(g1).getByTestId('player-match-result')).toHaveTextContent('W')
+    expect(within(rows[0]!).getByTestId('player-match-result')).toHaveTextContent('L')
+  })
+
+  it('switches to Career and Courts tabs', async () => {
+    await seed()
+    renderAt('/players/' + encodeURIComponent('n:ann'))
+    await screen.findByTestId('player-stats-header')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Career' }))
+    expect(screen.queryByTestId('player-match-row')).toBeNull()
+    const scoring = screen.getByTestId('career-scoring')
+    expect(scoring).toHaveTextContent('FT (Free Throws)')
+    expect(scoring).toHaveTextContent('Career High PTS')
+    expect(scoring).toHaveTextContent('20') // total PTS
+    expect(screen.getByTestId('career-playmaking')).toHaveTextContent('Career High REB')
+    const record = screen.getByTestId('career-record')
+    expect(record).toHaveTextContent('Win %')
+    expect(record).toHaveTextContent('50.0%')
+
+    await userEvent.click(screen.getByRole('tab', { name: 'Courts' }))
+    const courts = screen.getAllByTestId('player-court-row')
+    expect(courts.map((r) => within(r).getAllByRole('cell')[0]!.textContent).sort()).toEqual(['Lekki Court', 'Rowe Park'])
+    const teams = screen.getAllByTestId('player-team-row')
+    expect(teams).toHaveLength(1)
+    expect(teams[0]).toHaveTextContent('Younger Guys')
+  })
+
+  it('shows an empty state when the player has no completed games', async () => {
+    await addGame('g5', 'Rowe Park', 3, undefined, 'live')
+    await addPlayer('g5', 'Ann', 'home')
+    renderAt('/players/' + encodeURIComponent('n:ann'))
+    expect(await screen.findByTestId('player-matches-empty')).toHaveTextContent('No completed games yet')
+  })
+
+  it('falls back to the current local user when no player is given', async () => {
+    const uid = await getLocalUserId(null)
+    await addGame('g1', 'Rowe Park', 10)
+    await addPlayer('g1', 'George', 'home', uid); await addPlayer('g1', 'Cy', 'away')
+    await addEvents('g1', 'George', 'fg3_made', 2)
+    renderAt('/me')
+    const header = await screen.findByTestId('player-stats-header')
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('George')
+    expect(screen.getAllByTestId('player-match-row')).toHaveLength(1)
+  })
+
+  it('accepts an explicit playerKey prop', async () => {
+    await seed()
+    render(<AuthProvider><MemoryRouter><PlayerStatsPage playerKey="n:cy" /></MemoryRouter></AuthProvider>)
+    const header = await screen.findByTestId('player-stats-header')
+    expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('Cy')
+  })
+})

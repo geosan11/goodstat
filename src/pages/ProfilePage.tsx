@@ -115,6 +115,34 @@ export function ProfilePage() {
   return (
     <section className="space-y-5">
       <h1 className="text-2xl font-black">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
+      {/* Identity card matching the Player Stats header: circular avatar, name with the action pill beside it */}
+      <div className="card" data-testid="profile-identity-card">
+        <div className="flex items-center gap-4">
+          {avatar ? (
+            <img src={avatar} alt="" className="h-16 w-16 shrink-0 rounded-full border-2 border-line object-cover shadow-sm" />
+          ) : (
+            <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-line bg-[#6e0d25] text-xl font-black text-white shadow-sm">
+              {((displayName || handle || 'You').replace(/^@/, '').trim()[0] ?? 'Y').toUpperCase()}
+            </span>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-xl font-bold tracking-tight text-fg">{displayName || (handle ? '@' + handle : 'You')}</p>
+              <Link
+                to="/players"
+                data-testid="profile-player-stats-link"
+                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3.5 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
+              >
+                Match Log
+              </Link>
+            </div>
+            <p className="mt-0.5 truncate text-sm text-muted">
+              {[handle ? '@' + handle : null, position || null, jersey ? '#' + jersey : null].filter(Boolean).join(' · ') || 'Player profile'}
+            </p>
+            <p className="truncate text-xs text-muted">View Match Log &amp; Career Stats</p>
+          </div>
+        </div>
+      </div>
       {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
       <form onSubmit={(e) => void save(e)} className="card space-y-3">
         <AvatarPicker value={avatar} onChange={edit(setAvatar)} />

@@ -1,0 +1,137 @@
+import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db, getLocalUserId } from '../db/dexie'
+import { useAuth } from '../auth/AuthProvider'
+import { StandingsTable, type PlayerCategory, type StandingsRow } from '../components/StandingsTable'
+import {
+  ALL_COURTS, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, listCourts,
+  sortPlayerStandingsByStat, type PlayerStatKey,
+} from '../lib/standings'
+
+type Tab = 'players' | 'courts' | 'teams'
+const TABS: { key: Tab; label: string }[] = [
+  { key: 'players', label: 'Court Players' },
+  { key: 'courts', label: 'Courts' },
+  { key: 'teams', label: 'Teams' },
+]
+
+const isStat = (c: PlayerCategory): c is PlayerStatKey => c !== 'overall' && c !== 'form'
+
+/** Standings & Leaderboards: players per court, courts, and teams. All computed from local Dexie data. */
+export function StandingsPage() {
+  const { user } = useAuth()
+  const [uid, setUid] = useState<string | null>(null)
+  useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
+
+  const games = useLiveQuery(() => db.games.toArray(), [])
+  const players = useLiveQuery(() => db.game_players.toArray(), [])
+  const events = useLiveQuery(() => db.game_events.toArray(), [])
+  const teams = useLiveQuery(() => db.teams.toArray(), [])
+  const profiles = useLiveQuery(() => db.profiles.toArray(), [])
+
+  const [tab, setTab] = useState<Tab>('players')
+  const [court, setCourt] = useState<string>(ALL_COURTS)
+  const [category, setCategory] = useState<PlayerCategory>('overall')
+  const [teamMode, setTeamMode] = useState<'overall' | 'form'>('overall')
+
+  const loading = !games || !players || !events || !teams || !profiles
+  const courts = useMemo(() => listCourts(games ?? []), [games])
+  const activeCourt = court === ALL_COURTS || courts.includes(court) ? court : ALL_COURTS
+
+  const playerRows = useMemo(() => {
+    const base = computeCourtPlayerStandings(games ?? [], players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
+    const sorted = isStat(category) ? sortPlayerStandingsByStat(base, category) : base
+    return sorted.map((p): StandingsRow => ({
+      id: p.key, name: p.name, avatarUrl: p.avatarUrl, mp: p.mp, w: p.w, l: p.l, pct: p.pct, form: p.form,
+      statTotal: isStat(category) ? p.stats[category].total : undefined,
+      statAvg: isStat(category) ? p.stats[category].avg : undefined,
+    }))
+  }, [games, players, events, profiles, activeCourt, category])
+
+  const courtRows = useMemo(() => computeCourtStandings(games ?? [], players ?? [], events ?? []).map((c): StandingsRow => ({
+    id: 'c:' + c.court, name: c.court, mp: c.mp, players: c.players, avgPts: c.avgPts,
+  })), [games, players, events])
+
+  const teamRows = useMemo(() => computeTeamStandings(teams ?? [], games ?? [], players ?? [], events ?? []).map((t): StandingsRow => ({
+    id: t.teamId, name: t.name, mp: t.mp, w: t.w, l: t.l, pct: t.pct, form: t.form,
+  })), [teams, games, players, events])
+
+  const hasCompleted = (games ?? []).some((g) => g.status === 'completed')
+
+  return (
+    <div className="space-y-4" data-testid="standings-page">
+      <header>
+        <h1 className="text-2xl font-black tracking-tight">Standings &amp; Leaderboards</h1>
+        <p className="text-sm text-muted">Ranked from your completed games on this device.</p>
+      </header>
+
+      <div className="flex gap-1 rounded-full bg-surface-2 p-1" role="tablist" aria-label="Standings sections">
+        {TABS.map((t) => (
+          <button
+            key={t.key}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.key}
+            onClick={() => setTab(t.key)}
+            className={'min-h-10 flex-1 rounded-full px-3 text-sm font-extrabold transition-colors '
+              + (tab === t.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      {loading ? (
+        <p className="text-sm text-muted">Loading standings…</p>
+      ) : !hasCompleted ? (
+        <div className="card text-center" data-testid="standings-empty">
+          <p className="text-base font-bold">No completed games yet</p>
+          <p className="mt-1 text-sm text-muted">Finish a game and its players, court and teams will show up here.</p>
+          <Link to="/" className="btn mt-4 inline-flex items-center justify-center">Start or log a game</Link>
+        </div>
+      ) : tab === 'players' ? (
+        <div className="space-y-3" role="tabpanel">
+          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label="Court">
+            {[ALL_COURTS, ...courts].map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={activeCourt === c}
+                onClick={() => setCourt(c)}
+                className={'shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-bold transition-colors '
+                  + (activeCourt === c ? 'border-[#6e0d25] bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+          <StandingsTable
+            variant="players"
+            rows={playerRows}
+            title={activeCourt === ALL_COURTS ? 'All Courts' : activeCourt}
+            category={category}
+            onCategoryChange={setCategory}
+            highlightId={uid ? 'u:' + uid : null}
+            emptyText="No players recorded in completed games at this court yet."
+          />
+        </div>
+      ) : tab === 'courts' ? (
+        <div role="tabpanel">
+          <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
+        </div>
+      ) : (
+        <div className="space-y-2" role="tabpanel">
+          <StandingsTable
+            variant="teams"
+            rows={teamRows}
+            title="Teams"
+            mode={teamMode}
+            onModeChange={setTeamMode}
+            emptyText="No named teams in completed games yet. Give the sides names (e.g. “Younger Guys” vs “Veterans”) when starting a game."
+          />
+        </div>
+      )}
+    </div>
+  )
+}

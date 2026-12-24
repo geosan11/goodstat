@@ -112,7 +112,7 @@ describe('Quick-Log mini court + slide-up player sheet', () => {
     await waitFor(() => expect(screen.getByTestId('sheet-player-name')).toHaveTextContent('Dapo'))
     expect(screen.getByRole('button', { name: /^Dapo, / })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.queryByRole('button', { name: /^Seyi, / })).not.toBeInTheDocument()
-    await user.click(within(screen.getByTestId('player-sheet')).getByRole('button', { name: '+1' }))
+    await user.click(within(screen.getByTestId('player-sheet')).getByRole('button', { name: '+1 FT' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Dapo, 1 pts' })).toBeInTheDocument())
   })
 })

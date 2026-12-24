@@ -16,8 +16,6 @@ export function PeriodClock({
   status,
   format,
   canControl,
-  onStart,
-  onPause,
   onNext,
   onPrevious,
 }: {
@@ -26,8 +24,6 @@ export function PeriodClock({
   status: Game['status']
   format: PeriodFormat
   canControl: boolean
-  onStart: () => void
-  onPause: () => void
   onNext: () => void
   onPrevious: () => void
 }) {
@@ -44,7 +40,7 @@ export function PeriodClock({
           ⏱ {label} elapsed {formatElapsed(elapsedNow)}
         </span>
         <span className="text-[10px] font-bold text-muted" data-testid="clock-state">
-          {status === 'completed' ? 'Stopped · game ended' : status === 'scheduled' ? 'Starts at Start Game' : clock.running ? 'Running' : 'Paused'}
+          {status === 'completed' ? 'Stopped · game ended' : status === 'scheduled' ? 'Not started · tap Start to begin' : clock.running ? 'Running' : 'Paused'}
         </span>
       </div>
     )
@@ -68,7 +64,7 @@ export function PeriodClock({
         </div>
         <div className="text-right text-[10px] font-bold text-muted">
           <span className="block" data-testid="clock-state">
-            {!live ? (status === 'completed' ? 'Stopped · game ended' : 'Starts at Start Game')
+            {!live ? (status === 'completed' ? 'Stopped · game ended' : 'Not started · tap Start to begin')
               : clock.running ? 'Running' : expired ? 'Clock at 0:00' : started ? 'Paused' : 'Ready'}
           </span>
           <span className="block tabular-nums" data-testid="period-elapsed">{label} played {formatElapsed(elapsedNow)}</span>
@@ -83,14 +79,7 @@ export function PeriodClock({
         <p role="status" className="rounded-lg bg-surface px-2 py-1 text-xs font-black">Period over · next period ready</p>
       )}
       {live && canControl && (
-        <div className="grid grid-cols-3 gap-1.5">
-          {clock.running ? (
-            <button type="button" className={btn} onClick={onPause}>Pause clock</button>
-          ) : (
-            <button type="button" className={btn} onClick={onStart} disabled={expired}>
-              {started && !expired ? 'Resume clock' : 'Start clock'}
-            </button>
-          )}
+        <div className="grid grid-cols-2 gap-1.5">
           <button type="button" className={btn} onClick={onPrevious} disabled={s.period <= 1}>‹ Prev period</button>
           <button type="button" className={btn} onClick={onNext}>
             {s.period >= clock.regulation ? (isOvertime ? 'Next OT ›' : 'Start OT ›') : 'Next period ›'}

@@ -1,7 +1,7 @@
 import type { EventType, GameEvent } from './types'
 
 export const EVENT_LABELS: Record<EventType, string> = {
-  ft_made: '+1',
+  ft_made: '+1 FT',
   ft_miss: 'FT Miss',
   fg2_made: '+2',
   fg2_miss: '2PT Miss',

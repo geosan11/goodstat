@@ -1,0 +1,348 @@
+// Flashscore-style standings & leaderboards, computed client-side from real local
+// Dexie rows only (games, game_players, game_events, teams, profiles). No invented data.
+import { boxScores, teamPoints } from './stats'
+import type { Game, GameEvent, GamePlayer, Profile, Side, Team } from './types'
+
+export const UNLISTED_COURT = 'Unlisted court'
+export const ALL_COURTS = 'All Courts'
+
+export type FormResult = 'W' | 'L'
+
+/** Stat categories a court-player leaderboard can be ranked by. */
+export type PlayerStatKey = 'pts' | 'ast' | 'reb' | 'ft' | 'threePt' | 'twoPt' | 'stl' | 'blk' | 'tov' | 'pf'
+
+export const PLAYER_STAT_KEYS: readonly PlayerStatKey[] = ['pts', 'ast', 'reb', 'ft', 'threePt', 'twoPt', 'stl', 'blk', 'tov', 'pf']
+
+export interface StatTotalAvg {
+  total: number
+  /** Per completed game played, rounded to 1 decimal. */
+  avg: number
+}
+
+type StandingsGame = Pick<Game, 'id' | 'status' | 'court_name' | 'team_id' | 'played_at' | 'home_score' | 'away_score'>
+  & Partial<Pick<Game, 'home_label' | 'away_label' | 'created_at'>>
+type StandingsPlayer = Pick<GamePlayer, 'id' | 'game_id' | 'user_id' | 'guest_name' | 'side'>
+  & Partial<Pick<GamePlayer, 'avatar_url'>>
+type StandingsEvent = Pick<GameEvent, 'game_id' | 'game_player_id' | 'event_type' | 'voided'>
+
+export interface CourtPlayerStanding {
+  /** 'u:<user_id>' or 'n:<lowercased guest name>'. */
+  key: string
+  userId: string | null
+  name: string
+  avatarUrl: string | null
+  /** Completed games played at the court. */
+  mp: number
+  w: number
+  l: number
+  ties: number
+  /** w / (w + l); 0 when no decided games. */
+  pct: number
+  totalPts: number
+  ppg: number
+  stats: Record<PlayerStatKey, StatTotalAvg>
+  /** Last 5 decided games, oldest first (newest last). */
+  form: FormResult[]
+}
+
+export interface CourtStanding {
+  court: string
+  mp: number
+  players: number
+  /** Average combined points (both sides) per completed game, 1 decimal. */
+  avgPts: number
+  lastPlayedAt: string | null
+}
+
+export interface TeamStanding {
+  teamId: string
+  name: string
+  mp: number
+  w: number
+  l: number
+  ties: number
+  pct: number
+  ptsFor: number
+  ptsAgainst: number
+  diff: number
+  form: FormResult[]
+}
+
+const round1 = (n: number) => Math.round(n * 10) / 10
+const round3 = (n: number) => Math.round(n * 1000) / 1000
+const avgOf = (total: number, n: number) => (n === 0 ? 0 : round1(total / n))
+const winPct = (w: number, l: number) => (w + l === 0 ? 0 : round3(w / (w + l)))
+const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
+
+/** Flashscore-style win percentage: 0.733, 1.000, 0.000. */
+/** Court Players leaderboard category pills (kept out of the component file so fast refresh stays clean). */
+export const PLAYER_CATEGORIES: { key: 'overall' | 'form' | PlayerStatKey; label: string }[] = [
+  { key: 'overall', label: 'Overall' },
+  { key: 'pts', label: 'Pts' },
+  { key: 'ast', label: 'Ast' },
+  { key: 'reb', label: 'Reb' },
+  { key: 'ft', label: 'Ft' },
+  { key: 'threePt', label: '3Pt' },
+  { key: 'stl', label: 'Stl' },
+  { key: 'blk', label: 'Blk' },
+  { key: 'form', label: 'Form' },
+]
+
+export function formatPct(pct: number): string {
+  return pct.toFixed(3)
+}
+
+/** Normalised court key: trimmed, collapsed whitespace, case-insensitive. */
+export function courtKey(courtName: string | null | undefined): string {
+  const n = (courtName ?? '').trim().replace(/\s+/g, ' ')
+  return n ? n.toLowerCase() : UNLISTED_COURT.toLowerCase()
+}
+
+function courtLabel(courtName: string | null | undefined): string {
+  const n = (courtName ?? '').trim().replace(/\s+/g, ' ')
+  return n || UNLISTED_COURT
+}
+
+/** Only completed games count toward standings. */
+export function isCompleted(g: Pick<Game, 'status'>): boolean {
+  return g.status === 'completed'
+}
+
+const playedTime = (g: StandingsGame) => {
+  const t = Date.parse(g.played_at || g.created_at || '')
+  return Number.isFinite(t) ? t : 0
+}
+
+/** Completed games, oldest first. */
+function completedSorted<G extends StandingsGame>(games: G[]): G[] {
+  return games.filter(isCompleted).sort((a, b) => playedTime(a) - playedTime(b) || a.id.localeCompare(b.id))
+}
+
+interface GameContext {
+  players: StandingsPlayer[]
+  events: StandingsEvent[]
+  homeScore: number
+  awayScore: number
+}
+
+function buildContexts(games: StandingsGame[], players: StandingsPlayer[], events: StandingsEvent[]): Map<string, GameContext> {
+  const ids = new Set(games.map((g) => g.id))
+  const ctx = new Map<string, GameContext>()
+  for (const g of games) ctx.set(g.id, { players: [], events: [], homeScore: 0, awayScore: 0 })
+  for (const p of players) if (ids.has(p.game_id)) ctx.get(p.game_id)!.players.push(p)
+  const hasEvents = new Set<string>()
+  for (const e of events) {
+    if (!ids.has(e.game_id)) continue
+    ctx.get(e.game_id)!.events.push(e)
+    hasEvents.add(e.game_id)
+  }
+  for (const g of games) {
+    const c = ctx.get(g.id)!
+    if (hasEvents.has(g.id)) {
+      const home = new Set(c.players.filter((p) => p.side === 'home').map((p) => p.id))
+      const away = new Set(c.players.filter((p) => p.side === 'away').map((p) => p.id))
+      c.homeScore = Math.max(0, teamPoints(c.events, home))
+      c.awayScore = Math.max(0, teamPoints(c.events, away))
+    } else {
+      // Synced game whose events are not on this device: use the stored final score.
+      c.homeScore = g.home_score ?? 0
+      c.awayScore = g.away_score ?? 0
+    }
+  }
+  return ctx
+}
+
+function resultFor(side: Side, c: GameContext): FormResult | 'T' {
+  const mine = side === 'home' ? c.homeScore : c.awayScore
+  const theirs = side === 'home' ? c.awayScore : c.homeScore
+  return mine > theirs ? 'W' : mine < theirs ? 'L' : 'T'
+}
+
+function playerKey(p: StandingsPlayer): string | null {
+  const name = (p.guest_name ?? '').trim()
+  return p.user_id ? 'u:' + p.user_id : name ? 'n:' + name.toLowerCase() : null
+}
+
+function profileName(p: Profile | undefined): string | null {
+  if (!p) return null
+  return p.display_name?.trim() || (p.handle ? '@' + p.handle : null)
+}
+
+/** Distinct courts that have at least one completed game, sorted by name (Unlisted court last). */
+export function listCourts(games: StandingsGame[]): string[] {
+  const labels = new Map<string, string>()
+  for (const g of completedSorted(games)) { const k = courtKey(g.court_name); if (!labels.has(k)) labels.set(k, courtLabel(g.court_name)) }
+  return [...labels.entries()]
+    .sort(([ka, a], [kb, b]) => (ka === UNLISTED_COURT.toLowerCase() ? 1 : kb === UNLISTED_COURT.toLowerCase() ? -1 : byName(a, b)))
+    .map(([, label]) => label)
+}
+
+export interface CourtPlayerOptions {
+  profiles?: Pick<Profile, 'id' | 'display_name' | 'handle' | 'avatar_url'>[]
+}
+
+/**
+ * Player leaderboard for one court (or all courts when courtName is empty / "All Courts").
+ * Sorted by win % desc, wins desc, PPG desc, name asc.
+ */
+export function computeCourtPlayerStandings(
+  games: StandingsGame[],
+  gamePlayers: StandingsPlayer[],
+  events: StandingsEvent[],
+  courtName?: string | null,
+  options: CourtPlayerOptions = {},
+): CourtPlayerStanding[] {
+  const filterAll = !courtName || courtName.trim() === '' || courtName.trim().toLowerCase() === ALL_COURTS.toLowerCase()
+  const wanted = filterAll ? null : courtKey(courtName)
+  const done = completedSorted(games).filter((g) => wanted === null || courtKey(g.court_name) === wanted)
+  const ctx = buildContexts(done, gamePlayers, events)
+  const profiles = new Map((options.profiles ?? []).map((p) => [p.id, p]))
+
+  interface Acc {
+    key: string; userId: string | null; name: string; avatarUrl: string | null
+    mp: number; w: number; l: number; ties: number
+    totals: Record<PlayerStatKey, number>
+    decided: FormResult[]
+  }
+  const acc = new Map<string, Acc>()
+  const emptyTotals = (): Record<PlayerStatKey, number> => ({ pts: 0, ast: 0, reb: 0, ft: 0, threePt: 0, twoPt: 0, stl: 0, blk: 0, tov: 0, pf: 0 })
+
+  for (const g of done) {
+    const c = ctx.get(g.id)!
+    const boxes = boxScores(c.events, c.players.map((p) => p.id))
+    const seen = new Set<string>()
+    for (const p of c.players) {
+      const key = playerKey(p)
+      if (!key || seen.has(key)) continue
+      seen.add(key)
+      let a = acc.get(key)
+      const prof = p.user_id ? profiles.get(p.user_id) : undefined
+      const guest = (p.guest_name ?? '').trim()
+      if (!a) {
+        a = {
+          key, userId: p.user_id ?? null,
+          name: guest || profileName(prof as Profile | undefined) || 'Player',
+          avatarUrl: p.avatar_url ?? prof?.avatar_url ?? null,
+          mp: 0, w: 0, l: 0, ties: 0, totals: emptyTotals(), decided: [],
+        }
+        acc.set(key, a)
+      }
+      if (a.name === 'Player' && (guest || profileName(prof as Profile | undefined))) a.name = guest || profileName(prof as Profile | undefined)!
+      if (!a.avatarUrl) a.avatarUrl = p.avatar_url ?? prof?.avatar_url ?? null
+      // Same person listed twice in one game (shouldn't happen): merge their box scores.
+      const rows = c.players.filter((x) => playerKey(x) === key)
+      const b = rows.map((x) => boxes.get(x.id)).filter((x): x is NonNullable<typeof x> => Boolean(x))
+      a.mp += 1
+      a.totals.pts += b.reduce((s, x) => s + x.pts, 0)
+      a.totals.ast += b.reduce((s, x) => s + x.ast, 0)
+      a.totals.reb += b.reduce((s, x) => s + x.reb, 0)
+      a.totals.ft += b.reduce((s, x) => s + x.ftm, 0)
+      a.totals.threePt += b.reduce((s, x) => s + x.tpm, 0)
+      a.totals.twoPt += b.reduce((s, x) => s + x.fg2m, 0)
+      a.totals.stl += b.reduce((s, x) => s + x.stl, 0)
+      a.totals.blk += b.reduce((s, x) => s + x.blk, 0)
+      a.totals.tov += b.reduce((s, x) => s + x.tov, 0)
+      a.totals.pf += b.reduce((s, x) => s + x.pf, 0)
+      const r = resultFor(p.side, c)
+      if (r === 'W') { a.w += 1; a.decided.push('W') }
+      else if (r === 'L') { a.l += 1; a.decided.push('L') }
+      else a.ties += 1
+    }
+  }
+
+  return [...acc.values()].map((a): CourtPlayerStanding => {
+    const stats = Object.fromEntries(PLAYER_STAT_KEYS.map((k) => [k, { total: a.totals[k], avg: avgOf(a.totals[k], a.mp) }])) as Record<PlayerStatKey, StatTotalAvg>
+    return {
+      key: a.key, userId: a.userId, name: a.name, avatarUrl: a.avatarUrl,
+      mp: a.mp, w: a.w, l: a.l, ties: a.ties, pct: winPct(a.w, a.l),
+      totalPts: a.totals.pts, ppg: stats.pts.avg, stats,
+      form: a.decided.slice(-5),
+    }
+  }).sort((x, y) => y.pct - x.pct || y.w - x.w || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key))
+}
+
+/** Re-rank a player leaderboard by a stat category: per-game avg desc, total desc, wins desc, name asc. */
+export function sortPlayerStandingsByStat(rows: CourtPlayerStanding[], stat: PlayerStatKey): CourtPlayerStanding[] {
+  return [...rows].sort((x, y) =>
+    y.stats[stat].avg - x.stats[stat].avg
+    || y.stats[stat].total - x.stats[stat].total
+    || y.w - x.w
+    || byName(x.name, y.name)
+    || x.key.localeCompare(y.key))
+}
+
+/** Courts/venues ranked by completed games, then unique players, then name. */
+export function computeCourtStandings(games: StandingsGame[], gamePlayers: StandingsPlayer[], events: StandingsEvent[]): CourtStanding[] {
+  const done = completedSorted(games)
+  const ctx = buildContexts(done, gamePlayers, events)
+  const acc = new Map<string, { court: string; mp: number; players: Set<string>; pts: number; last: string | null; lastT: number }>()
+  for (const g of done) {
+    const k = courtKey(g.court_name)
+    let a = acc.get(k)
+    if (!a) { a = { court: courtLabel(g.court_name), mp: 0, players: new Set(), pts: 0, last: null, lastT: -1 }; acc.set(k, a) }
+    const c = ctx.get(g.id)!
+    a.mp += 1
+    a.pts += c.homeScore + c.awayScore
+    for (const p of c.players) { const pk = playerKey(p); if (pk) a.players.add(pk) }
+    const t = playedTime(g)
+    if (t >= a.lastT) { a.lastT = t; a.last = g.played_at }
+  }
+  return [...acc.values()]
+    .map((a) => ({ court: a.court, mp: a.mp, players: a.players.size, avgPts: avgOf(a.pts, a.mp), lastPlayedAt: a.last }))
+    .sort((x, y) => y.mp - x.mp || y.players - x.players || byName(x.court, y.court))
+}
+
+/**
+ * Team standings, built only from real named sides.
+ *
+ * A game stores a single team_id (the team it was logged under) and does not say which
+ * side that team played on, so W/L cannot be attributed to team_id alone. Instead each
+ * side that has a custom label (home_label / away_label, e.g. "Younger Guys") is a team
+ * entry; when the label matches a saved team name (case-insensitive) the entry uses that
+ * saved team's id and name. Unlabelled "Home"/"Away" sides are not teams and are skipped.
+ * Each named side gets its W/L from that game's final score.
+ */
+export function computeTeamStandings(
+  teams: Pick<Team, 'id' | 'name'>[],
+  games: StandingsGame[],
+  gamePlayers: StandingsPlayer[],
+  events: StandingsEvent[],
+): TeamStanding[] {
+  const done = completedSorted(games)
+  const ctx = buildContexts(done, gamePlayers, events)
+  const teamByName = new Map(teams.map((t) => [t.name.trim().replace(/\s+/g, ' ').toLowerCase(), t]))
+
+  interface Acc { teamId: string; name: string; mp: number; w: number; l: number; ties: number; pf: number; pa: number; decided: FormResult[] }
+  const acc = new Map<string, Acc>()
+
+  const addSide = (g: StandingsGame, side: Side) => {
+    const label = ((side === 'home' ? g.home_label : g.away_label) ?? '').trim().replace(/\s+/g, ' ')
+    if (!label) return
+    const saved = teamByName.get(label.toLowerCase())
+    const key = saved ? 't:' + saved.id : 'l:' + label.toLowerCase()
+    let a = acc.get(key)
+    if (!a) { a = { teamId: saved ? saved.id : key, name: saved ? saved.name : label, mp: 0, w: 0, l: 0, ties: 0, pf: 0, pa: 0, decided: [] }; acc.set(key, a) }
+    const c = ctx.get(g.id)!
+    a.mp += 1
+    a.pf += side === 'home' ? c.homeScore : c.awayScore
+    a.pa += side === 'home' ? c.awayScore : c.homeScore
+    const r = resultFor(side, c)
+    if (r === 'W') { a.w += 1; a.decided.push('W') }
+    else if (r === 'L') { a.l += 1; a.decided.push('L') }
+    else a.ties += 1
+  }
+
+  for (const g of done) {
+    const h = (g.home_label ?? '').trim().toLowerCase()
+    const aw = (g.away_label ?? '').trim().toLowerCase()
+    addSide(g, 'home')
+    // Same label on both sides of one game would be the same team twice; count once.
+    if (!(h && h === aw)) addSide(g, 'away')
+  }
+
+  return [...acc.values()].map((a): TeamStanding => ({
+    teamId: a.teamId, name: a.name, mp: a.mp, w: a.w, l: a.l, ties: a.ties,
+    pct: winPct(a.w, a.l), ptsFor: a.pf, ptsAgainst: a.pa, diff: a.pf - a.pa,
+    form: a.decided.slice(-5),
+  })).sort((x, y) => y.pct - x.pct || y.w - x.w || y.diff - x.diff || byName(x.name, y.name))
+}

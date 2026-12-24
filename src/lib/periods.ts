@@ -119,7 +119,7 @@ export interface PeriodTeamStats {
 
 export const TEAM_STAT_ROWS: { key: keyof TeamStatLine; label: string }[] = [
   { key: 'pts', label: 'PTS' },
-  { key: 'ft', label: '1PT' },
+  { key: 'ft', label: 'FT' },
   { key: 'fg2', label: '2PT' },
   { key: 'fg3', label: '3PT' },
   { key: 'reb', label: 'REB' },

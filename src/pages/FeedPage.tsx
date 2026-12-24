@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { createFeedPostLocal, db, deleteFeedPostLocal, FEED_POST_MAX_LENGTH, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { StoriesStrip } from '../components/StoriesStrip'
+import { StandingsShortcut } from '../components/StandingsShortcut'
 import type { FeedCategory } from '../lib/types'
 
 const FEED_CATEGORIES: { value: FeedCategory; label: string }[] = [
@@ -84,7 +85,10 @@ export function FeedPage() {
 
       <div className="flex items-baseline justify-between">
         <h1 className="text-2xl font-black">Feed</h1>
-        <Link to="/" className="link-quiet text-sm">Games</Link>
+        <div className="flex items-center gap-3">
+          <StandingsShortcut />
+          <Link to="/" className="link-quiet text-sm">Games</Link>
+        </div>
       </div>
 
       <form onSubmit={(e) => void submit(e)} className="card space-y-3" aria-label="New post" data-testid="feed-composer">

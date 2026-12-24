@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
+import { Link } from 'react-router-dom'
 import {
   createTeamLocal,
   db,
@@ -19,6 +20,8 @@ import {
   validateInvite,
 } from '../lib/invites'
 import type { LocalTeamInvite } from '../db/dexie'
+import { SeasonPlayerCompare } from '../components/SeasonPlayerCompare'
+import { StandingsShortcut } from '../components/StandingsShortcut'
 
 export function TeamsPage() {
   const { user } = useAuth()
@@ -122,10 +125,15 @@ export function TeamsPage() {
 
   return (
     <section className="space-y-5">
-      <h1 className="text-2xl font-black">Teams & invites</h1>
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-black">Teams &amp; invites</h1>
+        <StandingsShortcut />
+      </div>
       <p className="text-sm text-muted">
         Only the team owner can add or remove members. There are no join codes: the owner invites by handle or email, and the player accepts.
       </p>
+
+      <SeasonPlayerCompare />
 
       <form onSubmit={(e) => void createTeam(e)} className="card flex gap-2">
         <input className="input mt-0" placeholder="New team name" value={name} onChange={(e) => setName(e.target.value)} aria-label="New team name" />
@@ -168,7 +176,9 @@ export function TeamsPage() {
                   return (
                     <li key={m.key} className="flex items-center justify-between gap-2">
                       <span>
-                        {memberLabel(m.user_id)}{' '}
+                        <Link to={'/players/' + encodeURIComponent('u:' + m.user_id)} className="font-semibold hover:underline" data-testid="team-member-player-link">
+                          {memberLabel(m.user_id)}
+                        </Link>{' '}
                         <span className="text-xs text-muted">· {m.role}</span>
                       </span>
                       {removable && (

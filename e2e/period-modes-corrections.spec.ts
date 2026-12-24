@@ -30,7 +30,8 @@ async function openFormat(page: Page) {
   await page.goto('/')
   const skip = page.getByRole('button', { name: 'Skip' })
   if (await skip.isVisible().catch(() => false)) await skip.click()
-  await page.getByText(/Game format/).click()
+  await page.getByRole('button', { name: /Create game/ }).click()
+    await page.getByTestId('game-setup-modal').waitFor()
 }
 
 async function addPlayers(page: Page) {
@@ -61,12 +62,14 @@ test.describe('Flexible period modes, timers and corrections', () => {
   test('11. Points-based periods with a >100 target records elapsed time per period', async ({ page }) => {
     await openFormat(page)
     await page.getByRole('radio', { name: '120', exact: true }).click()
-    await expect(page.getByTestId('period-bands-preview')).toContainText('Q1 · 0–30 · Q2 · 31–60 · Q3 · 61–90 · Q4 · 91–120')
+    await expect(page.getByTestId('setup-format-summary')).toContainText('Q1 · 0–30 · Q2 · 31–60 · Q3 · 61–90 · Q4 · 91–120')
     await page.getByRole('radio', { name: 'Custom', exact: true }).first().click()
     await page.getByLabel('Custom target score').fill('150')
-    await expect(page.getByTestId('period-bands-preview')).toContainText('Q4 · 114–150')
+    await expect(page.getByTestId('setup-format-summary')).toContainText('Q4 · 114–150')
     await page.getByRole('radio', { name: '120', exact: true }).click()
-    await page.getByRole('button', { name: /Start game/ }).click()
+    await page.getByRole('button', { name: 'Next: Assign sides' }).click()
+    await page.getByRole('button', { name: 'Open Quick-Log', exact: true }).click()
+    await page.getByTestId('game-start').click()
 
     await expect(page.getByTestId('target-badge')).toHaveText('To 120')
     await expect(page.getByTestId('period-badge')).toHaveText('Q1 · 0–30')
@@ -90,7 +93,7 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await expect(page.getByTestId('period-durations')).toContainText(/Q1 \d+m \d\ds/)
 
     await closeSheet(page)
-    await page.getByRole('button', { name: /End game/ }).click()
+    await page.getByRole('button', { name: 'End', exact: true }).click()
     await expect(page.getByTestId('clock-state')).toContainText('Stopped')
     const { game } = await readGame(page)
     expect(game.target_score).toBe(120)
@@ -103,12 +106,14 @@ test.describe('Flexible period modes, timers and corrections', () => {
 
   test('12. Time-based periods: setup, countdown clock, manual periods, not score-driven', async ({ page }) => {
     await openFormat(page)
-    await page.getByRole('radio', { name: 'Time (clock only)' }).click()
+    await page.getByRole('radio', { name: 'By time' }).click()
     await expect(page.getByTestId('period-duration-options')).toBeVisible()
     await page.getByRole('radio', { name: '8', exact: true }).click()
-    await expect(page.getByTestId('period-bands-preview')).toContainText('Q1 · 8:00')
-    await expect(page.getByTestId('period-bands-preview')).toContainText('never by score')
-    await page.getByRole('button', { name: /Start game/ }).click()
+    await expect(page.getByTestId('setup-format-summary')).toContainText('8 min each')
+    await expect(page.getByTestId('setup-format-summary')).toContainText('clock only')
+    await page.getByRole('button', { name: 'Next: Assign sides' }).click()
+    await page.getByRole('button', { name: 'Open Quick-Log', exact: true }).click()
+    await page.getByTestId('game-start').click()
 
     const clock = page.getByTestId('period-clock')
     await expect(clock).toHaveAttribute('data-mode', 'time')
@@ -118,16 +123,16 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await addPlayers(page)
 
     await closeSheet(page)
-    await page.getByRole('button', { name: 'Pause clock' }).click()
-    await expect(page.getByRole('button', { name: 'Resume clock' })).toBeVisible()
+    await page.getByRole('button', { name: 'Pause', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeVisible()
     await closeSheet(page)
     const paused = await page.getByTestId('period-countdown').textContent()
     await page.waitForTimeout(1200)
     await closeSheet(page)
     expect(await page.getByTestId('period-countdown').textContent()).toBe(paused)
     await closeSheet(page)
-    await page.getByRole('button', { name: 'Resume clock' }).click()
-    await expect(page.getByRole('button', { name: 'Pause clock' })).toBeVisible()
+    await page.getByRole('button', { name: 'Resume', exact: true }).click()
+    await expect(page.getByRole('button', { name: 'Pause', exact: true })).toBeVisible()
 
     // Scoring far past the target does not change the period
     await openPlayer(page, /^Marcus/)
@@ -157,8 +162,10 @@ test.describe('Flexible period modes, timers and corrections', () => {
 
   test('13. Time-based clock auto-advances at 0:00 and stops at the end of regulation', async ({ page }) => {
     await openFormat(page)
-    await page.getByRole('radio', { name: 'Time (clock only)' }).click()
-    await page.getByRole('button', { name: /Start game/ }).click()
+    await page.getByRole('radio', { name: 'By time' }).click()
+    await page.getByRole('button', { name: 'Next: Assign sides' }).click()
+    await page.getByRole('button', { name: 'Open Quick-Log', exact: true }).click()
+    await page.getByTestId('game-start').click()
     await expect(page.getByTestId('period-badge')).toHaveText('Q1')
     // Simulate the clock having run for 61s of a 1-minute... use stored anchor: 10 min default.
     await page.evaluate(async () => {
@@ -200,7 +207,9 @@ test.describe('Flexible period modes, timers and corrections', () => {
 
   test('14. Correct (−) removes a specific stat, updates rollups, keeps an audit trail; Undo still works', async ({ page }) => {
     await openFormat(page)
-    await page.getByRole('button', { name: /Start game/ }).click()
+    await page.getByRole('button', { name: 'Next: Assign sides' }).click()
+    await page.getByRole('button', { name: 'Open Quick-Log', exact: true }).click()
+    await page.getByTestId('game-start').click()
     await addPlayers(page)
 
     await openPlayer(page, /^Marcus/)
@@ -216,7 +225,7 @@ test.describe('Flexible period modes, timers and corrections', () => {
     await openPlayer(page, /^Marcus/)
     await page.getByTestId('correct-toggle').click()
     await expect(page.getByTestId('correct-pad')).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Remove one 1PT from Marcus' })).toBeDisabled()
+    await expect(page.getByRole('button', { name: 'Remove one FT from Marcus' })).toBeDisabled()
     await page.getByRole('button', { name: 'Remove one 2PT from Marcus' }).click()
     await expect(page.getByTestId('correct-confirmation')).toContainText('− Corrected 2PT · Marcus · Q1')
     await expect(page.getByTestId('home-score')).toHaveText('3')

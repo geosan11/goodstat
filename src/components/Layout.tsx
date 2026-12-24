@@ -40,6 +40,13 @@ const TeamsIcon = ({ className = 'h-6 w-6' }: IconProps) => (
     <path d="M15.5 14.6c2.4.1 4.3 1.8 4.9 4.6" />
   </svg>
 )
+const TrophyIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}>
+    <path d="M7 4h10v5a5 5 0 0 1-10 0z" />
+    <path d="M7 6H4.5a2.5 2.5 0 0 0 2.7 4M17 6h2.5a2.5 2.5 0 0 1-2.7 4" />
+    <path d="M12 14v3.5M8.5 20h7M9.5 17.5h5" />
+  </svg>
+)
 const ProfileIcon = ({ className = 'h-6 w-6' }: IconProps) => (
   <svg className={className} {...svgProps}><circle cx="12" cy="8" r="3.8" /><path d="M4.8 20c.8-4 3.6-6 7.2-6s6.4 2 7.2 6" /></svg>
 )
@@ -92,6 +99,18 @@ export function Layout() {
           <BrandLockup className="h-8 w-auto" />
         </NavLink>
         <div className="flex items-center justify-end gap-0.5">
+          <NavLink
+            to="/standings"
+            aria-label="Standings & Leaderboards"
+            title="Standings & Leaderboards"
+            data-testid="topbar-standings"
+            className={({ isActive }) =>
+              'flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-brand-soft ' +
+              (isActive ? 'bg-brand-soft text-brand' : 'text-fg')
+            }
+          >
+            <TrophyIcon />
+          </NavLink>
           <SyncStatus signedIn={Boolean(user)} />
           <ThemeToggle />
         </div>

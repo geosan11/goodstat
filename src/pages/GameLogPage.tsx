@@ -18,14 +18,16 @@ import { useActiveGameRealtime } from '../lib/realtime'
 import { EVENT_LABELS, teamPoints } from '../lib/stats'
 import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
+import { GameStatsPanel } from '../components/GameStatsPanel'
 import { MiniCourtLineup } from '../components/MiniCourtLineup'
 import { PlayerStatSheet } from '../components/PlayerStatSheet'
 import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
 import { PeriodClock } from '../components/PeriodClock'
+import { AddLatecomerSheet } from '../components/AddLatecomerSheet'
 import type { EventType, GameEvent, Side } from '../lib/types'
 import {
   allPeriodElapsed, clockPeriod, clockPeriodLabel, formatElapsed, nextTimePeriod, normalizePeriodMode,
-  pauseClock, previousTimePeriod, readClock, startClock,
+  pauseClock, periodExpired, previousTimePeriod, readClock, startClock,
 } from '../lib/clock'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
@@ -33,7 +35,7 @@ import {
 } from '../lib/periods'
 
 const SCORE_ACTIONS: { label: string; type: EventType }[] = [
-  { label: '+1', type: 'ft_made' },
+  { label: '+1 FT', type: 'ft_made' },
   { label: '+2', type: 'fg2_made' },
   { label: '+3', type: 'fg3_made' },
 ]
@@ -77,6 +79,7 @@ export function GameLogPage() {
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
   const [newPlayerJersey, setNewPlayerJersey] = useState('')
   const [subMsg, setSubMsg] = useState<string | null>(null)
+  const [lateOpen, setLateOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
   const [correctMsg, setCorrectMsg] = useState<string | null>(null)
@@ -163,7 +166,7 @@ export function GameLogPage() {
 
   // Correction (Minus) mode helpers
   const CORRECTABLE: { label: string; types: EventType[] }[] = [
-    { label: '1PT', types: ['ft_made'] },
+    { label: 'FT', types: ['ft_made'] },
     { label: '2PT', types: ['fg2_made'] },
     { label: '3PT', types: ['fg3_made'] },
     { label: 'REB', types: ['reb_def', 'reb_off'] },
@@ -272,40 +275,73 @@ export function GameLogPage() {
     )
   }
 
+  const resumeBlocked = timeMode && game.status === 'live' && periodExpired(clock, nowMs)
   const sheetPlayer = sheetPlayerId ? players.find((p) => p.id === sheetPlayerId) ?? null : null
-  const isScheduled = game.status === 'scheduled'
   const recent = activeEvents.slice(-5).reverse()
 
   return (
     <section className="quicklog-page space-y-2">
       <div className="-my-1 flex items-center justify-between gap-2">
         <Link to="/" className="inline-flex min-h-9 items-center text-sm font-bold underline">← Games</Link>
-        {game.status === 'live' ? (
-          <button
-            type="button"
-            onClick={() => void endGame()}
-            className="min-h-9 rounded-full border border-brand px-3.5 py-1 text-xs font-bold text-brand"
-          >
-            ● Live · End game
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => void startGame()}
-            className="btn min-h-11 rounded-full px-4 py-1.5 text-xs font-black"
-          >
-            {game.status === 'completed' ? 'Final · Resume' : 'Start Game'}
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5" data-testid="game-controls">
+          {game.status === 'scheduled' && (
+            <button
+              type="button"
+              onClick={() => void startGame()}
+              className="btn min-h-10 rounded-full px-5 py-1.5 text-sm font-black"
+              data-testid="game-start"
+            >
+              Start
+            </button>
+          )}
+          {game.status === 'live' && (
+            <>
+              {clock.running ? (
+                <button
+                  type="button"
+                  onClick={() => void clockAction('pause')}
+                  className="min-h-10 rounded-full border border-line bg-surface px-4 py-1.5 text-xs font-black"
+                  data-testid="game-pause"
+                >
+                  Pause
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void clockAction('start')}
+                  disabled={resumeBlocked}
+                  className="min-h-10 rounded-full border border-line bg-surface px-4 py-1.5 text-xs font-black disabled:opacity-40"
+                  data-testid="game-resume"
+                >
+                  Resume
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void endGame()}
+                className="btn min-h-10 rounded-full px-4 py-1.5 text-xs font-black"
+                data-testid="game-end"
+              >
+                End
+              </button>
+            </>
+          )}
+          {game.status === 'completed' && (
+            <button
+              type="button"
+              onClick={() => void startGame()}
+              className="btn min-h-11 rounded-full px-4 py-1.5 text-xs font-black"
+            >
+              Final · Resume
+            </button>
+          )}
+        </div>
       </div>
 
-      {isScheduled && (
-        <div className="card flex items-center justify-between gap-3 border-fg/30" data-testid="scheduled-banner">
-          <p className="text-sm font-bold">Ready to play. Tap Start Game at tip-off.</p>
-          <button type="button" className="btn min-h-11 shrink-0 px-4 text-sm font-black" onClick={() => void startGame()}>
-            Start Game
-          </button>
-        </div>
+      {game.status === 'scheduled' && (
+        <p className="rounded-xl border border-line bg-surface px-3 py-2 text-center text-xs font-black" role="status" data-testid="scheduled-banner">
+          Not started · tap Start to begin
+        </p>
       )}
 
       {/* Scoreboard */}
@@ -358,8 +394,6 @@ export function GameLogPage() {
           status={game.status}
           format={periodFormat}
           canControl={isRecordKeeper}
-          onStart={() => void clockAction('start')}
-          onPause={() => void clockAction('pause')}
           onNext={() => void clockAction('next')}
           onPrevious={() => void clockAction('previous')}
         />
@@ -376,10 +410,18 @@ export function GameLogPage() {
       {/* Quick-Log: mini court lineup. Tap a player to slide up their stat sheet. */}
       <div className="card space-y-2 !p-2" aria-label="Quick-Log controls">
         <div className="flex items-center justify-between px-1 leading-4">
-          <span className="text-xs font-black uppercase tracking-wide text-muted">Quick-Log · Court</span>
-          {players.length === 0
-            ? <span className="text-xs text-warn">Add a player first</span>
-            : <span className="text-xs font-bold text-muted">Tap a player to log stats</span>}
+          <span className="whitespace-nowrap text-xs font-black uppercase tracking-wide text-muted">Quick-Log · Court</span>
+          <div className="flex items-center gap-2">
+            {players.length === 0
+              ? <span className="text-xs text-warn">Add a player first</span>
+              : <span className="text-xs font-bold text-muted">Tap a player to log stats</span>}
+            {game.status !== 'completed' && isRecordKeeper && (
+              <button type="button" onClick={() => setLateOpen(true)} data-testid="add-latecomer"
+                className="min-h-9 whitespace-nowrap rounded-full border border-fg px-3 text-xs font-black">
+                + Add player
+              </button>
+            )}
+          </div>
         </div>
 
         <MiniCourtLineup
@@ -489,7 +531,7 @@ export function GameLogPage() {
             <>
 
           <>
-            {/* Scoring Row: +1 / +2 / +3 */}
+            {/* Scoring Row: +1 FT / +2 / +3 */}
             <div className="grid grid-cols-3 gap-2">
               {SCORE_ACTIONS.map((a) => (
                 <button
@@ -577,19 +619,28 @@ export function GameLogPage() {
         </form>
       </div>
 
-      {/* Live Box Score */}
-      <LiveBoxScore
+      {/* Stats hub: Team Stats / Compare Players split bars + the Live Box Score */}
+      <GameStatsPanel
+        game={game}
         players={players}
         events={events}
-        activePlayerId={activePlayerId}
-        onSelectPlayer={openSheet}
-        fouls={flow.fouls}
-        currentPeriod={flow.currentPeriod}
-        teamStats={flow.teamStats}
-        teamTotals={flow.teamTotals}
         homeLabel={homeLabel}
         awayLabel={awayLabel}
-        periodDurations={periodDurations}
+        boxScore={(
+          <LiveBoxScore
+            players={players}
+            events={events}
+            activePlayerId={activePlayerId}
+            onSelectPlayer={openSheet}
+            fouls={flow.fouls}
+            currentPeriod={flow.currentPeriod}
+            teamStats={flow.teamStats}
+            teamTotals={flow.teamTotals}
+            homeLabel={homeLabel}
+            awayLabel={awayLabel}
+            periodDurations={periodDurations}
+          />
+        )}
       />
 
       {/* Recorded time per period (accountability in both period modes) */}
@@ -636,6 +687,15 @@ export function GameLogPage() {
           </ul>
         </div>
       )}
+      <AddLatecomerSheet
+        open={lateOpen && game.status !== 'completed'}
+        gameId={game.id}
+        teamId={game.team_id ?? null}
+        homeLabel={homeLabel}
+        awayLabel={awayLabel}
+        onClose={() => setLateOpen(false)}
+        onAdded={(name, side, onCourt) => setSubMsg('+ Added ' + name + ' to ' + (side === 'home' ? homeLabel : awayLabel) + (onCourt ? ' · on court' : ' · bench'))}
+      />
     </section>
   )
 }

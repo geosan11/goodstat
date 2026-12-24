@@ -133,11 +133,12 @@ describe('Dexie period tagging, Start/End Game', () => {
     expect(ended?.target_score).toBe(21)
   })
 
-  it('a stat logged on a scheduled game still starts it (fast path unchanged)', async () => {
+  it('a stat logged on a not-yet-started game does not start it (only the explicit Start button does)', async () => {
     const g = await createGameLocal({ created_by: 'u1', status: 'scheduled' })
     const p = await addGamePlayerLocal({ game_id: g.id, guest_name: 'Kemi' })
     await recordEventAndUpdateScoreLocal({ game_id: g.id, game_player_id: p.id, recorded_by: 'u1', event_type: 'fg2_made' })
-    expect((await db.games.get(g.id))?.status).toBe('live')
+    expect((await db.games.get(g.id))?.status).toBe('scheduled')
+    expect((await db.games.get(g.id))?.clock_running).toBe(false)
     await voidLatestGameEventLocal(g.id)
     expect((await db.games.get(g.id))?.home_score).toBe(0)
   })

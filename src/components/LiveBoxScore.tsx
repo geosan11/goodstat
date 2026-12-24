@@ -45,7 +45,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
           <tr className="border-b border-line bg-surface text-muted">
             <th className="px-3 py-2 text-left font-bold">Player</th>
             <th className="px-2 py-2 font-black text-fg">PTS</th>
-            <th className="px-2 py-2 font-bold">1PT</th>
+            <th className="px-2 py-2 font-bold">FT</th>
             <th className="px-2 py-2 font-bold">2PT</th>
             <th className="px-2 py-2 font-bold">3PT</th>
             <th className="px-2 py-2 font-bold">REB</th>
