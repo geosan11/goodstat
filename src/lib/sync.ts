@@ -268,7 +268,7 @@ export async function flushObservability(remote: Remote, userId: string | null):
   return { errorsFlushed, analyticsFlushed }
 }
 
-export interface PullResult { pulled: number; requests: number }
+export interface PullResult { pulled: number; requests: number; errors?: { table: SyncTable; reason: string }[] }
 
 async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
   if (rows.length === 0) return
@@ -300,16 +300,23 @@ export async function pullIncremental(remote: Remote, pageSize = 500): Promise<P
   for (const table of PULL_ORDER) {
     const key = 'cursor:' + table
     let cursor = (await getMeta(key)) ?? EPOCH
-    for (;;) {
-      res.requests++
-      const rows = await remote.pull(table, cursor, pageSize)
-      await storeRows(table, rows)
-      res.pulled += rows.length
-      if (rows.length > 0) {
-        cursor = String(rows[rows.length - 1].updated_at)
-        await setMeta(key, cursor)
+    try {
+      for (;;) {
+        res.requests++
+        const rows = await remote.pull(table, cursor, pageSize)
+        await storeRows(table, rows)
+        res.pulled += rows.length
+        if (rows.length > 0) {
+          cursor = String(rows[rows.length - 1].updated_at)
+          await setMeta(key, cursor)
+        }
+        if (rows.length < pageSize) break
       }
-      if (rows.length < pageSize) break
+    } catch (e) {
+      // One failing table (e.g. feed_posts not migrated on the server yet) must not
+      // abort the other tables or hide a successful push. Its cursor is left as is.
+      const reason = e instanceof Error ? e.message : String(e)
+      ;(res.errors ??= []).push({ table, reason })
     }
   }
   await setMeta('last_sync_at', new Date().toISOString())
@@ -374,13 +381,27 @@ async function recordSyncOutcome(
 
 export interface SyncResult { push: PushResult; pull: PullResult }
 
-let inFlight: Promise<SyncResult> | null = null
+let inFlight: Promise<SyncResult | null> | null = null
+/** One coalesced follow-up run for calls that arrived while a sync was already pushing. */
+let followUp: Promise<SyncResult | null> | null = null
 
 /** Push queued changes, pull only what changed since the last cursor, and flush observability. */
 export function syncNow(remote: Remote | null = supabaseRemote(), opts?: { force?: boolean; userId?: string | null }): Promise<SyncResult | null> {
   if (!remote) return Promise.resolve(null)
-  if (inFlight) return inFlight
-  inFlight = (async () => {
+  if (inFlight) {
+    // The running sync may already have read the queue before this caller's local
+    // write was queued (e.g. profile save right after sign-in sync). Returning it
+    // would report success without pushing the new write, so run once more after it.
+    if (!followUp) {
+      const current = inFlight
+      followUp = current.catch(() => null).then(() => {
+        followUp = null
+        return syncNow(remote, opts)
+      })
+    }
+    return followUp
+  }
+  inFlight = (async (): Promise<SyncResult | null> => {
     let push: PushResult = { pushed: 0, failed: 0, skippedBackoff: 0, requests: 0 }
     let pull: PullResult = { pulled: 0, requests: 0 }
     let failure: { stage: 'push' | 'pull'; reason: string } | null = null
@@ -390,12 +411,11 @@ export function syncNow(remote: Remote | null = supabaseRemote(), opts?: { force
         const errored = await db.sync_queue.filter((q) => Boolean(q.last_error)).first()
         failure = { stage: 'push', reason: errored?.last_error ?? 'push_failed' }
       }
-      {
-        try {
-          pull = await pullIncremental(remote)
-        } catch (e) {
-          failure = { stage: 'pull', reason: e instanceof Error ? e.message : String(e) }
-        }
+      try {
+        pull = await pullIncremental(remote)
+        if (pull.errors?.length && !failure) failure = { stage: 'pull', reason: pull.errors[0]!.reason }
+      } catch (e) {
+        failure = { stage: 'pull', reason: e instanceof Error ? e.message : String(e) }
       }
     } catch (e) {
       failure = { stage: 'push', reason: e instanceof Error ? e.message : String(e) }

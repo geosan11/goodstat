@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
-import { getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
+import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
+import { syncNow } from '../lib/sync'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
 import type { Position } from '../lib/types'
@@ -22,6 +23,8 @@ export function OnboardingFlow() {
   const [err, setErr] = useState<string | null>(null)
   const [heightCm, setHeightCm] = useState<number | null>(null)
   const [avatar, setAvatar] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [syncNote, setSyncNote] = useState<string | null>(null)
 
   function finish() {
     setDone(true)
@@ -55,6 +58,24 @@ export function OnboardingFlow() {
       created_at: ts,
       updated_at: ts,
     })
+    if (user) {
+      setSaving(true)
+      try {
+        const res = await syncNow(undefined, { userId: user.id })
+        const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
+        setSyncNote(res && res.push.failed === 0 && left === 0
+          ? 'Profile saved and synced.'
+          : 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.')
+      } catch {
+        // Pull-stage errors are rethrown after the push; judge by whether the profile was drained.
+        const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
+        setSyncNote(left === 0 && (await db.profiles.get(uid))?._dirty === 0
+          ? 'Profile saved and synced.'
+          : 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.')
+      } finally {
+        setSaving(false)
+      }
+    }
     setStep(3)
   }
 
@@ -119,8 +140,8 @@ export function OnboardingFlow() {
           </select>
           <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="onboarding-height" />
           {err && <p role="alert" className="text-xs text-live">{err}</p>}
-          <button type="submit" className="btn min-h-11 w-full text-sm">
-            Save & continue
+          <button type="submit" className="btn min-h-11 w-full text-sm" disabled={saving}>
+            {saving ? 'Saving…' : 'Save & continue'}
           </button>
         </form>
       )}
@@ -131,6 +152,7 @@ export function OnboardingFlow() {
           <p className="text-sm text-muted">
             Tap Start game below. Stats save on this phone, even with no data.
           </p>
+          {syncNote && <p role="status" className="text-xs text-muted">{syncNote}</p>}
           <button type="button" className="btn min-h-11 w-full text-sm" onClick={finish}>
             Start logging
           </button>

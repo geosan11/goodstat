@@ -11,6 +11,11 @@ import { HeightInputs } from '../components/HeightInputs'
 import { AvatarPicker } from '../components/AvatarPicker'
 import { FeedbackForm } from '../components/FeedbackForm'
 import { isValidHeightCm } from '../lib/height'
+import { syncNow } from '../lib/sync'
+
+export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
+export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
+export const PROFILE_LOCAL_MSG = 'Profile saved on this device.'
 
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
 
@@ -27,16 +32,28 @@ export function ProfilePage() {
   const [heightCm, setHeightCm] = useState<number | null>(null)
   const [avatar, setAvatar] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  // Signature of the stored profile as last copied into the form. Re-hydrates when the
+  // stored profile changes (e.g. the server profile pulled after sign-in arrives after
+  // this page mounted with an empty local profile) unless the user has started editing.
   const [loaded, setLoaded] = useState<string | null>(null)
+  const [edited, setEdited] = useState(false)
+  const signature = profile
+    ? JSON.stringify([profile.id, profile.updated_at, profile.handle, profile.display_name, profile.position, profile.jersey_number, profile.height_cm, profile.avatar_url])
+    : null
 
-  if (profile && loaded !== profile.id) {
-    setLoaded(profile.id)
+  if (profile && signature && loaded !== signature && !edited) {
+    setLoaded(signature)
     setHandle(profile.handle ?? '')
     setDisplayName(profile.display_name ?? '')
     setPosition(profile.position ?? '')
     setJersey(profile.jersey_number?.toString() ?? '')
     setHeightCm(profile.height_cm ?? null)
     setAvatar(profile.avatar_url ?? null)
+  }
+
+  function edit<T>(setter: (v: T) => void) {
+    return (v: T) => { setEdited(true); setter(v) }
   }
 
   async function save(e: FormEvent) {
@@ -63,7 +80,33 @@ export function ProfilePage() {
       created_at: profile?.created_at ?? ts,
       updated_at: ts,
     })
-    setMsg(user ? 'Profile saved on this device and queued for sync.' : 'Profile saved on this device.')
+    if (!user) { setMsg(PROFILE_LOCAL_MSG); return }
+    // Signed in: push the queued profile (including avatar_url) right away. One targeted
+    // sync, no polling. The local Dexie write above already succeeded either way.
+    setSaving(true)
+    setMsg('Saving…')
+    try {
+      const res = await syncNow(undefined, { userId: user.id })
+      const stillQueued = (await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).toArray())
+      if (res && res.push.failed === 0 && stillQueued.length === 0) {
+        setMsg(PROFILE_SYNCED_MSG)
+      } else {
+        const reason = stillQueued.find((q) => q.last_error)?.last_error
+        setMsg(PROFILE_SYNC_FAILED_MSG + (reason ? ' (' + reason + ')' : ''))
+      }
+    } catch (e) {
+      // syncNow rethrows pull-stage errors. If our profile row left the queue, the push
+      // itself succeeded and the profile is on the server.
+      const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
+      if (left === 0 && (await db.profiles.get(uid))?._dirty === 0) {
+        setMsg(PROFILE_SYNCED_MSG)
+      } else {
+        const reason = e instanceof Error ? e.message : String(e)
+        setMsg(PROFILE_SYNC_FAILED_MSG + (reason ? ' (' + reason + ')' : ''))
+      }
+    } finally {
+      setSaving(false)
+    }
   }
 
   const isEmpty = !profile || (!profile.handle && !profile.display_name)
@@ -74,26 +117,26 @@ export function ProfilePage() {
       <h1 className="text-2xl font-black">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
       {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
       <form onSubmit={(e) => void save(e)} className="card space-y-3">
-        <AvatarPicker value={avatar} onChange={setAvatar} />
+        <AvatarPicker value={avatar} onChange={edit(setAvatar)} />
         <label className="block text-sm font-semibold">Handle
-          <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => setHandle(e.target.value)} autoCapitalize="none" />
+          <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => edit(setHandle)(e.target.value)} autoCapitalize="none" />
         </label>
         <label className="block text-sm font-semibold">Display name
-          <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
+          <input className="input" value={displayName} onChange={(e) => edit(setDisplayName)(e.target.value)} />
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="block text-sm font-semibold">Position
-            <select className="input" value={position} onChange={(e) => setPosition(e.target.value as Position | '')}>
+            <select className="input" value={position} onChange={(e) => edit(setPosition)(e.target.value as Position | '')}>
               <option value="">–</option>
               {POSITIONS.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </label>
           <label className="block text-sm font-semibold">Jersey #
-            <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => setJersey(e.target.value)} />
+            <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => edit(setJersey)(e.target.value)} />
           </label>
         </div>
-        <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="profile-height" />
-        <button className="btn w-full" type="submit">Save profile</button>
+        <HeightInputs valueCm={heightCm} onChange={edit(setHeightCm)} idPrefix="profile-height" />
+        <button className="btn w-full" type="submit" disabled={saving || !uid}>{saving ? 'Saving…' : 'Save profile'}</button>
         {msg && <p role="status" className="text-sm">{msg}</p>}
       </form>
 

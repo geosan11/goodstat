@@ -23,3 +23,6 @@ dev-dist
 # Playwright
 playwright-report
 test-results
+
+# Netlify CLI local state
+.netlify/
