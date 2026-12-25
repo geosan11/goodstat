@@ -36,6 +36,7 @@ export function MarketplacePostModal({
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
+  const [moreOpen, setMoreOpen] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -51,6 +52,8 @@ export function MarketplacePostModal({
     setPhotos(listing?.photos ?? [])
     setErrors({})
     setBusy(false)
+    // Optional details stay tucked away unless this listing already has a description.
+    setMoreOpen(Boolean(listing?.description?.trim()))
   }, [open, listing])
 
   if (!open) return null
@@ -106,8 +109,9 @@ export function MarketplacePostModal({
     }
   }
 
-  const err = (k: string) => errors[k] ? <p className="mt-1 text-xs font-semibold text-live" role="alert">{errors[k]}</p> : null
-  const label = 'block text-xs font-bold text-muted'
+  const err = (k: string) => errors[k] ? <p className="mt-1 text-[11px] font-semibold text-live" role="alert">{errors[k]}</p> : null
+  const label = 'block text-[11px] font-bold text-muted'
+  const field = 'input !mt-1 !min-h-10 !rounded-xl !px-3 !py-2 !text-sm'
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose} data-testid="marketplace-post-backdrop">
@@ -116,22 +120,22 @@ export function MarketplacePostModal({
         aria-modal="true"
         aria-label={editing ? 'Edit listing' : 'Post an item'}
         data-testid="marketplace-post-modal"
-        className="sheet-panel max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-bg px-5 pt-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:rounded-3xl"
+        className="sheet-panel max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-bg px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-3xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-xl font-black tracking-tight">{editing ? 'Edit listing' : 'Sell an item'}</h2>
-            <p className="mt-0.5 text-xs text-muted">Basketball gear & gym equipment only</p>
+            <h2 className="text-lg font-bold tracking-tight">{editing ? 'Edit listing' : 'Sell an item'}</h2>
+            <p className="mt-0.5 text-[11px] text-muted">Basketball gear & gym equipment only</p>
           </div>
           <button type="button" aria-label="Close listing form" onClick={onClose}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-lg font-black">×</button>
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-base font-black">×</button>
         </div>
 
-        <form onSubmit={(e) => void submit(e)} className="mt-4 space-y-4" noValidate aria-label={editing ? 'Edit listing form' : 'New listing form'}>
+        <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3" noValidate aria-label={editing ? 'Edit listing form' : 'New listing form'}>
           <div>
             <span className={label}>Photos <span className="font-semibold">({photos.length}/{MAX_LISTING_PHOTOS})</span></span>
-            <div className="mt-1.5 grid grid-cols-4 gap-2" data-testid="listing-photos">
+            <div className="mt-1 grid grid-cols-4 gap-2" data-testid="listing-photos">
               {photos.map((src, i) => (
                 <div key={i} className="relative aspect-square overflow-hidden rounded-xl border border-line bg-surface-2">
                   <img src={src} alt={'Photo ' + (i + 1)} className="h-full w-full object-cover" />
@@ -141,7 +145,7 @@ export function MarketplacePostModal({
               ))}
               {photos.length < MAX_LISTING_PHOTOS && (
                 <label className="flex aspect-square cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border border-dashed border-line bg-surface text-brand">
-                  <span aria-hidden className="text-2xl font-black leading-none">+</span>
+                  <span aria-hidden className="text-xl font-black leading-none">+</span>
                   <span className="text-[10px] font-bold">{photoBusy ? 'Adding…' : 'Add photo'}</span>
                   <input ref={fileRef} type="file" accept="image/*" multiple className="sr-only" aria-label="Add photos"
                     onChange={(e) => void onPickPhotos(e.target.files)} />
@@ -152,25 +156,25 @@ export function MarketplacePostModal({
 
           <div>
             <label className={label} htmlFor="mk-title">Title</label>
-            <input id="mk-title" className="input" maxLength={LISTING_TITLE_MAX} placeholder="e.g. Nike LeBron 20, size 44" value={title}
+            <input id="mk-title" className={field} maxLength={LISTING_TITLE_MAX} placeholder="e.g. Nike LeBron 20, size 44" value={title}
               onChange={(e) => setTitle(e.target.value)} aria-invalid={Boolean(errors.title)} />
             {err('title')}
           </div>
 
           <div>
             <label className={label} htmlFor="mk-price">Price (₦)</label>
-            <input id="mk-price" className="input" inputMode="numeric" placeholder="e.g. 45,000" value={price}
+            <input id="mk-price" className={field} inputMode="numeric" placeholder="e.g. 45,000" value={price}
               onChange={(e) => setPrice(e.target.value)} aria-invalid={Boolean(errors.price)} />
             {err('price')}
           </div>
 
           <div>
             <span className={label}>Group</span>
-            <div className="mt-1.5 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Listing group">
+            <div className="mt-1 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Listing group">
               {(['basketball', 'gym'] as const).map((g) => (
                 <button key={g} type="button" role="radio" aria-checked={group === g}
                   onClick={() => { if (g !== group) { setGroup(g); setCategory('') } }}
-                  className={'min-h-11 rounded-xl border px-3 text-sm font-bold ' + (group === g ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
+                  className={'min-h-10 rounded-xl border px-3 text-xs font-bold ' + (group === g ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
                   {g === 'gym' ? 'Gym' : 'Basketball'}
                 </button>
               ))}
@@ -179,10 +183,10 @@ export function MarketplacePostModal({
 
           <div>
             <span className={label}>Category</span>
-            <div className="mt-1.5 flex flex-wrap gap-2" role="radiogroup" aria-label="Listing category">
+            <div className="mt-1 flex flex-wrap gap-1.5" role="radiogroup" aria-label="Listing category">
               {MARKETPLACE_CATEGORIES[group].map((c) => (
                 <button key={c} type="button" role="radio" aria-checked={category === c} onClick={() => setCategory(c)}
-                  className={'min-h-10 rounded-full border px-3.5 text-xs font-bold ' + (category === c ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                  className={'min-h-8 rounded-full border px-3 text-[11px] font-bold ' + (category === c ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
                   {c}
                 </button>
               ))}
@@ -191,42 +195,62 @@ export function MarketplacePostModal({
           </div>
 
           <div>
-            <span className={label}>Condition</span>
-            <div className="mt-1.5 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Item condition">
-              {CONDITIONS.map((c) => (
-                <button key={c.value} type="button" role="radio" aria-checked={condition === c.value} onClick={() => setCondition(c.value)}
-                  className={'min-h-10 rounded-xl border px-1 text-xs font-bold ' + (condition === c.value ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
-                  {c.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
             <label className={label} htmlFor="mk-location">Location / Court</label>
-            <input id="mk-location" className="input" maxLength={LISTING_LOCATION_MAX} placeholder="e.g. Rowe Park, Yaba" value={location}
+            <input id="mk-location" className={field} maxLength={LISTING_LOCATION_MAX} placeholder="e.g. Rowe Park, Yaba" value={location}
               onChange={(e) => setLocation(e.target.value)} aria-invalid={Boolean(errors.location)} />
             {err('location')}
           </div>
 
           <div>
             <label className={label} htmlFor="mk-phone">WhatsApp / Phone number</label>
-            <input id="mk-phone" className="input" type="tel" inputMode="tel" placeholder="e.g. 0803 123 4567" value={phone}
+            <input id="mk-phone" className={field} type="tel" inputMode="tel" placeholder="e.g. 0803 123 4567" value={phone}
               onChange={(e) => setPhone(e.target.value)} aria-invalid={Boolean(errors.phone)} />
             {err('phone')}
           </div>
 
           <div>
-            <label className={label} htmlFor="mk-desc">Description <span className="font-semibold">(optional)</span></label>
-            <textarea id="mk-desc" className="input min-h-24 resize-y" maxLength={LISTING_DESCRIPTION_MAX} placeholder="Size, brand, how long you've used it…"
-              value={description} onChange={(e) => setDescription(e.target.value)} />
+            <button
+              type="button"
+              aria-expanded={moreOpen}
+              aria-controls="mk-more-details"
+              onClick={() => setMoreOpen((v) => !v)}
+              data-testid="marketplace-more-toggle"
+              className="flex min-h-10 w-full items-center justify-between gap-3 rounded-xl border border-dashed border-line bg-surface px-3 text-xs font-bold text-brand"
+            >
+              <span>{moreOpen ? 'Condition & description' : '+ Add condition & description'}</span>
+              <svg className={'h-4 w-4 shrink-0 transition-transform ' + (moreOpen ? 'rotate-180' : '')} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {moreOpen && (
+              <div id="mk-more-details" className="mt-2 space-y-3 rounded-xl border border-line bg-surface/60 p-3" data-testid="marketplace-more-panel">
+                <div>
+              <span className={label}>Condition</span>
+              <div className="mt-1 grid grid-cols-4 gap-1.5" role="radiogroup" aria-label="Item condition">
+                {CONDITIONS.map((c) => (
+                  <button key={c.value} type="button" role="radio" aria-checked={condition === c.value} onClick={() => setCondition(c.value)}
+                    className={'min-h-8 rounded-xl border px-1 text-[11px] font-bold ' + (condition === c.value ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                    {c.label}
+                  </button>
+                ))}
+              </div>
+          </div>
+
+                <div>
+              <label className={label} htmlFor="mk-desc">Description <span className="font-semibold">(optional)</span></label>
+              <textarea id="mk-desc" className={field + ' min-h-20 resize-y'} maxLength={LISTING_DESCRIPTION_MAX} placeholder="Size, brand, how long you've used it…"
+                value={description} onChange={(e) => setDescription(e.target.value)} />
+          </div>
+
+              </div>
+            )}
           </div>
 
           {errors.form && <p className="text-sm font-semibold text-live" role="alert">{errors.form}</p>}
 
-          <div className="flex gap-3 pt-1">
-            <button type="button" className="btn-ghost min-h-12 shrink-0 px-5 text-sm font-black" onClick={onClose}>Cancel</button>
-            <button type="submit" className="btn min-h-12 min-w-0 flex-1 text-sm font-black" disabled={busy || photoBusy}>
+          <div className="flex gap-2.5 pt-1">
+            <button type="button" className="btn-ghost min-h-11 shrink-0 px-4 py-2 text-sm font-bold" onClick={onClose}>Cancel</button>
+            <button type="submit" className="btn min-h-11 min-w-0 flex-1 py-2 text-sm" disabled={busy || photoBusy}>
               {busy ? 'Saving…' : editing ? 'Save changes' : 'Post item'}
             </button>
           </div>

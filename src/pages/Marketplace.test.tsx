@@ -29,6 +29,22 @@ function renderMarket() {
   )
 }
 
+/** Progressive disclosure: category chips, sort and Hide sold live inside the Filters panel. */
+async function openFilters() {
+  if (!screen.queryByTestId('marketplace-filters-panel')) {
+    await userEvent.click(screen.getByTestId('marketplace-filters-toggle'))
+  }
+  return screen.findByTestId('marketplace-filters-panel')
+}
+
+/** Progressive disclosure: owner controls live inside the Manage listing toggle. */
+async function openManage(detail: HTMLElement) {
+  if (!within(detail).queryByTestId('detail-manage-panel')) {
+    await userEvent.click(within(detail).getByTestId('detail-manage-toggle'))
+  }
+  return within(detail).findByTestId('detail-manage-panel')
+}
+
 async function postItem(fields: { title: string; price: string; category: string; location: string; phone: string; group?: 'Gym' }) {
   await userEvent.click(screen.getByTestId('marketplace-sell'))
   const modal = await screen.findByTestId('marketplace-post-modal')
@@ -54,6 +70,48 @@ describe('Marketplace page', () => {
     expect(await screen.findByTestId('marketplace-empty')).toHaveTextContent('+ Post your first item')
     expect(screen.queryAllByTestId('marketplace-card')).toHaveLength(0)
     expect(await db.marketplace_listings.count()).toBe(0)
+  })
+
+  it('tucks optional condition & description behind + Add condition & description, and saves them', async () => {
+    renderMarket()
+    await screen.findByTestId('marketplace-empty')
+    await userEvent.click(screen.getByTestId('marketplace-sell'))
+    const modal = await screen.findByTestId('marketplace-post-modal')
+    expect(within(modal).queryByRole('radiogroup', { name: 'Item condition' })).not.toBeInTheDocument()
+    expect(within(modal).queryByLabelText(/Description/)).not.toBeInTheDocument()
+    await userEvent.click(within(modal).getByTestId('marketplace-more-toggle'))
+    await userEvent.click(within(modal).getByRole('radio', { name: 'Like New' }))
+    await userEvent.type(within(modal).getByLabelText(/Description/), 'Barely used')
+    await userEvent.type(within(modal).getByLabelText('Title'), 'Hoop net')
+    await userEvent.type(within(modal).getByLabelText('Price (₦)'), '5000')
+    await userEvent.click(within(modal).getByRole('radio', { name: 'Hoops & Nets' }))
+    await userEvent.type(within(modal).getByLabelText('Location / Court'), 'Surulere')
+    await userEvent.type(within(modal).getByLabelText('WhatsApp / Phone number'), '0803 123 4567')
+    await userEvent.click(within(modal).getByRole('button', { name: 'Post item' }))
+    await waitFor(() => expect(screen.queryByTestId('marketplace-post-modal')).not.toBeInTheDocument())
+    expect((await db.marketplace_listings.toArray())[0]).toMatchObject({ condition: 'like_new', description: 'Barely used' })
+
+    // Editing a listing that already has a description opens the optional section automatically
+    await userEvent.click(await screen.findByRole('button', { name: /^Hoop net/ }))
+    const detail = await screen.findByTestId('marketplace-detail')
+    await openManage(detail)
+    await userEvent.click(within(detail).getByRole('button', { name: 'Edit' }))
+    const edit = await screen.findByTestId('marketplace-post-modal')
+    expect(within(edit).getByTestId('marketplace-more-toggle')).toHaveAttribute('aria-expanded', 'true')
+    expect(within(edit).getByLabelText(/Description/)).toHaveValue('Barely used')
+  })
+
+  it('resets drawer filters from the Reset link', async () => {
+    await createListingLocal({ seller_user_id: 'x', title: 'Ball', price_ngn: 1000, category: 'Basketballs', condition: 'good', location: 'Yaba', whatsapp_phone: '0803 123 4567' })
+    renderMarket()
+    await screen.findByTestId('marketplace-card')
+    await openFilters()
+    await userEvent.click(screen.getByRole('switch', { name: 'Hide sold' }))
+    await userEvent.click(within(screen.getByTestId('marketplace-categories')).getByRole('button', { name: 'Basketballs' }))
+    expect(screen.getByTestId('marketplace-filters-toggle')).toHaveTextContent('Filters · 2')
+    await userEvent.click(screen.getByTestId('marketplace-filters-reset'))
+    await waitFor(() => expect(screen.getByTestId('marketplace-filters-toggle')).toHaveTextContent(/^Filters$/))
+    expect(screen.getByRole('switch', { name: 'Hide sold' })).toHaveAttribute('aria-checked', 'false')
   })
 
   it('validates required fields before posting', async () => {
@@ -95,7 +153,17 @@ describe('Marketplace page', () => {
     await waitFor(() => expect(screen.getAllByTestId('marketplace-card')).toHaveLength(1))
     expect(screen.getByTestId('marketplace-card')).toHaveTextContent('Spalding TF-1000 ball')
 
-    // Category chip
+    // Progressive disclosure: filters are hidden until Filters is tapped
+    expect(screen.queryByTestId('marketplace-filters-panel')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('marketplace-categories')).not.toBeInTheDocument()
+    expect(screen.getByTestId('marketplace-filters-toggle')).toHaveTextContent(/^Filters$/)
+    expect(screen.getByPlaceholderText('Search gear or location...')).toBeInTheDocument()
+    // Cards no longer show the condition badge
+    for (const c of screen.getAllByTestId('marketplace-card')) expect(c).not.toHaveTextContent('Good')
+
+    // Category chip (inside Filters)
+    const filters = await openFilters()
+    expect(screen.getByTestId('marketplace-filters-toggle')).toHaveAttribute('aria-expanded', 'true')
     await userEvent.click(within(screen.getByTestId('marketplace-categories')).getByRole('button', { name: 'Basketballs' }))
     await waitFor(() => expect(screen.getAllByTestId('marketplace-card')).toHaveLength(1))
     await userEvent.click(within(screen.getByTestId('marketplace-groups')).getByRole('radio', { name: 'All' }))
@@ -107,9 +175,12 @@ describe('Marketplace page', () => {
     await userEvent.clear(screen.getByLabelText('Search marketplace'))
     await waitFor(() => expect(screen.getAllByTestId('marketplace-card')).toHaveLength(2))
 
-    // Sort price low-high
-    await userEvent.selectOptions(screen.getByLabelText('Sort listings'), 'price_asc')
+    // Sort price low-high (inside Filters) and the active-filter count badge
+    await openFilters()
+    await userEvent.click(within(screen.getByRole('radiogroup', { name: 'Sort listings' })).getByRole('radio', { name: 'Price: Low–High' }))
     await waitFor(() => expect(screen.getAllByTestId('marketplace-card')[0]).toHaveTextContent('Spalding'))
+    await waitFor(() => expect(screen.getByTestId('marketplace-filters-toggle')).toHaveTextContent('Filters · 1'))
+    void filters
 
     // Detail sheet: WhatsApp + Call
     await userEvent.click(screen.getByRole('button', { name: /^Spalding TF-1000 ball/ }))
@@ -119,6 +190,14 @@ describe('Marketplace page', () => {
     expect(wa.getAttribute('href')).toMatch(/^https:\/\/wa\.me\/2348031234567\?text=/)
     expect(decodeURIComponent(wa.getAttribute('href')!)).toContain('Hi, is Spalding TF-1000 ball (₦45,000) on goodStat Marketplace still available?')
     expect(within(detail).getByTestId('call-seller')).toHaveAttribute('href', 'tel:+2348031234567')
+    // Condition & category moved from the card to the detail sheet
+    expect(detail).toHaveTextContent('Basketballs')
+    expect(detail).toHaveTextContent('Good')
+
+    // Progressive disclosure: owner controls tucked behind Manage listing (closed by default)
+    expect(within(detail).getByTestId('detail-manage-toggle')).toHaveAttribute('aria-expanded', 'false')
+    expect(within(detail).queryByRole('button', { name: 'Mark as Sold' })).not.toBeInTheDocument()
+    await openManage(detail)
 
     // Mark as sold
     await userEvent.click(within(detail).getByRole('button', { name: 'Mark as Sold' }))
@@ -127,6 +206,7 @@ describe('Marketplace page', () => {
     await userEvent.click(within(detail).getByTestId('marketplace-detail-back'))
     await waitFor(() => expect(screen.queryByTestId('marketplace-detail')).not.toBeInTheDocument())
     expect(screen.getAllByTestId('card-sold')).toHaveLength(1)
+    await openFilters()
     await userEvent.click(screen.getByRole('switch', { name: 'Hide sold' }))
     await waitFor(() => expect(screen.getAllByTestId('marketplace-card')).toHaveLength(1))
     await userEvent.click(screen.getByRole('switch', { name: 'Hide sold' }))
@@ -134,8 +214,11 @@ describe('Marketplace page', () => {
 
     // Edit
     await userEvent.click(screen.getByRole('button', { name: /^Spalding TF-1000 ball/ }))
+    await openManage(await screen.findByTestId('marketplace-detail'))
     await userEvent.click(within(await screen.findByTestId('marketplace-detail')).getByRole('button', { name: 'Edit' }))
     const editModal = await screen.findByTestId('marketplace-post-modal')
+    // Editing a listing without a description keeps optional details collapsed
+    expect(within(editModal).getByTestId('marketplace-more-toggle')).toHaveAttribute('aria-expanded', 'false')
     expect(within(editModal).getByLabelText('Title')).toHaveValue('Spalding TF-1000 ball')
     await userEvent.clear(within(editModal).getByLabelText('Price (₦)'))
     await userEvent.type(within(editModal).getByLabelText('Price (₦)'), '40000')
@@ -146,6 +229,7 @@ describe('Marketplace page', () => {
     // Delete with inline confirm
     await userEvent.click(screen.getByRole('button', { name: /^Spalding TF-1000 ball/ }))
     const d2 = await screen.findByTestId('marketplace-detail')
+    await openManage(d2)
     await userEvent.click(within(d2).getByRole('button', { name: 'Delete listing' }))
     await userEvent.click(within(await within(d2).findByTestId('detail-delete-confirm')).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(screen.queryByTestId('marketplace-detail')).not.toBeInTheDocument())

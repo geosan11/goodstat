@@ -23,7 +23,7 @@ const PinIcon = () => (
   </svg>
 )
 
-export const pill = 'inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-bold'
+export const pill = 'inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-bold'
 
 /** Listing detail sheet: photos, price, seller, WhatsApp / Call contact, and owner controls. */
 export function MarketplaceDetailSheet({
@@ -38,9 +38,10 @@ export function MarketplaceDetailSheet({
   const [photoIdx, setPhotoIdx] = useState(0)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
+  const [manageOpen, setManageOpen] = useState(false)
   const id = listing?.id ?? null
 
-  useEffect(() => { setPhotoIdx(0); setConfirmDelete(false); setBusy(false) }, [id])
+  useEffect(() => { setPhotoIdx(0); setConfirmDelete(false); setBusy(false); setManageOpen(false) }, [id])
 
   useEffect(() => {
     if (!id) return
@@ -81,10 +82,10 @@ export function MarketplaceDetailSheet({
         data-testid="marketplace-detail"
         className="sheet-panel absolute inset-x-0 bottom-0 mx-auto max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-bg px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
       >
-        <div aria-hidden className="mx-auto mb-3 h-1.5 w-10 rounded-full bg-line" />
-        <div className="mb-3 flex items-center justify-between gap-3">
+        <div aria-hidden className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-line" />
+        <div className="mb-2.5 flex items-center justify-between gap-3">
           <BackButton onClick={onClose} label="Marketplace" aria-label="Back to marketplace" data-testid="marketplace-detail-back" />
-          {sold && <span className="rounded-full bg-fg px-3 py-1 text-xs font-black uppercase tracking-wide text-bg" data-testid="detail-sold-badge">Sold</span>}
+          {sold && <span className="rounded-full bg-fg px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-bg" data-testid="detail-sold-badge">Sold</span>}
         </div>
 
         <div className="relative aspect-square w-full overflow-hidden rounded-2xl border border-[var(--card-line)] bg-surface-2" data-testid="detail-photo">
@@ -106,40 +107,40 @@ export function MarketplaceDetailSheet({
           </div>
         )}
 
-        <div className="card mt-3 space-y-3">
+        <div className="card mt-3 space-y-2.5 !p-4">
           <div>
-            <p className="text-2xl font-black tracking-tight" data-testid="detail-price">{formatPriceNgn(listing.price_ngn)}</p>
-            <h2 className="mt-1 break-words text-lg font-bold leading-snug" data-testid="detail-title">{listing.title}</h2>
+            <p className="text-xl font-bold tracking-tight" data-testid="detail-price">{formatPriceNgn(listing.price_ngn)}</p>
+            <h2 className="mt-0.5 break-words text-base font-semibold leading-snug" data-testid="detail-title">{listing.title}</h2>
           </div>
           <div className="flex flex-wrap gap-1.5">
             <span className={pill + ' bg-brand-soft text-brand'}>{groupLabel(listing.group)}</span>
             <span className={pill + ' bg-surface-2 text-fg'}>{listing.category}</span>
             <span className={pill + ' bg-surface-2 text-fg'}>{conditionLabel(listing.condition)}</span>
           </div>
-          <p className="flex items-center gap-1.5 text-sm text-muted"><PinIcon /><span className="min-w-0 break-words">{listing.location}</span></p>
-          <div className="flex items-center gap-3 border-t border-line pt-3">
+          <p className="flex items-center gap-1.5 text-xs text-muted"><PinIcon /><span className="min-w-0 break-words">{listing.location}</span></p>
+          <div className="flex items-center gap-2.5 border-t border-line pt-2.5">
             <PlayerAvatar name={listing.seller_name ?? 'Seller'} avatarUrl={listing.seller_avatar_url} size="md" />
             <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-bold">{listing.seller_name ?? 'goodStat player'}{isOwner ? ' (you)' : ''}</p>
-              <p className="text-xs text-muted">Posted {timeAgo(listing.created_at)}</p>
+              <p className="truncate text-xs font-bold">{listing.seller_name ?? 'goodStat player'}{isOwner ? ' (you)' : ''}</p>
+              <p className="text-[11px] text-muted">Posted {timeAgo(listing.created_at)}</p>
             </div>
           </div>
           {listing.description && (
-            <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" data-testid="detail-description">{listing.description}</p>
+            <p className="whitespace-pre-wrap break-words text-xs leading-relaxed" data-testid="detail-description">{listing.description}</p>
           )}
         </div>
 
         {hasPhone && (
-          <div className="mt-3 grid grid-cols-[1.4fr_1fr] gap-2.5" data-testid="detail-contact">
+          <div className="mt-3 grid grid-cols-[1.4fr_1fr] gap-2" data-testid="detail-contact">
             {hasPhone ? (
               <>
                 <a href={buildWhatsAppUrl(phone!, listing.title, listing.price_ngn)} target="_blank" rel="noopener noreferrer"
                   data-testid="whatsapp-seller"
-                  className="flex min-h-12 items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-3 text-sm font-black text-[#062b14] shadow-sm">
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-3 text-sm font-black text-[#062b14] shadow-sm">
                   <WhatsAppIcon /><span className="truncate">WhatsApp Seller</span>
                 </a>
                 <a href={buildTelUrl(phone!)} data-testid="call-seller"
-                  className="btn flex min-h-12 items-center justify-center gap-2 px-3 text-sm">
+                  className="btn flex min-h-11 items-center justify-center gap-2 px-3 py-2 text-sm">
                   <PhoneIcon /><span>Call</span>
                 </a>
               </>
@@ -149,30 +150,46 @@ export function MarketplaceDetailSheet({
           </div>
         )}
         {sold && hasPhone && (
-          <p className="mt-2 text-center text-xs text-muted">This item is marked sold. Message the seller to check.</p>
+          <p className="mt-2 text-center text-[11px] text-muted">This item is marked sold. Message the seller to check.</p>
         )}
 
         {isOwner && (
-          <div className="card mt-3 space-y-3" data-testid="detail-owner-controls">
-            <p className="overline">Your listing</p>
-            {hasPhone && (
-              <p className="text-xs text-muted">Buyers reach you on WhatsApp or by phone at {phone}.</p>
-            )}
-            <div className="grid grid-cols-2 gap-2.5">
-              <button type="button" className="btn min-h-12 px-3 text-sm" disabled={busy} onClick={() => void toggleSold()}>
-                {sold ? 'Mark Available' : 'Mark as Sold'}
-              </button>
-              <button type="button" className="btn-ghost min-h-12 px-3 text-sm font-black" disabled={busy} onClick={() => onEdit(listing)}>Edit</button>
-            </div>
-            {!confirmDelete ? (
-              <button type="button" className="min-h-11 w-full rounded-xl border border-line px-3 text-sm font-bold text-live" onClick={() => setConfirmDelete(true)}>Delete listing</button>
-            ) : (
-              <div className="rounded-xl border border-line bg-surface-2 p-3" data-testid="detail-delete-confirm">
-                <p className="text-sm font-semibold">Delete this listing? This cannot be undone.</p>
-                <div className="mt-2.5 grid grid-cols-2 gap-2.5">
-                  <button type="button" className="btn-ghost min-h-11 px-3 text-sm" onClick={() => setConfirmDelete(false)}>Keep</button>
-                  <button type="button" className="min-h-11 rounded-xl bg-live px-3 text-sm font-black text-white" disabled={busy} onClick={() => void remove()}>Delete</button>
+          <div className="mt-3" data-testid="detail-owner-controls">
+            <button
+              type="button"
+              aria-expanded={manageOpen}
+              aria-controls="marketplace-manage-panel"
+              onClick={() => { setManageOpen((v) => !v); setConfirmDelete(false) }}
+              data-testid="detail-manage-toggle"
+              className="flex min-h-11 w-full items-center justify-between gap-3 rounded-2xl border border-line bg-surface px-4 text-xs font-bold"
+            >
+              <span>Manage listing{sold ? ' · Sold' : ''}</span>
+              <svg className={'h-4 w-4 shrink-0 text-muted transition-transform ' + (manageOpen ? 'rotate-180' : '')} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </button>
+            {manageOpen && (
+              <div id="marketplace-manage-panel" className="card mt-2 space-y-2.5 !rounded-2xl !p-3.5" data-testid="detail-manage-panel">
+                {hasPhone && (
+                  <p className="text-[11px] text-muted">Buyers reach you on WhatsApp or by phone at {phone}.</p>
+                )}
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" className="btn min-h-10 px-3 py-2 text-xs" disabled={busy} onClick={() => void toggleSold()}>
+                    {sold ? 'Mark Available' : 'Mark as Sold'}
+                  </button>
+                  <button type="button" className="btn-ghost min-h-10 px-3 py-2 text-xs font-bold" disabled={busy} onClick={() => onEdit(listing)}>Edit</button>
                 </div>
+                {!confirmDelete ? (
+                  <button type="button" className="min-h-10 w-full rounded-xl border border-line px-3 text-xs font-bold text-live" onClick={() => setConfirmDelete(true)}>Delete listing</button>
+                ) : (
+                  <div className="rounded-xl border border-line bg-surface-2 p-3" data-testid="detail-delete-confirm">
+                    <p className="text-xs font-semibold">Delete this listing? This cannot be undone.</p>
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <button type="button" className="btn-ghost min-h-10 px-3 py-2 text-xs" onClick={() => setConfirmDelete(false)}>Keep</button>
+                      <button type="button" className="min-h-10 rounded-xl bg-live px-3 text-xs font-black text-white" disabled={busy} onClick={() => void remove()}>Delete</button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
