@@ -114,6 +114,100 @@ describe('Marketplace page', () => {
     expect(screen.getByRole('switch', { name: 'Hide sold' })).toHaveAttribute('aria-checked', 'false')
   })
 
+  it('posts single (qty 1) and bulk (qty 200) listings, shows bulk badges and stock, adjusts quantity, and formats bulk WhatsApp messages', async () => {
+    renderMarket()
+    await screen.findByTestId('marketplace-empty')
+
+    // Single item: quantity defaults to 1
+    await userEvent.click(screen.getByTestId('marketplace-sell'))
+    let modal = await screen.findByTestId('marketplace-post-modal')
+    expect(within(modal).getByLabelText('Quantity')).toHaveValue('1')
+    await userEvent.type(within(modal).getByLabelText('Title'), 'Spalding TF-1000 ball')
+    await userEvent.type(within(modal).getByLabelText('Price (₦)'), '45000')
+    await userEvent.click(within(modal).getByRole('radio', { name: 'Basketballs' }))
+    await userEvent.type(within(modal).getByLabelText('Location / Court'), 'Yaba')
+    await userEvent.type(within(modal).getByLabelText('WhatsApp / Phone number'), '0803 123 4567')
+    await userEvent.click(within(modal).getByRole('button', { name: 'Post item' }))
+    await waitFor(() => expect(screen.queryByTestId('marketplace-post-modal')).not.toBeInTheDocument())
+
+    // Bulk: pick the 200 chip
+    await userEvent.click(screen.getByTestId('marketplace-sell'))
+    modal = await screen.findByTestId('marketplace-post-modal')
+    await userEvent.click(within(within(modal).getByTestId('quantity-chips')).getByRole('button', { name: '200' }))
+    expect(within(modal).getByLabelText('Quantity')).toHaveValue('200')
+    await userEvent.type(within(modal).getByLabelText('Title'), 'Wristbands bulk pack')
+    await userEvent.type(within(modal).getByLabelText('Price (₦)'), '1500')
+    await userEvent.click(within(modal).getByRole('radio', { name: 'Bags & Accessories' }))
+    await userEvent.type(within(modal).getByLabelText('Location / Court'), 'Surulere')
+    await userEvent.type(within(modal).getByLabelText('WhatsApp / Phone number'), '0812 000 1111')
+    await userEvent.click(within(modal).getByRole('button', { name: 'Post item' }))
+    await waitFor(() => expect(screen.queryByTestId('marketplace-post-modal')).not.toBeInTheDocument())
+
+    const stored = await db.marketplace_listings.toArray()
+    expect(stored.find((l) => l.title.startsWith('Spalding'))?.quantity).toBe(1)
+    expect(stored.find((l) => l.title.startsWith('Wristbands'))?.quantity).toBe(200)
+
+    // Card badge only on the bulk listing
+    const badges = await screen.findAllByTestId('card-bulk')
+    expect(badges).toHaveLength(1)
+    expect(badges[0]).toHaveTextContent('Bulk · 200')
+    expect(screen.getByRole('button', { name: /^Wristbands bulk pack/ })).toContainElement(badges[0]!)
+
+    // Single item detail: 1 available, crisp WhatsApp wording
+    await userEvent.click(screen.getByRole('button', { name: /^Spalding TF-1000 ball/ }))
+    let detail = await screen.findByTestId('marketplace-detail')
+    expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('1 available')
+    expect(decodeURIComponent(within(detail).getByTestId('whatsapp-seller').getAttribute('href')!)).toContain('Hi, is Spalding TF-1000 ball (₦45,000) on goodStat Marketplace still available?')
+    await userEvent.click(within(detail).getByTestId('marketplace-detail-back'))
+    await waitFor(() => expect(screen.queryByTestId('marketplace-detail')).not.toBeInTheDocument())
+
+    // Bulk detail: stock label + qty in WhatsApp message
+    await userEvent.click(screen.getByRole('button', { name: /^Wristbands bulk pack/ }))
+    detail = await screen.findByTestId('marketplace-detail')
+    expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('Bulk · 200 available')
+    expect(decodeURIComponent(within(detail).getByTestId('whatsapp-seller').getAttribute('href')!)).toContain('Hi, is the Wristbands bulk pack (₦1,500, qty: 200) on goodStat Marketplace still available?')
+
+    // Owner adjusts remaining quantity with - / + and direct edit
+    await openManage(detail)
+    const qtyInput = within(detail).getByLabelText('Quantity left')
+    expect(qtyInput).toHaveValue('200')
+    await userEvent.click(within(detail).getByRole('button', { name: 'Decrease quantity' }))
+    await waitFor(() => expect(within(detail).getByLabelText('Quantity left')).toHaveValue('199'))
+    await userEvent.click(within(detail).getByRole('button', { name: 'Increase quantity' }))
+    await waitFor(() => expect(within(detail).getByLabelText('Quantity left')).toHaveValue('200'))
+    const edit = within(detail).getByLabelText('Quantity left')
+    await userEvent.clear(edit)
+    await userEvent.type(edit, '20')
+    await userEvent.tab()
+    await waitFor(() => expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('Bulk · 20 available'))
+
+    // Reducing to 0 marks sold out
+    const zero = within(detail).getByLabelText('Quantity left')
+    await userEvent.clear(zero)
+    await userEvent.type(zero, '0')
+    await userEvent.tab()
+    await waitFor(() => expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('Sold out'))
+    expect(within(detail).getByTestId('detail-sold-badge')).toBeInTheDocument()
+    let bulk = (await db.marketplace_listings.toArray()).find((l) => l.title.startsWith('Wristbands'))
+    expect(bulk).toMatchObject({ quantity: 0, status: 'sold' })
+
+    // Marking available again restores 1
+    await userEvent.click(within(detail).getByRole('button', { name: 'Mark Available' }))
+    await waitFor(() => expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('1 available'))
+    bulk = (await db.marketplace_listings.toArray()).find((l) => l.title.startsWith('Wristbands'))
+    expect(bulk).toMatchObject({ quantity: 1, status: 'active' })
+  })
+
+  it('treats legacy listings saved without quantity as 1', async () => {
+    const legacy = await createListingLocal({ seller_user_id: 'x', title: 'Old hoop', price_ngn: 3000, category: 'Hoops & Nets', condition: 'good', location: 'Yaba', whatsapp_phone: '0803 123 4567' })
+    await db.marketplace_listings.where('id').equals(legacy.id).modify((row) => { delete (row as { quantity?: number }).quantity })
+    renderMarket()
+    await userEvent.click(await screen.findByRole('button', { name: /^Old hoop/ }))
+    const detail = await screen.findByTestId('marketplace-detail')
+    expect(within(detail).getByTestId('detail-stock')).toHaveTextContent('1 available')
+    expect(screen.queryByTestId('card-bulk')).not.toBeInTheDocument()
+  })
+
   it('validates required fields before posting', async () => {
     renderMarket()
     await screen.findByTestId('marketplace-empty')

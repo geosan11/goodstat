@@ -16,7 +16,7 @@ import type {
 } from '../lib/types'
 import {
   LISTING_DESCRIPTION_MAX, LISTING_LOCATION_MAX, LISTING_TITLE_MAX, MAX_LISTING_PHOTOS,
-  groupForCategory, isCondition,
+  groupForCategory, isCondition, listingQuantity, MAX_LISTING_QUANTITY,
   type MarketplaceGroup, type MarketplaceListing,
 } from '../lib/marketplace'
 import type { MarketplaceCondition } from '../lib/marketplace'
@@ -738,6 +738,7 @@ export interface MarketplaceListingInput {
   location: string
   whatsapp_phone?: string | null
   photos?: string[]
+  quantity?: number
 }
 
 export type MarketplaceListingPatch = Partial<Omit<MarketplaceListingInput, 'seller_user_id'>>
@@ -758,7 +759,12 @@ function cleanListingFields(input: MarketplaceListingPatch, base?: LocalMarketpl
   if (!phone) throw new Error('Add a WhatsApp / phone number so buyers can reach you.')
   const photos = (input.photos ?? base?.photos ?? []).filter((p) => typeof p === 'string' && p.length > 0).slice(0, MAX_LISTING_PHOTOS)
   const description = (input.description !== undefined ? input.description : base?.description)?.trim().slice(0, LISTING_DESCRIPTION_MAX) || null
-  return { title, price_ngn: price, category, group, condition, location, whatsapp_phone: phone.slice(0, 32), photos, description }
+  const rawQty = input.quantity !== undefined ? input.quantity : base ? listingQuantity(base) : 1
+  const quantity = Math.floor(Number(rawQty))
+  if (!Number.isFinite(quantity) || quantity < 0 || quantity > MAX_LISTING_QUANTITY) throw new Error('Enter a whole-number quantity.')
+  // A new active listing needs at least 1 in stock; edits may set 0 (sold out).
+  if (!base && quantity < 1) throw new Error('Quantity must be at least 1.')
+  return { quantity, title, price_ngn: price, category, group, condition, location, whatsapp_phone: phone.slice(0, 32), photos, description }
 }
 
 /** Payload sent to Supabase: local-only flags (sync_status, _dirty) are stripped. */
@@ -813,6 +819,8 @@ export async function updateListingLocal(id: string, patch: MarketplaceListingPa
       ...fields,
       seller_name: patch.seller_name !== undefined ? (patch.seller_name?.trim().slice(0, 60) || null) : row.seller_name,
       seller_avatar_url: patch.seller_avatar_url !== undefined ? (patch.seller_avatar_url?.trim() || null) : row.seller_avatar_url,
+      // Editing stock to 0 marks sold; restocking a sold-out listing makes it available again.
+      status: fields.quantity === 0 ? 'sold' : row.status === 'sold' && listingQuantity(row) === 0 && fields.quantity > 0 ? 'active' : row.status,
       updated_at: nowIso(),
       sync_status: 'pending',
       _dirty: 1,
@@ -833,7 +841,9 @@ export async function toggleListingSoldLocal(id: string, actorId: string, sold?:
     const row = await db.marketplace_listings.get(id)
     if (!row) return
     const nextSold = sold ?? row.status !== 'sold'
-    const next: LocalMarketplaceListing = { ...row, status: nextSold ? 'sold' : 'active', updated_at: nowIso(), sync_status: 'pending', _dirty: 1 }
+    // Marking available again when stock is 0 restores 1 in stock.
+    const quantity = !nextSold && listingQuantity(row) === 0 ? 1 : listingQuantity(row)
+    const next: LocalMarketplaceListing = { ...row, quantity, status: nextSold ? 'sold' : 'active', updated_at: nowIso(), sync_status: 'pending', _dirty: 1 }
     await db.marketplace_listings.put(next)
     await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
     result = next
@@ -863,4 +873,26 @@ export async function deleteListingLocal(id: string, actorId: string): Promise<b
 export async function listMarketplaceListings(): Promise<LocalMarketplaceListing[]> {
   const rows = await db.marketplace_listings.orderBy('created_at').reverse().toArray()
   return rows.filter((r) => !r.deleted_at)
+}
+
+/**
+ * Owner adjusts remaining stock. Reaching 0 marks the listing sold; raising stock above 0
+ * on a sold listing makes it available again. Legacy rows without quantity count as 1.
+ */
+export async function setListingQuantityLocal(id: string, quantity: number, actorId: string): Promise<LocalMarketplaceListing | null> {
+  let result: LocalMarketplaceListing | null = null
+  const q = Math.floor(Number(quantity))
+  if (!Number.isFinite(q) || q < 0 || q > MAX_LISTING_QUANTITY) return null
+  const existing = await db.marketplace_listings.get(id)
+  if (!existing || existing.deleted_at || !(await ownsListing(existing, actorId))) return null
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    const row = await db.marketplace_listings.get(id)
+    if (!row) return
+    const status: LocalMarketplaceListing['status'] = q === 0 ? 'sold' : 'active'
+    const next: LocalMarketplaceListing = { ...row, quantity: q, status, updated_at: nowIso(), sync_status: 'pending', _dirty: 1 }
+    await db.marketplace_listings.put(next)
+    await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
+    result = next
+  })
+  return result
 }

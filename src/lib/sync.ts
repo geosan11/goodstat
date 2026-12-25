@@ -312,7 +312,7 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
         const local = await tbl.get(String(r.id))
         if (local && (local as { _dirty?: number })._dirty) continue
         if (table === 'marketplace_listings') {
-          await tbl.put({ photos: [], status: 'active', deleted_at: null, ...r, sync_status: 'synced', _dirty: 0 } as never)
+          await tbl.put({ photos: [], status: 'active', deleted_at: null, quantity: 1, ...r, sync_status: 'synced', _dirty: 0 } as never)
           continue
         }
         await tbl.put(r as never)

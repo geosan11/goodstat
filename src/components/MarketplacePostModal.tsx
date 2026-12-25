@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   CONDITIONS, MARKETPLACE_CATEGORIES, MAX_LISTING_PHOTOS, LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX, LISTING_LOCATION_MAX,
-  compressListingPhoto, groupForCategory, isUsablePhone, parsePriceInput,
+  BULK_QUANTITY_CHIPS, MAX_LISTING_QUANTITY, compressListingPhoto, groupForCategory, isUsablePhone, listingQuantity, parsePriceInput,
   type MarketplaceCondition, type MarketplaceGroup,
 } from '../lib/marketplace'
 import { createListingLocal, updateListingLocal, type LocalMarketplaceListing } from '../db/dexie'
@@ -26,6 +26,7 @@ export function MarketplacePostModal({
   const editing = Boolean(listing)
   const [title, setTitle] = useState('')
   const [price, setPrice] = useState('')
+  const [quantity, setQuantity] = useState('1')
   const [group, setGroup] = useState<MarketplaceGroup>('basketball')
   const [category, setCategory] = useState('')
   const [condition, setCondition] = useState<MarketplaceCondition>('good')
@@ -43,6 +44,7 @@ export function MarketplacePostModal({
     if (!open) return
     setTitle(listing?.title ?? '')
     setPrice(listing ? String(listing.price_ngn) : '')
+    setQuantity(listing ? String(listingQuantity(listing)) : '1')
     setGroup(listing?.group ?? 'basketball')
     setCategory(listing?.category ?? '')
     setCondition(listing?.condition ?? 'good')
@@ -78,6 +80,9 @@ export function MarketplacePostModal({
     if (!title.trim()) e.title = 'Add a title for your item.'
     const p = parsePriceInput(price)
     if (!Number.isFinite(p) || p <= 0) e.price = 'Enter a price above ₦0.'
+    const q = Number(quantity)
+    if (!quantity.trim() || !Number.isInteger(q) || q < 0 || q > MAX_LISTING_QUANTITY) e.quantity = 'Enter a whole-number quantity.'
+    else if (!editing && q < 1) e.quantity = 'Quantity must be at least 1.'
     if (!category || groupForCategory(category) !== group) e.category = 'Pick a category.'
     if (!location.trim()) e.location = 'Add a location or court.'
     if (!phone.trim()) e.phone = 'Add a WhatsApp / phone number.'
@@ -93,7 +98,7 @@ export function MarketplacePostModal({
     setBusy(true)
     try {
       const fields = {
-        title, price_ngn: parsePriceInput(price), category, group, condition, location,
+        title, price_ngn: parsePriceInput(price), quantity: Number(quantity), category, group, condition, location,
         whatsapp_phone: phone, description, photos,
         seller_name: seller.name, seller_avatar_url: seller.avatarUrl,
       }
@@ -162,10 +167,29 @@ export function MarketplacePostModal({
           </div>
 
           <div>
-            <label className={label} htmlFor="mk-price">Price (₦)</label>
-            <input id="mk-price" className={field} inputMode="numeric" placeholder="e.g. 45,000" value={price}
-              onChange={(e) => setPrice(e.target.value)} aria-invalid={Boolean(errors.price)} />
+            <div className="grid grid-cols-[1.5fr_1fr] gap-2.5">
+              <div className="min-w-0">
+                <label className={label} htmlFor="mk-price">Price (₦)</label>
+                <input id="mk-price" className={field} inputMode="numeric" placeholder="e.g. 45,000" value={price}
+                  onChange={(e) => setPrice(e.target.value)} aria-invalid={Boolean(errors.price)} />
+              </div>
+              <div className="min-w-0">
+                <label className={label} htmlFor="mk-qty">Quantity</label>
+                <input id="mk-qty" className={field} inputMode="numeric" placeholder="1" value={quantity}
+                  onChange={(e) => setQuantity(e.target.value.replace(/[^\d]/g, ''))} aria-invalid={Boolean(errors.quantity)} />
+              </div>
+            </div>
             {err('price')}
+            {err('quantity')}
+            <div className="no-scrollbar mt-1.5 flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Quick quantity" data-testid="quantity-chips">
+              {BULK_QUANTITY_CHIPS.map((q) => (
+                <button key={q} type="button" aria-pressed={Number(quantity) === q} onClick={() => setQuantity(String(q))}
+                  className={'min-h-7 shrink-0 rounded-full border px-2.5 text-[11px] font-bold ' + (Number(quantity) === q ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                  {q}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-[10px] text-muted">1 for a single item, or enter bulk qty (e.g. 20, 100, 200)</p>
           </div>
 
           <div>

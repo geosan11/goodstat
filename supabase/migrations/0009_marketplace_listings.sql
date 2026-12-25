@@ -23,6 +23,7 @@ create table if not exists public.marketplace_listings (
   whatsapp_phone text check (whatsapp_phone is null or char_length(whatsapp_phone) <= 32),
   photos text[] not null default '{}' check (coalesce(array_length(photos, 1), 0) <= 4),
   status text not null default 'active' check (status in ('active', 'sold')),
+  quantity integer not null default 1 check (quantity >= 0),
   deleted_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -68,3 +69,8 @@ revoke all on public.marketplace_listings from anon, public;
 revoke all on public.marketplace_listings from authenticated;
 grant select, insert, update, delete on public.marketplace_listings to authenticated;
 grant all on public.marketplace_listings to service_role;
+
+-- Stock / bulk quantity (1 = single item). Safe if the table was created before this column existed.
+alter table public.marketplace_listings add column if not exists quantity integer not null default 1;
+alter table public.marketplace_listings drop constraint if exists marketplace_listings_quantity_check;
+alter table public.marketplace_listings add constraint marketplace_listings_quantity_check check (quantity >= 0);

@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 import { BackButton } from './BackButton'
 import { PlayerAvatar } from './PlayerAvatar'
 import {
-  buildTelUrl, buildWhatsAppUrl, conditionLabel, formatPriceNgn, groupLabel, isUsablePhone, timeAgo,
+  buildTelUrl, buildWhatsAppUrl, conditionLabel, formatPriceNgn, groupLabel, isSoldOut, isUsablePhone, listingQuantity, stockLabel, timeAgo,
 } from '../lib/marketplace'
-import { deleteListingLocal, toggleListingSoldLocal, type LocalMarketplaceListing } from '../db/dexie'
+import { deleteListingLocal, setListingQuantityLocal, toggleListingSoldLocal, type LocalMarketplaceListing } from '../db/dexie'
 import { CategoryPlaceholder } from './MarketplacePlaceholder'
 
 const WhatsAppIcon = () => (
@@ -52,7 +52,8 @@ export function MarketplaceDetailSheet({
 
   if (!listing) return null
   const photos = listing.photos ?? []
-  const sold = listing.status === 'sold'
+  const qty = listingQuantity(listing)
+  const sold = isSoldOut(listing)
   const phone = listing.whatsapp_phone
   const hasPhone = isUsablePhone(phone)
   const actor = viewerId ?? listing.seller_user_id
@@ -61,6 +62,12 @@ export function MarketplaceDetailSheet({
     if (!listing || busy) return
     setBusy(true)
     try { await toggleListingSoldLocal(listing.id, actor) } finally { setBusy(false) }
+  }
+
+  async function changeQuantity(next: number) {
+    if (!listing || busy) return
+    setBusy(true)
+    try { await setListingQuantityLocal(listing.id, next, actor) } finally { setBusy(false) }
   }
 
   async function remove() {
@@ -116,6 +123,7 @@ export function MarketplaceDetailSheet({
             <span className={pill + ' bg-brand-soft text-brand'}>{groupLabel(listing.group)}</span>
             <span className={pill + ' bg-surface-2 text-fg'}>{listing.category}</span>
             <span className={pill + ' bg-surface-2 text-fg'}>{conditionLabel(listing.condition)}</span>
+            <span className={pill + ' ' + (sold ? 'bg-fg text-bg' : 'bg-brand-soft text-brand')} data-testid="detail-stock">{stockLabel(listing)}</span>
           </div>
           <p className="flex items-center gap-1.5 text-xs text-muted"><PinIcon /><span className="min-w-0 break-words">{listing.location}</span></p>
           <div className="flex items-center gap-2.5 border-t border-line pt-2.5">
@@ -134,7 +142,7 @@ export function MarketplaceDetailSheet({
           <div className="mt-3 grid grid-cols-[1.4fr_1fr] gap-2" data-testid="detail-contact">
             {hasPhone ? (
               <>
-                <a href={buildWhatsAppUrl(phone!, listing.title, listing.price_ngn)} target="_blank" rel="noopener noreferrer"
+                <a href={buildWhatsAppUrl(phone!, listing.title, listing.price_ngn, qty)} target="_blank" rel="noopener noreferrer"
                   data-testid="whatsapp-seller"
                   className="flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-[#25D366] px-3 text-sm font-black text-[#062b14] shadow-sm">
                   <WhatsAppIcon /><span className="truncate">WhatsApp Seller</span>
@@ -173,6 +181,32 @@ export function MarketplaceDetailSheet({
                 {hasPhone && (
                   <p className="text-[11px] text-muted">Buyers reach you on WhatsApp or by phone at {phone}.</p>
                 )}
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2" data-testid="detail-quantity-editor">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-bold text-muted">Quantity left</p>
+                    <p className="text-[10px] text-muted">0 marks it sold out</p>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button type="button" aria-label="Decrease quantity" disabled={busy || qty <= 0} onClick={() => void changeQuantity(qty - 1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-base font-black disabled:opacity-40">−</button>
+                    <input
+                      aria-label="Quantity left"
+                      inputMode="numeric"
+                      key={qty}
+                      defaultValue={qty}
+                      onBlur={(e) => {
+                        const v = e.target.value.replace(/[^\d]/g, '')
+                        const n = v === '' ? qty : Number(v)
+                        if (n !== qty) void changeQuantity(n)
+                        else e.target.value = String(qty)
+                      }}
+                      onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
+                      className="h-9 w-14 rounded-lg border border-line bg-surface-2 text-center text-sm font-bold text-fg"
+                    />
+                    <button type="button" aria-label="Increase quantity" disabled={busy} onClick={() => void changeQuantity(qty + 1)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-base font-black disabled:opacity-40">+</button>
+                  </div>
+                </div>
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" className="btn min-h-10 px-3 py-2 text-xs" disabled={busy} onClick={() => void toggleSold()}>
                     {sold ? 'Mark Available' : 'Mark as Sold'}

@@ -25,6 +25,8 @@ export interface MarketplaceListing {
   /** Up to 4 compressed JPEG data URLs (or image URLs). */
   photos: string[]
   status: MarketplaceStatus
+  /** Stock available: 1 for a single item, or bulk (e.g. 20, 100, 200). Legacy rows without it count as 1. */
+  quantity?: number
   created_at: string
   updated_at: string
   deleted_at: string | null
@@ -129,12 +131,35 @@ export function isUsablePhone(phone: string | null | undefined): boolean {
   return n.length >= 7 && n.length <= 15
 }
 
-export function whatsAppMessage(title: string, price: number): string {
+/** Stock for a listing; legacy listings saved before quantity existed count as 1. */
+export function listingQuantity(l: { quantity?: number | null }): number {
+  const q = l.quantity
+  if (q === undefined || q === null || !Number.isFinite(Number(q))) return 1
+  return Math.max(0, Math.floor(Number(q)))
+}
+
+export function isSoldOut(l: { quantity?: number | null; status: MarketplaceStatus }): boolean {
+  return l.status === 'sold' || listingQuantity(l) === 0
+}
+
+/** Detail sheet stock label. */
+export function stockLabel(l: { quantity?: number | null; status: MarketplaceStatus }): string {
+  if (isSoldOut(l)) return 'Sold out'
+  const q = listingQuantity(l)
+  return q > 1 ? 'Bulk · ' + q.toLocaleString('en-US') + ' available' : '1 available'
+}
+
+export const BULK_QUANTITY_CHIPS = [1, 10, 20, 50, 100, 200] as const
+export const MAX_LISTING_QUANTITY = 100000
+
+export function whatsAppMessage(title: string, price: number, quantity?: number | null): string {
+  const q = listingQuantity({ quantity })
+  if (q > 1) return 'Hi, is the ' + title.trim() + ' (' + formatPriceNgn(price) + ', qty: ' + q + ') on goodStat Marketplace still available?'
   return 'Hi, is ' + title.trim() + ' (' + formatPriceNgn(price) + ') on goodStat Marketplace still available?'
 }
 
-export function buildWhatsAppUrl(phone: string, title: string, price: number): string {
-  return 'https://wa.me/' + normalizePhone(phone) + '?text=' + encodeURIComponent(whatsAppMessage(title, price))
+export function buildWhatsAppUrl(phone: string, title: string, price: number, quantity?: number | null): string {
+  return 'https://wa.me/' + normalizePhone(phone) + '?text=' + encodeURIComponent(whatsAppMessage(title, price, quantity))
 }
 
 export function buildTelUrl(phone: string): string {

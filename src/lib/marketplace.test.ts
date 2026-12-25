@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildTelUrl, buildWhatsAppUrl, filterListings, formatPriceNgn, groupForCategory, normalizePhone, parsePriceInput,
-  whatsAppMessage, type MarketplaceListing,
+  whatsAppMessage, listingQuantity, stockLabel, type MarketplaceListing,
 } from './marketplace'
 
 describe('marketplace helpers', () => {
@@ -29,6 +29,22 @@ describe('marketplace helpers', () => {
     expect(whatsAppMessage(' Spalding ball ', 45000)).toBe('Hi, is Spalding ball (₦45,000) on goodStat Marketplace still available?')
     expect(buildTelUrl('0803 123 4567')).toBe('tel:+2348031234567')
     expect(buildTelUrl('+44 7700 900123')).toBe('tel:+447700900123')
+  })
+
+  it('mentions quantity in WhatsApp messages only for bulk listings', () => {
+    const bulk = buildWhatsAppUrl('0803 123 4567', 'Spalding ball', 45000, 200)
+    expect(decodeURIComponent(bulk.split('?text=')[1]!)).toBe('Hi, is the Spalding ball (₦45,000, qty: 200) on goodStat Marketplace still available?')
+    expect(whatsAppMessage('Spalding ball', 45000, 1)).toBe('Hi, is Spalding ball (₦45,000) on goodStat Marketplace still available?')
+    expect(whatsAppMessage('Spalding ball', 45000, undefined)).toBe('Hi, is Spalding ball (₦45,000) on goodStat Marketplace still available?')
+  })
+
+  it('treats legacy listings without quantity as 1 and labels stock', () => {
+    expect(listingQuantity({})).toBe(1)
+    expect(listingQuantity({ quantity: 200 })).toBe(200)
+    expect(stockLabel({ status: 'active' })).toBe('1 available')
+    expect(stockLabel({ status: 'active', quantity: 200 })).toBe('Bulk · 200 available')
+    expect(stockLabel({ status: 'sold', quantity: 5 })).toBe('Sold out')
+    expect(stockLabel({ status: 'active', quantity: 0 })).toBe('Sold out')
   })
 
   it('maps categories to basketball or gym only', () => {

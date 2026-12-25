@@ -6,7 +6,7 @@ import { MarketplacePostModal, type MarketplaceSeller } from '../components/Mark
 import { MarketplaceDetailSheet } from '../components/MarketplaceDetailSheet'
 import { CategoryPlaceholder } from '../components/MarketplacePlaceholder'
 import {
-  MARKETPLACE_CATEGORIES, filterListings, formatPriceNgn,
+  MARKETPLACE_CATEGORIES, filterListings, formatPriceNgn, listingQuantity,
   type MarketplaceGroup, type MarketplaceSort,
 } from '../lib/marketplace'
 
@@ -55,6 +55,11 @@ function ListingCard({ listing, onOpen }: { listing: LocalMarketplaceListing; on
           : <CategoryPlaceholder category={listing.category} group={listing.group} />}
         {sold && (
           <span className="absolute left-2 top-2 rounded-full bg-black/80 px-2 py-0.5 text-[10px] font-black uppercase tracking-wider text-white" data-testid="card-sold">Sold</span>
+        )}
+        {!sold && listingQuantity(listing) > 1 && (
+          <span className="absolute right-2 top-2 rounded-full bg-surface/90 px-2 py-0.5 text-[10px] font-bold text-brand shadow-sm backdrop-blur-sm" data-testid="card-bulk">
+            Bulk · {listingQuantity(listing).toLocaleString('en-US')}
+          </span>
         )}
       </div>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5 px-2.5 pb-2.5 pt-2">
