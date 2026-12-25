@@ -43,7 +43,17 @@ export function CompetitionMapPanel({
   viewerOverride,
   defaultOpen,
 }: CompetitionMapPanelProps) {
-  const [open, setOpen] = useState<boolean>(defaultOpen ?? (game.status === 'scheduled' || Boolean(game.is_competition)))
+  // Progressive disclosure: expanded while scheduled (arrival tracking is most active),
+  // collapsed to a compact 1-row summary once the game is live or final.
+  const autoOpen = game.status === 'scheduled'
+  const [open, setOpen] = useState<boolean>(defaultOpen ?? autoOpen)
+  // Reset to the status default when the game moves scheduled -> live -> completed
+  // (adjusting state during render, no effect needed).
+  const [statusSeen, setStatusSeen] = useState(game.status)
+  if (statusSeen !== game.status) {
+    setStatusSeen(game.status)
+    if (defaultOpen === undefined) setOpen(game.status === 'scheduled')
+  }
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<CompetitionLocationDraft>(() => ({
     is_competition: Boolean(game.is_competition),
@@ -283,7 +293,28 @@ export function CompetitionMapPanel({
           : 'gs-eta-pill'
 
   return (
-    <section className="card space-y-3" data-testid="competition-map-panel">
+    <section className={'card ' + (open ? 'space-y-3' : '!py-2')} data-testid="competition-map-panel" data-collapsed={open ? 'false' : 'true'}>
+      {!open ? (
+        /* Compact 1-row summary while collapsed: court name + arrived/en-route counts + chevron */
+        <button
+          type="button"
+          aria-expanded={false}
+          aria-label="Show Court Map & ETA"
+          onClick={() => setOpen(true)}
+          data-testid="map-summary-bar"
+          className="flex min-h-10 w-full items-center gap-2 text-left"
+        >
+          <span className="shrink-0 text-[10px] font-black uppercase tracking-[0.08em] text-muted">Map &amp; ETA</span>
+          <span className="min-w-0 flex-1 truncate text-xs font-bold text-fg">
+            {game.venue_name?.trim() || game.court_name?.trim() || 'Court location'}
+          </span>
+          <span className="shrink-0 whitespace-nowrap text-[11px] font-bold text-muted" data-testid="checkin-summary-counts">
+            {arrivedCount} arrived · {enRouteCount} en route
+          </span>
+          <span aria-hidden className="shrink-0 text-sm font-black text-[#6E0D25] dark:text-[#f2a3b5]">▾</span>
+        </button>
+      ) : (
+      <>
       {/* Compact header + progressive disclosure toggle */}
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
@@ -319,14 +350,14 @@ export function CompetitionMapPanel({
           <button
             type="button"
             aria-expanded={open}
-            onClick={() => setOpen((v) => !v)}
+            aria-label="Hide Court Map & ETA"
+            onClick={() => setOpen(false)}
             className="btn-ghost min-h-8 px-2.5 text-[11px] font-bold"
           >
-            {open ? 'Hide' : 'Show'}
+            Hide <span aria-hidden>▴</span>
           </button>
         </div>
       </div>
-
       {/* Role-scoped privacy badge */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
         <span
@@ -501,6 +532,8 @@ export function CompetitionMapPanel({
             )}
           </div>
         </div>
+      )}
+      </>
       )}
     </section>
   )

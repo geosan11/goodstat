@@ -90,6 +90,8 @@ export function GameLogPage() {
   const [newPlayerJersey, setNewPlayerJersey] = useState('') // game-day position 1–5, stored in jersey_number
   const [subMsg, setSubMsg] = useState<string | null>(null)
   const [lateOpen, setLateOpen] = useState(false)
+  const [quickAddOpen, setQuickAddOpen] = useState(false)
+  const [moreDetailsOpen, setMoreDetailsOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
   const [correctMsg, setCorrectMsg] = useState<string | null>(null)
@@ -690,12 +692,16 @@ export function GameLogPage() {
         />
       )}
 
-      {/* Player selector & quick-add */}
-      {!isSpectator && (
-      <div className="card space-y-3">
+      {/* Player selector & quick-add: tucked behind + Add player (progressive disclosure) */}
+      {!isSpectator && (quickAddOpen || game.status === 'completed') && (
+      <div id="quick-add-card" className="card space-y-3" data-testid="quick-add-card">
         <div className="flex items-center justify-between">
           <h2 className="eyebrow">{players.length > 0 ? 'Players' : 'Add players to start logging'}</h2>
-          <span className="text-xs text-muted">{players.length} on court</span>
+          <span className="flex items-center gap-2">
+            <span className="text-xs text-muted">{players.length} on court</span>
+            {game.status !== 'completed' && <button type="button" onClick={() => setQuickAddOpen(false)} aria-label="Close quick-add"
+              className="flex h-8 w-8 items-center justify-center rounded-full border border-line text-sm font-black">×</button>}
+          </span>
         </div>
 
         <form onSubmit={(e) => void handleAddPlayer(e)} className="grid grid-cols-12 gap-2.5">
@@ -755,6 +761,24 @@ export function GameLogPage() {
         )}
       />
 
+      {/* Progressive disclosure: secondary blocks grouped under one collapsed toggle */}
+      <button
+        type="button"
+        onClick={() => setMoreDetailsOpen((v) => !v)}
+        aria-expanded={moreDetailsOpen}
+        aria-controls="more-game-details"
+        data-testid="more-game-details-toggle"
+        className="card flex min-h-11 w-full items-center justify-between gap-3 !py-2.5 text-left"
+      >
+        <span className="text-xs font-black uppercase tracking-wide text-muted">More game details</span>
+        <span className="flex items-center gap-2 text-[11px] font-bold text-muted">
+          <span className="truncate">Time per period{corrections.length > 0 ? ' · corrections' : ''}{recent.length > 0 ? ' · recent taps' : ''}</span>
+          <span aria-hidden className="text-sm font-black text-[#6E0D25] dark:text-[#f2a3b5]">{moreDetailsOpen ? '▴' : '▾'}</span>
+        </span>
+      </button>
+
+      {moreDetailsOpen && (
+      <div id="more-game-details" className="space-y-3.5" data-testid="more-game-details">
       {/* Recorded time per period (accountability in both period modes) */}
       <div className="card space-y-3" data-testid="period-durations">
         <h2 className="eyebrow">Time per period</h2>
@@ -820,6 +844,9 @@ export function GameLogPage() {
           </ul>
         </div>
       )}
+      </div>
+      )}
+
       <AddLatecomerSheet
         open={lateOpen && !isSpectator && game.status !== 'completed'}
         gameId={game.id}

@@ -97,6 +97,9 @@ describe('Quick-Log mini court + slide-up player sheet', () => {
     await user.click(within(sheet).getByRole('button', { name: 'Remove one 2PT from Bola' }))
     await waitFor(() => expect(within(sheet).getByTestId('sheet-pts')).toHaveTextContent('0'))
     expect(within(sheet).getByTestId('sheet-ast')).toHaveTextContent('1')
+    // Corrections audit trail lives under the collapsed "More game details" section
+    expect(screen.queryByTestId('audit-trail')).not.toBeInTheDocument()
+    await user.click(screen.getByTestId('more-game-details-toggle'))
     expect(await screen.findByTestId('audit-trail')).toHaveTextContent('−2PT · Bola')
   })
 

@@ -27,9 +27,12 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
 
     expect(await screen.findByText('Court 1 Run')).toBeInTheDocument()
 
-    // Quick-add a local pickup player
-    await userEvent.type(screen.getByLabelText('Quick-add player name'), 'George')
-    await userEvent.click(screen.getByRole('button', { name: '+ Add player to game' }))
+    // Quick-add a local pickup player via the single + Add player entry point
+    expect(screen.queryByLabelText('Quick-add player name')).not.toBeInTheDocument()
+    await userEvent.click(await screen.findByTestId('add-latecomer'))
+    const addSheet = await screen.findByTestId('latecomer-sheet')
+    await userEvent.type(within(addSheet).getByLabelText('Late player name'), 'George')
+    await userEvent.click(within(addSheet).getByRole('button', { name: /^Add to / }))
     expect(await screen.findByRole('button', { name: /^George/ })).toBeInTheDocument()
 
     // Stat buttons live in the slide-up player sheet: tap the player on the court first
