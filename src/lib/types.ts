@@ -198,7 +198,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts' | 'events' | 'event_registrations' | 'event_organizers' | 'event_checklist_items'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts' | 'events' | 'event_registrations' | 'event_organizers' | 'event_checklist_items' | 'stat_claims'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -376,6 +376,49 @@ export interface EventChecklistItem {
   completed: boolean
   sort_order: number
   deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface StatClaimSnapshot {
+  pts: number
+  reb: number
+  ast: number
+  stl: number
+  blk: number
+  tov: number
+  pf: number
+  fgm: number
+  fga: number
+  tpm: number
+  tpa: number
+  ftm: number
+  fta: number
+  side: Side
+  home_score: number
+  away_score: number
+  home_label: string
+  away_label: string
+  position: string | null
+  jersey_number: number | null
+  is_mvp?: boolean
+}
+
+/** Bench Statman "Claim Your Stats" token & snapshot (migration 0015). */
+export interface StatClaim {
+  id: string
+  token: string
+  game_id: string
+  player_id: string
+  player_name: string
+  court_name: string | null
+  game_title: string | null
+  game_date: string
+  stats_snapshot: StatClaimSnapshot
+  created_by: string
+  claimed_by_user_id: string | null
+  claimed_player_id: string | null
+  claimed_at: string | null
   created_at: string
   updated_at: string
 }

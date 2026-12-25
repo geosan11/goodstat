@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
 import { BackButton } from '../components/BackButton'
 import { FollowButton } from '../components/FollowButton'
+import { ShareCardSheet } from '../components/ShareCardSheet'
 import { computePlayerProfileStats, type PlayerProfileStats } from '../lib/playerProfileStats'
 
 type Tab = 'matches' | 'career' | 'courts'
@@ -252,6 +253,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const members = useLiveQuery(() => db.team_members.toArray(), [])
 
   const [tab, setTab] = useState<Tab>('matches')
+  const [shareOpen, setShareOpen] = useState(false)
 
   let routeKey = params.playerId
   if (routeKey) { try { routeKey = decodeURIComponent(routeKey) } catch { /* already decoded / literal % */ } }
@@ -291,6 +293,14 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const meterFraction = meterIsRating ? c.avgRating! / 10 : c.winPct
   const meterValue = meterIsRating ? fmt1(c.avgRating!) : pctLabel(c.winPct)
 
+  const latestMatch = data.matches[0] ?? null
+  const latestGameObj = latestMatch ? games!.find((g) => g.id === latestMatch.gameId) ?? null : null
+  const latestGamePlayers = latestGameObj ? players!.filter((p) => p.game_id === latestGameObj.id) : []
+  const latestGameEvents = latestGameObj ? events!.filter((e) => e.game_id === latestGameObj.id) : []
+  const latestGamePlayer = latestGamePlayers.find(
+    (p) => (h.userId && p.user_id === h.userId) || (p.guest_name?.trim().toLowerCase() === h.displayName.trim().toLowerCase()),
+  ) ?? latestGamePlayers[0] ?? null
+
   return (
     <div className="space-y-5" data-testid="player-stats-page">
       <div className="flex">
@@ -321,8 +331,18 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
           </div>
 
           {/* Name + action pill right beside the name */}
-          <div className="mt-4 flex items-center justify-between gap-3">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
             <h1 className="page-title min-w-0 flex-1 truncate text-fg">{h.displayName}</h1>
+            {latestGameObj && latestGamePlayer && (
+              <button
+                type="button"
+                onClick={() => setShareOpen(true)}
+                data-testid="player-share-card-btn"
+                className="inline-flex min-h-10 shrink-0 items-center rounded-full bg-brand-fill px-3.5 py-2 text-xs font-black text-white shadow-sm hover:opacity-95"
+              >
+                Share Card
+              </button>
+            )}
             {!isSelf && key && (
               <FollowButton compact targetType="player" targetId={key} label={h.displayName} />
             )}
@@ -407,6 +427,21 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
         <CareerTab data={data} />
       ) : (
         <CourtsTab data={data} />
+      )}
+      {latestGameObj && latestGamePlayer && (
+        <ShareCardSheet
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
+          game={latestGameObj}
+          players={latestGamePlayers}
+          events={latestGameEvents}
+          homeLabel={latestGameObj.home_label?.trim() || 'Home'}
+          awayLabel={latestGameObj.away_label?.trim() || 'Away'}
+          profiles={profiles}
+          initialVariant="player"
+          initialPlayerId={latestGamePlayer.id}
+          currentUserId={selfId}
+        />
       )}
     </div>
   )

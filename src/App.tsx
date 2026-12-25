@@ -15,6 +15,7 @@ import { StandingsPage } from './pages/StandingsPage'
 import { PlayerStatsPage } from './pages/PlayerStatsPage'
 import { EventsPage } from './pages/EventsPage'
 import { EventDetailPage } from './pages/EventDetailPage'
+import { ClaimStatsPage } from './pages/ClaimStatsPage'
 import { installSyncTriggers, syncNow } from './lib/sync'
 import { installGlobalErrorHandlers } from './lib/errorTracker'
 
@@ -50,6 +51,7 @@ export default function App() {
               <Route path="events/:eventId" element={<EventDetailPage />} />
               <Route path="profile" element={<ProfilePage />} />
               <Route path="auth" element={<AuthPage />} />
+              <Route path="claim/:token" element={<ClaimStatsPage />} />
               <Route path="privacy" element={<PrivacyPage />} />
               <Route path="*" element={<Navigate to="/" replace />} />
             </Route>

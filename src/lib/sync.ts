@@ -23,8 +23,8 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
-export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items']
-export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items']
+export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims']
+export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims']
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
@@ -106,7 +106,7 @@ export function supabaseRemote(): Remote | null {
  * and are retried on the next normal sync trigger, and the sync status is not
  * marked as failed. No polling.
  */
-const OPTIONAL_TABLES: ReadonlySet<SyncTable> = new Set<SyncTable>(['marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items'])
+const OPTIONAL_TABLES: ReadonlySet<SyncTable> = new Set<SyncTable>(['marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims'])
 
 export function isMissingTableError(reason: string): boolean {
   const m = reason.toLowerCase()
@@ -269,7 +269,8 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
               : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId }))
               : table === 'marketplace_listings' && pushUserId ? rows.map((r) => ({ ...r, seller_user_id: pushUserId }))
               : table === 'user_follows' && pushUserId ? rows.map((r) => ({ ...r, follower_user_id: pushUserId }))
-              : table === 'competition_alerts' && pushUserId ? rows.map((r) => ({ ...r, organizer_user_id: pushUserId })) : rows, conflictKey(table))
+              : table === 'competition_alerts' && pushUserId ? rows.map((r) => ({ ...r, organizer_user_id: pushUserId }))
+              : table === 'stat_claims' && pushUserId ? rows.map((r) => ({ ...r, created_by: pushUserId })) : rows, conflictKey(table))
           } else if (op === 'void') {
             const clientIds = batch.map((b) => String(b.payload.client_id))
             if (remote.voidEvents) await remote.voidEvents(clientIds, batch.map((b) => b.payload))
@@ -357,6 +358,7 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'event_registrations': await db.event_registrations.update(it.record_id, { _dirty: 0 }); break
       case 'event_organizers': await db.event_organizers.update(it.record_id, { _dirty: 0 }); break
       case 'event_checklist_items': await db.event_checklist_items.update(it.record_id, { _dirty: 0 }); break
+      case 'stat_claims': await db.stat_claims.update(it.record_id, { _dirty: 0 }); break
     }
   }
 }

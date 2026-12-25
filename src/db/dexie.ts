@@ -12,7 +12,7 @@ import {
 import type {
   AnalyticsEventEntry, CheckinStatus, CompetitionAlert, CompetitionCheckin, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
   FeedPost, FollowTargetType,
-  LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
+  LocalFlags, Profile, StatClaim, StatClaimSnapshot, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
 import {
   LISTING_DESCRIPTION_MAX, LISTING_LOCATION_MAX, LISTING_TITLE_MAX, MAX_LISTING_PHOTOS,
@@ -60,6 +60,7 @@ export type LocalEvent = GoodstatEvent & LocalFlags
 export type LocalEventRegistration = EventRegistration & LocalFlags
 export type LocalEventOrganizer = EventOrganizer & LocalFlags
 export type LocalEventChecklistItem = EventChecklistItem & LocalFlags
+export type LocalStatClaim = StatClaim & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -86,6 +87,7 @@ export class GoodstatDB extends Dexie {
   event_organizers!: EntityTable<LocalEventOrganizer, 'id'>
   event_checklist_items!: EntityTable<LocalEventChecklistItem, 'id'>
   feed_video_blobs!: EntityTable<FeedVideoBlob, 'post_id'>
+  stat_claims!: EntityTable<LocalStatClaim, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -157,6 +159,10 @@ export class GoodstatDB extends Dexie {
     // feed_posts rows stay small and sync payloads never carry the video bytes.
     this.version(11).stores({
       feed_video_blobs: 'post_id, uploaded, created_at',
+    })
+    // Bench Statman "Claim Your Stats" tokens & snapshots (migration 0015).
+    this.version(12).stores({
+      stat_claims: 'id, &token, game_id, player_id, created_by, claimed_by_user_id, updated_at, _dirty',
     })
   }
 }
@@ -1596,6 +1602,93 @@ export async function addChecklistItemLocal(input: {
     await db.event_checklist_items.put(row)
     await enqueue('event_checklist_items', 'upsert', row.id, stripLocal(row))
     saved = row
+  })
+  return saved
+}
+
+export async function saveStatClaimLocal(input: {
+  token: string
+  game_id: string
+  player_id: string
+  player_name: string
+  court_name: string | null
+  game_title: string | null
+  game_date: string
+  stats_snapshot: StatClaimSnapshot
+  created_by: string
+}): Promise<LocalStatClaim> {
+  const ts = nowIso()
+  let saved!: LocalStatClaim
+  await db.transaction('rw', db.stat_claims, db.sync_queue, async () => {
+    const existing = await db.stat_claims
+      .where('game_id').equals(input.game_id)
+      .filter((c) => c.player_id === input.player_id && c.claimed_by_user_id === null)
+      .first()
+    if (existing) {
+      const next: LocalStatClaim = {
+        ...existing,
+        player_name: input.player_name.trim() || existing.player_name,
+        court_name: input.court_name,
+        game_title: input.game_title,
+        game_date: input.game_date,
+        stats_snapshot: input.stats_snapshot,
+        updated_at: ts,
+        _dirty: 1,
+      }
+      await db.stat_claims.put(next)
+      await enqueue('stat_claims', 'upsert', next.id, stripLocal(next))
+      saved = next
+      return
+    }
+    const row: LocalStatClaim = {
+      id: newId(),
+      token: input.token,
+      game_id: input.game_id,
+      player_id: input.player_id,
+      player_name: input.player_name.trim() || 'Player',
+      court_name: input.court_name,
+      game_title: input.game_title,
+      game_date: input.game_date,
+      stats_snapshot: input.stats_snapshot,
+      created_by: input.created_by,
+      claimed_by_user_id: null,
+      claimed_player_id: null,
+      claimed_at: null,
+      created_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.stat_claims.put(row)
+    await enqueue('stat_claims', 'upsert', row.id, stripLocal(row))
+    saved = row
+  })
+  return saved
+}
+
+export async function getStatClaimByTokenLocal(token: string): Promise<LocalStatClaim | undefined> {
+  return db.stat_claims.where('token').equals(token).first()
+}
+
+export async function markStatClaimClaimedLocal(
+  claim: StatClaim,
+  claimedByUserId: string,
+  claimedPlayerId: string,
+): Promise<LocalStatClaim> {
+  const ts = nowIso()
+  let saved!: LocalStatClaim
+  await db.transaction('rw', db.stat_claims, async () => {
+    const existing = await db.stat_claims.where('token').equals(claim.token).first()
+    const base = existing ?? { ...claim, _dirty: 0 as const }
+    const next: LocalStatClaim = {
+      ...base,
+      claimed_by_user_id: claimedByUserId,
+      claimed_player_id: claimedPlayerId,
+      claimed_at: ts,
+      updated_at: ts,
+      _dirty: 0,
+    }
+    await db.stat_claims.put(next)
+    saved = next
   })
   return saved
 }

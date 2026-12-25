@@ -975,5 +975,86 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
 }
 
 
+
+// 0015: Stat Claims (Bench Statman "Claim Your Stats" loop)
+{
+  const sql15 = readFileSync('supabase/migrations/0015_stat_claims.sql', 'utf8')
+  await db.exec(sql15)
+  await db.exec(sql15)
+  await db.exec('grant all on all tables in schema public to service_role')
+  ok(true, 'migration 0015 applies twice (idempotent)')
+  const gRes = await as('authenticated', ids.owner, () =>
+    db.query("insert into public.games (created_by, title, court_name, status, home_score, away_score) values ($1, 'Rowe Park Run', 'Rowe Park Sports Centre, Yaba', 'completed', 21, 18) returning id", [ids.owner])
+  )
+  ok(!gRes.error, 'owner creates completed game for stat claim ' + (gRes.error || ''))
+  const claimGameId = rows(gRes)[0]?.id
+
+  const gpRes = await as('authenticated', ids.owner, () =>
+    db.query("insert into public.game_players (game_id, guest_name, side, jersey_number) values ($1, 'Tunde', 'home', 1) returning id", [claimGameId])
+  )
+  ok(!gpRes.error, 'owner adds guest player for stat claim ' + (gpRes.error || ''))
+  const claimPlayerId = rows(gpRes)[0]?.id
+
+  const token = 'claim_token_rowe_park_001'
+  const ins = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.stat_claims (token, game_id, player_id, player_name, court_name, game_title, stats_snapshot, created_by) values ($1, $2, $3, 'Tunde', 'Rowe Park Sports Centre, Yaba', 'Rowe Park Run', $4::jsonb, $5) returning id",
+      [token, claimGameId, claimPlayerId, JSON.stringify({ pts: 18, reb: 6, ast: 4, side: 'home', home_score: 21, away_score: 18 }), ids.owner]
+    )
+  )
+  ok(!ins.error, 'statman creates stat claim ' + (ins.error || ''))
+
+  // Forged creator is blocked
+  const forged = await as('authenticated', ids.alice, () =>
+    db.query(
+      "insert into public.stat_claims (token, game_id, player_id, player_name, created_by) values ('forged_token_123456', $1, $2, 'Tunde', $3)",
+      [claimGameId, claimPlayerId, ids.owner]
+    )
+  )
+  ok(!!forged.error, 'cannot create stat claim as another user')
+
+  // Anon cannot read table directly, and has zero grants
+  const anonDirect = await as('anon', null, () => db.query('select * from public.stat_claims'))
+  ok(!!anonDirect.error || rows(anonDirect).length === 0, 'anon cannot query stat_claims table directly')
+  const anonGrant = await db.query("select count(*)::int n from information_schema.role_table_grants where table_schema = 'public' and table_name = 'stat_claims' and grantee = 'anon'")
+  ok(anonGrant.rows[0].n === 0, 'anon has zero grants on public.stat_claims')
+
+  // Other authenticated user cannot enumerate stat_claims table
+  const bobEnum = await as('authenticated', ids.bob, () => db.query('select * from public.stat_claims'))
+  ok(!bobEnum.error && rows(bobEnum).length === 0, 'unrelated user cannot enumerate other stat_claims')
+
+  // Anon CAN preview exact token via RPC
+  const anonPreview = await as('anon', null, () => db.query('select * from public.get_stat_claim_by_token($1)', [token]))
+  ok(!anonPreview.error && rows(anonPreview).length === 1 && rows(anonPreview)[0].player_name === 'Tunde', 'anon previews claim by exact token via RPC ' + (anonPreview.error || ''))
+
+  // Anon cannot claim token
+  const anonClaim = await as('anon', null, () => db.query('select * from public.claim_stat_token($1, null)', [token]))
+  ok(!!anonClaim.error, 'anon cannot claim stat token')
+
+  // Bob claims the token atomically
+  const bobClaim = await as('authenticated', ids.bob, () => db.query('select * from public.claim_stat_token($1, null)', [token]))
+  ok(!bobClaim.error && rows(bobClaim)[0]?.claimed_by_user_id === ids.bob, 'bob claims stat token atomically ' + (bobClaim.error || ''))
+
+  // game_players.user_id is now linked to bob
+  const linkedGp = await db.query('select user_id from public.game_players where id = $1', [claimPlayerId])
+  ok(linkedGp.rows[0]?.user_id === ids.bob, 'claim_stat_token links game_players.user_id to claimer')
+
+  // Carol cannot double-claim an already claimed token
+  const carolClaim = await as('authenticated', ids.carol, () => db.query('select * from public.claim_stat_token($1, null)', [token]))
+  ok(!!carolClaim.error, 'double-claim of already-claimed token is rejected')
+
+  // Creator cannot delete an already-claimed token
+  const delClaimed = await as('authenticated', ids.owner, () => db.query('delete from public.stat_claims where token = $1 returning id', [token]))
+  ok(!delClaimed.error && rows(delClaimed).length === 0, 'creator cannot revoke already-claimed token')
+
+  // Creator CAN revoke an unclaimed token
+  const revokeTok = 'revoke_token_123456'
+  await as('authenticated', ids.owner, () =>
+    db.query("insert into public.stat_claims (token, game_id, player_id, player_name, created_by) values ($1, $2, $3, 'Guest', $4)", [revokeTok, claimGameId, claimPlayerId, ids.owner])
+  )
+  const delUnclaimed = await as('authenticated', ids.owner, () => db.query('delete from public.stat_claims where token = $1 returning id', [revokeTok]))
+  ok(!delUnclaimed.error && rows(delUnclaimed).length === 1, 'creator can revoke unclaimed token')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

@@ -22,6 +22,9 @@ import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import { GAME_POSITIONS, gamePosition } from '../lib/gamePosition'
 import { GameStatsPanel } from '../components/GameStatsPanel'
+import { ShareCardSheet } from '../components/ShareCardSheet'
+import { buildWhatsAppShareUrl, type ShareCardVariant } from '../lib/shareCards'
+import { buildClaimUrl, buildClaimWhatsAppMessage, createGameStatClaim } from '../lib/statClaims'
 import { CustomSelect } from '../components/CustomSelect'
 import { MiniCourtLineup } from '../components/MiniCourtLineup'
 import { PlayerStatSheet } from '../components/PlayerStatSheet'
@@ -33,7 +36,7 @@ import { CourtLocationPicker, emptyCompetitionDraft, type CompetitionLocationDra
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
 import { createCompetitionAlertLocal } from '../db/dexie'
-import type { EventType, GameEvent, Side } from '../lib/types'
+import type { EventType, GameEvent, Side , GamePlayer } from '../lib/types'
 import {
   allPeriodElapsed, clockPeriod, clockPeriodLabel, formatElapsed, nextTimePeriod, normalizePeriodMode,
   pauseClock, periodExpired, previousTimePeriod, readClock, startClock,
@@ -91,6 +94,11 @@ export function GameLogPage() {
   const [newPlayerJersey, setNewPlayerJersey] = useState('') // game-day position 1–5, stored in jersey_number
   const [subMsg, setSubMsg] = useState<string | null>(null)
   const [lateOpen, setLateOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
+  const [shareVariant, setShareVariant] = useState<ShareCardVariant>('player')
+  const [sharePlayerId, setSharePlayerId] = useState<string | null>(null)
+  const [claimBanner, setClaimBanner] = useState<{ playerName: string; url: string; waUrl: string } | null>(null)
+  const allProfiles = useLiveQuery(() => db.profiles.toArray(), [])
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
@@ -308,6 +316,34 @@ export function GameLogPage() {
 
   const resumeBlocked = timeMode && game.status === 'live' && periodExpired(clock, nowMs)
   const sheetPlayer = sheetPlayerId ? players.find((p) => p.id === sheetPlayerId) ?? null : null
+  const openShareCard = (variant: ShareCardVariant, playerId: string | null = null) => {
+    setShareVariant(variant)
+    setSharePlayerId(playerId)
+    setShareOpen(true)
+  }
+
+  const handleSendClaimLink = async (player: GamePlayer) => {
+    const claim = await createGameStatClaim({
+      game,
+      player,
+      players,
+      events,
+      homeLabel,
+      awayLabel,
+      createdBy: localUid || game.created_by,
+    })
+    const origin = typeof window !== 'undefined' ? window.location.origin : undefined
+    const url = buildClaimUrl(claim, origin)
+    const waText = buildClaimWhatsAppMessage(claim, url)
+    const waUrl = buildWhatsAppShareUrl(waText)
+    setClaimBanner({ playerName: claim.player_name, url, waUrl })
+    try {
+      await navigator.clipboard?.writeText(waText)
+    } catch {
+      // Clipboard may be unavailable; banner still shows WhatsApp & Copy actions.
+    }
+  }
+
   const recent = activeEvents.slice(-5).reverse()
 
   return (
@@ -357,6 +393,16 @@ export function GameLogPage() {
                 End
               </button>
             </>
+          )}
+          {players.length > 0 && (
+            <button
+              type="button"
+              onClick={() => openShareCard(game.status === 'completed' ? 'recap' : 'player', players[0]?.id ?? null)}
+              data-testid="open-share-card-btn"
+              className="inline-flex min-h-11 items-center rounded-full bg-brand-fill px-4 py-2.5 text-xs font-black text-white shadow-sm hover:opacity-95"
+            >
+              Share Story Card
+            </button>
           )}
           {game.status === 'completed' && (
             <button
@@ -736,6 +782,47 @@ export function GameLogPage() {
       </div>
       )}
 
+      {claimBanner && (
+        <div
+          className="card flex flex-wrap items-center justify-between gap-2.5 border-brand/30 bg-brand-soft/30 !py-3"
+          data-testid="claim-link-banner"
+          role="status"
+        >
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-black text-fg">Claim link ready for {claimBanner.playerName}</p>
+            <p className="truncate text-[11px] text-muted">{claimBanner.url}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <a
+              href={claimBanner.waUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="claim-banner-whatsapp"
+              className="inline-flex min-h-11 items-center rounded-full bg-[#166534] px-3.5 text-xs font-black text-white"
+            >
+              WhatsApp
+            </a>
+            <button
+              type="button"
+              onClick={async () => {
+                try { await navigator.clipboard?.writeText(claimBanner.url) } catch { /* ignore */ }
+              }}
+              className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3 text-xs font-bold text-fg"
+            >
+              Copy
+            </button>
+            <button
+              type="button"
+              onClick={() => setClaimBanner(null)}
+              aria-label="Dismiss claim link banner"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-xs font-bold text-muted hover:text-fg"
+            >
+              ✕
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Stats hub: Team Stats / Compare Players split bars + the Live Box Score */}
       <GameStatsPanel
         game={game}
@@ -756,6 +843,8 @@ export function GameLogPage() {
             homeLabel={homeLabel}
             awayLabel={awayLabel}
             periodDurations={periodDurations}
+            onSharePlayerCard={(p) => openShareCard('player', p.id)}
+            onSendClaimLink={(p) => void handleSendClaimLink(p)}
           />
         )}
       />
@@ -854,6 +943,19 @@ export function GameLogPage() {
         awayLabel={awayLabel}
         onClose={() => setLateOpen(false)}
         onAdded={(name, side, onCourt) => setSubMsg('+ Added ' + name + ' to ' + (side === 'home' ? homeLabel : awayLabel) + (onCourt ? ' · on court' : ' · bench'))}
+      />
+      <ShareCardSheet
+        open={shareOpen}
+        onClose={() => setShareOpen(false)}
+        game={game}
+        players={players}
+        events={events}
+        homeLabel={homeLabel}
+        awayLabel={awayLabel}
+        profiles={allProfiles}
+        initialVariant={shareVariant}
+        initialPlayerId={sharePlayerId}
+        currentUserId={localUid}
       />
     </section>
   )

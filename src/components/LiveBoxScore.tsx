@@ -18,9 +18,12 @@ interface LiveBoxScoreProps {
   homeLabel?: string
   periodDurations?: number[]
   awayLabel?: string
+  onSharePlayerCard?: (player: GamePlayer) => void
+  onSendClaimLink?: (player: GamePlayer) => void
 }
 
-export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations }: LiveBoxScoreProps) {
+export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations, onSharePlayerCard, onSendClaimLink }: LiveBoxScoreProps) {
+  const hasShareActions = Boolean(onSharePlayerCard || onSendClaimLink)
   const avatars = useProfileAvatars()
   const scores = boxScores(events, players.map((p) => p.id))
   const rows = players.map((p) => ({
@@ -59,6 +62,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
             <th className="px-2 py-2 font-bold">BLK</th>
             <th className="px-2 py-2 font-bold">PF</th>
             <th className="px-2 py-2 font-bold">TOV</th>
+            {hasShareActions && <th className="px-3 py-2 text-right font-bold">Share</th>}
           </tr>
         </thead>
         <tbody>
@@ -95,6 +99,32 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
                 <td className="px-2 py-2">{box.blk}</td>
                 <td className="px-2 py-2">{box.pf}</td>
                 <td className="px-2 py-2">{box.tov}</td>
+                {hasShareActions && (
+                  <td className="px-2 py-1.5 text-right" onClick={(e) => e.stopPropagation()}>
+                    <span className="inline-flex items-center justify-end gap-1.5">
+                      {onSharePlayerCard && (
+                        <button
+                          type="button"
+                          onClick={() => onSharePlayerCard(player)}
+                          data-testid={'box-share-card-' + player.id}
+                          className="inline-flex min-h-9 items-center rounded-full border border-line bg-surface-2 px-2.5 text-[11px] font-extrabold text-fg hover:bg-surface"
+                        >
+                          Card
+                        </button>
+                      )}
+                      {onSendClaimLink && (
+                        <button
+                          type="button"
+                          onClick={() => onSendClaimLink(player)}
+                          data-testid={'box-claim-link-' + player.id}
+                          className="inline-flex min-h-9 items-center rounded-full bg-brand-soft px-2.5 text-[11px] font-black text-brand hover:opacity-90"
+                        >
+                          Claim
+                        </button>
+                      )}
+                    </span>
+                  </td>
+                )}
               </tr>
             )
           })}
@@ -112,6 +142,7 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
             <td className="px-2 py-2">{totals.blk}</td>
             <td className="px-2 py-2">{totals.pf}</td>
             <td className="px-2 py-2">{totals.tov}</td>
+            {hasShareActions && <td className="px-2 py-2" />}
           </tr>
         </tfoot>
       </table>
