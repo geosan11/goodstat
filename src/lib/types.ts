@@ -9,6 +9,8 @@ export type GameStatus = 'scheduled' | 'live' | 'completed'
 export type PeriodFormat = 'quarters' | 'halves'
 /** Period advance rule: by point thresholds ('points') or purely by the clock ('time'). */
 export type PeriodMode = 'points' | 'time'
+export type TrafficLevel = 'light' | 'typical' | 'heavy'
+export type CheckinStatus = 'not_started' | 'en_route' | 'arrived'
 export type FeedbackCategory = 'experience' | 'feature_request' | 'bug'
 export type Side = 'home' | 'away'
 export type VoidReason = 'undo' | 'correction'
@@ -111,6 +113,15 @@ export interface Game {
   clock_running?: boolean
   /** When the current running segment started (ISO); null while paused. */
   clock_anchor_at?: string | null
+  /** Competition & Court Map (migration 0010). Optional so pickup games stay zero-friction. */
+  is_competition?: boolean
+  venue_name?: string | null
+  venue_address?: string | null
+  venue_lat?: number | null
+  venue_lng?: number | null
+  scheduled_start_at?: string | null
+  arrival_buffer_mins?: number | null
+  traffic_level?: TrafficLevel | null
   created_at: string
   updated_at: string
 }
@@ -187,7 +198,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -223,6 +234,24 @@ export interface FeedPost {
   game_away_score: number | null
   game_status: GameStatus | null
   deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** One compact live ETA & check-in row per player per competition game. */
+export interface CompetitionCheckin {
+  id: string
+  game_id: string
+  player_id: string | null
+  user_id: string | null
+  team_side: Side
+  player_name: string
+  lat: number | null
+  lng: number | null
+  eta_minutes: number | null
+  distance_km: number | null
+  status: CheckinStatus
+  sharing_consented: boolean
   created_at: string
   updated_at: string
 }

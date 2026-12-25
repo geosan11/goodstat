@@ -43,6 +43,7 @@ const migrations = [
   'supabase/migrations/0007_phase5_period_modes_and_timers.sql',
   'supabase/migrations/0008_feed_posts.sql',
   'supabase/migrations/0009_marketplace_listings.sql',
+  'supabase/migrations/0010_competition_location.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -219,7 +220,7 @@ ok(r.rows.length === 0, 'every public function pins search_path ' + JSON.stringi
 r = await db.query("select relname from pg_class c join pg_namespace n on n.oid = c.relnamespace where n.nspname='public' and c.relkind='r' and not c.relrowsecurity")
 ok(r.rows.length === 0, 'RLS enabled on every public table ' + JSON.stringify(r.rows))
 r = await db.query("select tablename from pg_publication_tables where pubname='supabase_realtime' order by 1")
-ok(JSON.stringify(r.rows.map((x) => x.tablename)) === JSON.stringify(['game_events', 'games']), 'realtime publication has only games + game_events')
+ok(JSON.stringify(r.rows.map((x) => x.tablename)) === JSON.stringify(['competition_checkins', 'game_events', 'games']), 'realtime publication has only games + game_events + competition_checkins')
 
 
 // ---------------------------------------------------------------------------
@@ -519,6 +520,138 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!m.error, 'owner soft-deletes own listing ' + (m.error || ''))
   m = await as('authenticated', ids.bob, () => db.query('select id, deleted_at from public.marketplace_listings where id = $1', [listingId]))
   ok(!m.error && rows(m)[0]?.deleted_at, 'soft-deleted tombstone stays readable to signed-in sync so deletion propagates ' + (m.error || ''))
+}
+
+
+// 0010 competition court location & role-scoped live ETA check-ins
+{
+  await db.exec(readFileSync('supabase/migrations/0010_competition_location.sql', 'utf8'))
+  ok(true, 'migration 0010 re-applies (idempotent)')
+
+  // Setup: owner is the organizer & team coach (home); alice is on home; bob & carol are on away;
+  // plus create a fifth user (dave) as an extra home teammate to prove teammate sees own side only.
+  const daveRes = await db.query("insert into auth.users (email) values ('dave@example.test') returning id")
+  const daveId = daveRes.rows[0].id
+  // Make alice a home player, dave a home player, bob an away player, carol an away player.
+  // Also create a coach user who is in team_members for 'team' but NOT in game_players.
+  const coachRes = await db.query("insert into auth.users (email) values ('coach@example.test') returning id")
+  const coachId = coachRes.rows[0].id
+  await db.query("insert into public.team_members (team_id, user_id, role) values ($1, $2, 'member') on conflict do nothing", [team, coachId])
+
+  // Organizer (owner) creates a competition game with court pin, tip-off time, and Lagos traffic level
+  const cg = await as('authenticated', ids.owner, () => db.query(
+    `insert into public.games
+       (created_by, team_id, title, court_name, status, is_competition, venue_name, venue_address, venue_lat, venue_lng, scheduled_start_at, arrival_buffer_mins, traffic_level)
+     values ($1, $2, 'Lagos Finals', 'Rowe Park', 'scheduled', true, 'Rowe Park Sports Centre', 'Yaba, Lagos', 6.5095, 3.3711, now() + interval '2 hours', 20, 'heavy')
+     returning id`,
+    [ids.owner, team],
+  ))
+  ok(!cg.error && rows(cg)[0]?.id, 'organizer creates competition game with court pin ' + (cg.error || ''))
+  const compGameId = rows(cg)[0].id
+
+  const gpAlice = await db.query("insert into public.game_players (game_id, user_id, guest_name, side) values ($1, $2, 'Alice', 'home') returning id", [compGameId, ids.alice])
+  const gpDave = await db.query("insert into public.game_players (game_id, user_id, guest_name, side) values ($1, $2, 'Dave', 'home') returning id", [compGameId, daveId])
+  const gpBob = await db.query("insert into public.game_players (game_id, user_id, guest_name, side) values ($1, $2, 'Bob', 'away') returning id", [compGameId, ids.bob])
+  const gpCarol = await db.query("insert into public.game_players (game_id, user_id, guest_name, side) values ($1, $2, 'Carol', 'away') returning id", [compGameId, ids.carol])
+
+  // Compulsory consent check: en_route without sharing_consented must be rejected
+  const noConsent = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'home', 'Alice', 6.52, 3.38, 20, 4.2, 'en_route', false)",
+    [compGameId, gpAlice.rows[0].id, ids.alice],
+  ))
+  ok(!!noConsent.error, 'compulsory consent: en_route without sharing_consented rejected')
+
+  // Spoofing another user's check-in must be rejected
+  const spoofCheckin = await as('authenticated', ids.bob, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'home', 'Alice', 6.52, 3.38, 20, 4.2, 'en_route', true)",
+    [compGameId, gpAlice.rows[0].id, ids.alice],
+  ))
+  ok(!!spoofCheckin.error, 'cannot insert a check-in as another user')
+
+  // Valid check-ins on both sides
+  let ci = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'home', 'Alice', 6.5200, 3.3800, 20, 3.5, 'en_route', true) returning id",
+    [compGameId, gpAlice.rows[0].id, ids.alice],
+  ))
+  ok(!ci.error, 'home player Alice checks in ' + (ci.error || ''))
+
+  ci = await as('authenticated', daveId, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'home', 'Dave', 6.5095, 3.3711, 0, 0.1, 'arrived', true) returning id",
+    [compGameId, gpDave.rows[0].id, daveId],
+  ))
+  ok(!ci.error, 'home player Dave checks in as arrived ' + (ci.error || ''))
+
+  ci = await as('authenticated', ids.bob, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'away', 'Bob', 6.4500, 3.4200, 35, 11.2, 'en_route', true) returning id",
+    [compGameId, gpBob.rows[0].id, ids.bob],
+  ))
+  ok(!ci.error, 'away player Bob checks in ' + (ci.error || ''))
+
+  ci = await as('authenticated', ids.carol, () => db.query(
+    "insert into public.competition_checkins (game_id, player_id, user_id, team_side, player_name, lat, lng, eta_minutes, distance_km, status, sharing_consented) values ($1, $2, $3, 'away', 'Carol', 6.6000, 3.3500, 65, 18.0, 'en_route', true) returning id",
+    [compGameId, gpCarol.rows[0].id, ids.carol],
+  ))
+  ok(!ci.error, 'away player Carol checks in ' + (ci.error || ''))
+
+  // RLS CASE 1: Organizer sees ALL 4 players (both home and away)
+  const orgView = await as('authenticated', ids.owner, () => db.query(
+    "select player_name, team_side from public.competition_checkins where game_id = $1 order by player_name",
+    [compGameId],
+  ))
+  ok(!orgView.error && rows(orgView).length === 4, 'RLS organizer sees all 4 players (home + away), got ' + rows(orgView).length)
+
+  // RLS CASE 2: Home teammate (Alice) sees ONLY home players (Alice + Dave), 0 away rows
+  const aliceView = await as('authenticated', ids.alice, () => db.query(
+    "select player_name, team_side from public.competition_checkins where game_id = $1 order by player_name",
+    [compGameId],
+  ))
+  ok(
+    !aliceView.error && rows(aliceView).length === 2 && rows(aliceView).every((r) => r.team_side === 'home'),
+    'RLS home teammate sees only home side (2 rows, 0 away), got ' + JSON.stringify(rows(aliceView)),
+  )
+
+  // RLS CASE 2b: Home coach (team_member, not in game_players) sees ONLY home players, 0 away rows
+  const coachView = await as('authenticated', coachId, () => db.query(
+    "select player_name, team_side from public.competition_checkins where game_id = $1 order by player_name",
+    [compGameId],
+  ))
+  ok(
+    !coachView.error && rows(coachView).length === 2 && rows(coachView).every((r) => r.team_side === 'home'),
+    'RLS home coach sees only home side (2 rows, 0 away), got ' + JSON.stringify(rows(coachView)),
+  )
+
+  // RLS CASE 3: Opposite team (Bob on away) sees ONLY away players (Bob + Carol), ZERO home rows!
+  const bobView = await as('authenticated', ids.bob, () => db.query(
+    "select player_name, team_side from public.competition_checkins where game_id = $1 order by player_name",
+    [compGameId],
+  ))
+  ok(
+    !bobView.error && rows(bobView).length === 2 && rows(bobView).every((r) => r.team_side === 'away'),
+    'RLS away player sees only away side (2 rows, 0 home), got ' + JSON.stringify(rows(bobView)),
+  )
+
+  const bobPeekHome = await as('authenticated', ids.bob, () => db.query(
+    "select id from public.competition_checkins where game_id = $1 and team_side = 'home'",
+    [compGameId],
+  ))
+  ok(!bobPeekHome.error && rows(bobPeekHome).length === 0, 'RLS opposite team gets 0 rows when querying home side')
+
+  // Anon has zero access
+  const anonCheckin = await as('anon', null, () => db.query("select id from public.competition_checkins"))
+  ok(!!anonCheckin.error, 'anon has zero access to competition_checkins')
+
+  // Player can update their own check-in (e.g. arrived) but not someone else's
+  const bobUpdateSelf = await as('authenticated', ids.bob, () => db.query(
+    "update public.competition_checkins set status = 'arrived', eta_minutes = 0 where game_id = $1 and user_id = $2 returning status",
+    [compGameId, ids.bob],
+  ))
+  ok(!bobUpdateSelf.error && rows(bobUpdateSelf)[0]?.status === 'arrived', 'player can update own check-in to arrived')
+
+  const bobUpdateAlice = await as('authenticated', ids.bob, () => db.query(
+    "update public.competition_checkins set status = 'arrived' where game_id = $1 and user_id = $2 returning id",
+    [compGameId, ids.alice],
+  ))
+  ok(!bobUpdateAlice.error && rows(bobUpdateAlice).length === 0, 'player cannot update another player check-in')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

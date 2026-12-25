@@ -13,6 +13,7 @@ import type { PeriodFormat, PeriodMode, Side } from '../lib/types'
 import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
 import { BackButton } from './BackButton'
 import { GAME_POSITIONS } from '../lib/gamePosition'
+import { CourtLocationPicker, emptyCompetitionDraft, type CompetitionLocationDraft } from './CourtLocationPicker'
 
 export interface SetupPlayer {
   name: string
@@ -31,6 +32,7 @@ export interface GameSetupResult {
   home_label: string
   away_label: string
   players: SetupPlayer[]
+  competition?: CompetitionLocationDraft
 }
 
 const SIDE_PRESETS: [string, string][] = [['Team A', 'Team B'], ['White', 'Black'], ['Home', 'Away']]
@@ -65,6 +67,8 @@ export function GameSetupModal({
   const [awayLabel, setAwayLabel] = useState('Team B')
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [showCompetition, setShowCompetition] = useState(false)
+  const [competition, setCompetition] = useState<CompetitionLocationDraft>(() => emptyCompetitionDraft())
   const seeded = useRef(false)
   const avatars = useProfileAvatars()
 
@@ -95,6 +99,8 @@ export function GameSetupModal({
     setNewName('')
     setHomeLabel('Team A')
     setAwayLabel('Team B')
+    setShowCompetition(false)
+    setCompetition(emptyCompetitionDraft())
     if (!seeded.current) {
       seeded.current = true
       const me = accountName?.trim()
@@ -170,6 +176,9 @@ export function GameSetupModal({
         home_label: homeLabel.trim() || 'Home',
         away_label: awayLabel.trim() || 'Away',
         players: included.map((p) => ({ name: p.name, user_id: p.user_id, side: p.side, ...(p.position ? { position: p.position } : {}) })),
+        ...(showCompetition && (competition.is_competition || competition.venue_lat != null || competition.scheduled_start_at || competition.venue_name.trim())
+          ? { competition }
+          : {}),
       })
     } finally {
       setBusy(false)
@@ -261,6 +270,21 @@ export function GameSetupModal({
                       : 'To …'}
                   {!timeMode && targetValid ? ' · To ' + targetScore : ''}
                 </p>
+              </div>
+
+              <div className="space-y-2" data-testid="setup-competition-section">
+                <button
+                  type="button"
+                  aria-expanded={showCompetition}
+                  onClick={() => setShowCompetition((v) => !v)}
+                  className="flex min-h-10 w-full items-center justify-between rounded-xl border border-line bg-surface px-3.5 py-2 text-left text-xs font-bold text-fg"
+                >
+                  <span>📍 Competition &amp; Court Location {competition.is_competition ? '· On' : '(optional)'}</span>
+                  <span className="text-muted">{showCompetition ? 'Hide' : '+ Add'}</span>
+                </button>
+                {showCompetition && (
+                  <CourtLocationPicker value={competition} onChange={setCompetition} />
+                )}
               </div>
 
               <div className="space-y-3" data-testid="setup-players">

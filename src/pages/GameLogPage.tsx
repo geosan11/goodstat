@@ -27,6 +27,8 @@ import { PlayerStatSheet } from '../components/PlayerStatSheet'
 import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
 import { PeriodClock } from '../components/PeriodClock'
 import { AddLatecomerSheet } from '../components/AddLatecomerSheet'
+import { CompetitionMapPanel } from '../components/CompetitionMapPanel'
+import { CourtLocationPicker, emptyCompetitionDraft, type CompetitionLocationDraft } from '../components/CourtLocationPicker'
 import type { EventType, GameEvent, Side } from '../lib/types'
 import {
   allPeriodElapsed, clockPeriod, clockPeriodLabel, formatElapsed, nextTimePeriod, normalizePeriodMode,
@@ -79,6 +81,8 @@ export function GameLogPage() {
     setSheetPlayerId(id)
   }
   const [newPlayerName, setNewPlayerName] = useState('')
+  const [setupCourtOpen, setSetupCourtOpen] = useState(false)
+  const [courtDraft, setCourtDraft] = useState<CompetitionLocationDraft>(() => emptyCompetitionDraft())
   const [newPlayerSide, setNewPlayerSide] = useState<Side>('home')
   const [newPlayerJersey, setNewPlayerJersey] = useState('') // game-day position 1–5, stored in jersey_number
   const [subMsg, setSubMsg] = useState<string | null>(null)
@@ -354,6 +358,64 @@ export function GameLogPage() {
         <p className="rounded-xl border border-line bg-surface px-4 py-2.5 text-center text-xs font-semibold text-muted" role="status" data-testid="scheduled-banner">
           Not started · tap Start to begin
         </p>
+      )}
+
+      {/* Competition Court Map, Leave-By Timer & Role-Scoped Live ETA */}
+      {(game.is_competition || game.venue_lat != null || game.scheduled_start_at) ? (
+        <CompetitionMapPanel
+          game={game}
+          players={players}
+          currentUserId={localUid}
+          currentUserName={user?.email?.split('@')[0] || 'Player'}
+        />
+      ) : (
+        game.status === 'scheduled' && isRecordKeeper && (
+          <div className="space-y-2" data-testid="set-court-prompt">
+            {!setupCourtOpen ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCourtDraft(emptyCompetitionDraft(game.court_name ?? ''))
+                  setSetupCourtOpen(true)
+                }}
+                className="btn-ghost flex min-h-10 w-full items-center justify-between px-3.5 text-xs font-bold"
+              >
+                <span>📍 Set court pin &amp; tip-off time</span>
+                <span className="text-muted">+ Add</span>
+              </button>
+            ) : (
+              <div className="card space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <h2 className="eyebrow">Set court &amp; tip-off</h2>
+                  <button type="button" onClick={() => setSetupCourtOpen(false)} className="btn-ghost min-h-8 px-2.5 text-xs font-bold">
+                    Cancel
+                  </button>
+                </div>
+                <CourtLocationPicker value={courtDraft} onChange={setCourtDraft} />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await updateGameLocal(game.id, {
+                      is_competition: courtDraft.is_competition,
+                      venue_name: courtDraft.venue_name.trim() || null,
+                      court_name: courtDraft.venue_name.trim() || game.court_name,
+                      venue_address: courtDraft.venue_address.trim() || null,
+                      venue_lat: courtDraft.venue_lat,
+                      venue_lng: courtDraft.venue_lng,
+                      scheduled_start_at: courtDraft.scheduled_start_at,
+                      arrival_buffer_mins: courtDraft.arrival_buffer_mins,
+                      traffic_level: courtDraft.traffic_level,
+                    })
+                    setSetupCourtOpen(false)
+                  }}
+                  className="btn min-h-10 w-full text-xs font-extrabold"
+                >
+                  Save court &amp; tip-off
+                </button>
+              </div>
+            )}
+          </div>
+        )
       )}
 
       {/* Scoreboard */}

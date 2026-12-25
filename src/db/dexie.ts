@@ -10,7 +10,7 @@ import {
   normalizePeriodMode, pauseClock, readClock, settle, startClock, toPatch,
 } from '../lib/clock'
 import type {
-  AnalyticsEventEntry, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
+  AnalyticsEventEntry, CheckinStatus, CompetitionCheckin, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
   FeedPost,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
@@ -31,6 +31,7 @@ export type LocalGameEvent = GameEvent & LocalFlags
 export type LocalFeedback = FeedbackEntry & LocalFlags
 export type LocalFeedPost = FeedPost & LocalFlags
 export type LocalMarketplaceListing = MarketplaceListing & LocalFlags
+export type LocalCompetitionCheckin = CompetitionCheckin & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -49,6 +50,7 @@ export class GoodstatDB extends Dexie {
   feedback_entries!: EntityTable<LocalFeedback, 'id'>
   feed_posts!: EntityTable<LocalFeedPost, 'id'>
   marketplace_listings!: EntityTable<LocalMarketplaceListing, 'id'>
+  competition_checkins!: EntityTable<LocalCompetitionCheckin, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -96,6 +98,11 @@ export class GoodstatDB extends Dexie {
     // existing store and its rows are kept untouched.
     this.version(7).stores({
       marketplace_listings: 'id, seller_user_id, group, category, status, created_at, updated_at, _dirty',
+    })
+    // Competition court check-ins & live ETA tracking. Adds a new store only; every
+    // existing store and its rows are kept untouched.
+    this.version(8).stores({
+      competition_checkins: 'id, game_id, player_id, user_id, team_side, status, updated_at, _dirty',
     })
   }
 }
@@ -186,7 +193,7 @@ export async function revokeTeamInviteLocal(inviteId: string) {
 }
 
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null; period_mode?: Game['period_mode']; period_duration_seconds?: number | null }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null; period_mode?: Game['period_mode']; period_duration_seconds?: number | null; is_competition?: boolean; venue_name?: string | null; venue_address?: string | null; venue_lat?: number | null; venue_lng?: number | null; scheduled_start_at?: string | null; arrival_buffer_mins?: number | null; traffic_level?: Game['traffic_level'] }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
@@ -204,6 +211,14 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
     // A game created live starts its period clock at creation (tip-off).
     clock_running: (input.status ?? 'live') === 'live',
     clock_anchor_at: (input.status ?? 'live') === 'live' ? ts : null,
+    ...(input.is_competition !== undefined ? { is_competition: Boolean(input.is_competition) } : {}),
+    ...(input.venue_name !== undefined ? { venue_name: input.venue_name?.trim() || null } : {}),
+    ...(input.venue_address !== undefined ? { venue_address: input.venue_address?.trim() || null } : {}),
+    ...(input.venue_lat !== undefined ? { venue_lat: input.venue_lat } : {}),
+    ...(input.venue_lng !== undefined ? { venue_lng: input.venue_lng } : {}),
+    ...(input.scheduled_start_at !== undefined ? { scheduled_start_at: input.scheduled_start_at } : {}),
+    ...(input.arrival_buffer_mins !== undefined ? { arrival_buffer_mins: input.arrival_buffer_mins } : {}),
+    ...(input.traffic_level !== undefined ? { traffic_level: input.traffic_level } : {}),
     created_at: ts, updated_at: ts, _dirty: 1,
   }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -215,7 +230,7 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
 
 export async function updateGameLocal(
   gameId: string,
-  patch: Partial<Pick<Game, 'status' | 'home_score' | 'away_score' | 'title' | 'court_name'>>,
+  patch: Partial<Pick<Game, 'status' | 'home_score' | 'away_score' | 'title' | 'court_name' | 'is_competition' | 'venue_name' | 'venue_address' | 'venue_lat' | 'venue_lng' | 'scheduled_start_at' | 'arrival_buffer_mins' | 'traffic_level'>>,
 ) {
   const box: { updated: LocalGame | null } = { updated: null }
   await db.transaction('rw', db.games, db.sync_queue, async () => {
@@ -500,7 +515,7 @@ export async function correctPlayerStatLocal(input: {
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.competition_checkins, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -513,6 +528,7 @@ export async function clearLocalUserData() {
         db.feedback_entries.clear(),
         db.feed_posts.clear(),
         db.marketplace_listings.clear(),
+        db.competition_checkins.clear(),
         db.sync_queue.clear(),
         db.sync_meta.clear(),
       ])
@@ -895,4 +911,67 @@ export async function setListingQuantityLocal(id: string, quantity: number, acto
     result = next
   })
   return result
+}
+
+/**
+ * Upsert a player's single compact check-in row for a competition game.
+ * Writes locally to Dexie immediately and queues one incremental sync upsert.
+ */
+export async function upsertCompetitionCheckinLocal(input: {
+  id?: string
+  game_id: string
+  player_id: string | null
+  user_id: string | null
+  team_side: 'home' | 'away'
+  player_name: string
+  lat: number | null
+  lng: number | null
+  eta_minutes: number | null
+  distance_km: number | null
+  status: CheckinStatus
+  sharing_consented: boolean
+}): Promise<LocalCompetitionCheckin> {
+  const ts = nowIso()
+  let saved!: LocalCompetitionCheckin
+  await db.transaction('rw', db.competition_checkins, db.sync_queue, async () => {
+    let existing: LocalCompetitionCheckin | undefined
+    if (input.id) {
+      existing = await db.competition_checkins.get(input.id)
+    }
+    if (!existing && input.user_id) {
+      existing = await db.competition_checkins
+        .where('game_id')
+        .equals(input.game_id)
+        .filter((c) => c.user_id === input.user_id)
+        .first()
+    }
+    if (!existing && input.player_id) {
+      existing = await db.competition_checkins
+        .where('game_id')
+        .equals(input.game_id)
+        .filter((c) => c.player_id === input.player_id)
+        .first()
+    }
+    const row: LocalCompetitionCheckin = {
+      id: existing?.id ?? input.id ?? newId(),
+      game_id: input.game_id,
+      player_id: input.player_id ?? existing?.player_id ?? null,
+      user_id: input.user_id ?? existing?.user_id ?? null,
+      team_side: input.team_side,
+      player_name: input.player_name.trim().slice(0, 80) || 'Player',
+      lat: input.lat,
+      lng: input.lng,
+      eta_minutes: input.eta_minutes,
+      distance_km: input.distance_km,
+      status: input.status,
+      sharing_consented: input.sharing_consented,
+      created_at: existing?.created_at ?? ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.competition_checkins.put(row)
+    await enqueue('competition_checkins', 'upsert', row.id, stripLocal(row))
+    saved = row
+  })
+  return saved
 }

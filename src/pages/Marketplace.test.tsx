@@ -348,7 +348,7 @@ describe('Marketplace storage & sync', () => {
     old.close()
     const upgraded = new GoodstatDB(name)
     await upgraded.open()
-    expect(upgraded.verno).toBe(7)
+    expect(upgraded.verno).toBeGreaterThanOrEqual(7)
     expect(await upgraded.feed_posts.count()).toBe(1)
     expect(upgraded.tables.map((t) => t.name)).toContain('marketplace_listings')
     upgraded.close()

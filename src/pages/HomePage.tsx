@@ -50,7 +50,7 @@ export function HomePage() {
       created_by: actor,
       team_id: teamId,
       title: title || (teamId ? (teamNameById.get(teamId) ?? 'Team game') : 'Pickup game'),
-      court_name: court,
+      court_name: court || setup.competition?.venue_name?.trim() || '',
       // Created in the Ready / Not started state: the clock starts only when Start is tapped on court.
       status: 'scheduled',
       target_score: setup.target_score,
@@ -59,6 +59,18 @@ export function HomePage() {
       period_duration_seconds: setup.period_duration_seconds,
       home_label: setup.home_label,
       away_label: setup.away_label,
+      ...(setup.competition
+        ? {
+            is_competition: setup.competition.is_competition,
+            venue_name: setup.competition.venue_name.trim() || court.trim() || null,
+            venue_address: setup.competition.venue_address.trim() || null,
+            venue_lat: setup.competition.venue_lat,
+            venue_lng: setup.competition.venue_lng,
+            scheduled_start_at: setup.competition.scheduled_start_at,
+            arrival_buffer_mins: setup.competition.arrival_buffer_mins,
+            traffic_level: setup.competition.traffic_level,
+          }
+        : {}),
     })
     const onSide: Record<Side, number> = { home: 0, away: 0 }
     for (const p of setup.players) {
@@ -130,6 +142,11 @@ export function HomePage() {
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="overline truncate">{overline}</span>
+                    {g.is_competition && (
+                      <span className="gs-eta-pill inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-bold">
+                        Competition
+                      </span>
+                    )}
                     {isLive && (
                       <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#6e0d25] px-2.5 py-0.5 text-xs font-bold text-white">
                         <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> Live
