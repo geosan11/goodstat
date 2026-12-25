@@ -22,8 +22,8 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
-export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts']
-export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts']
+export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings']
+export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings']
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
@@ -99,6 +99,24 @@ export function supabaseRemote(): Remote | null {
   }
 }
 
+/**
+ * Tables whose server migration may not be applied yet (marketplace: 0009). A
+ * "missing table" error for these is skipped silently: queued writes stay local
+ * and are retried on the next normal sync trigger, and the sync status is not
+ * marked as failed. No polling.
+ */
+const OPTIONAL_TABLES: ReadonlySet<SyncTable> = new Set<SyncTable>(['marketplace_listings'])
+
+export function isMissingTableError(reason: string): boolean {
+  const m = reason.toLowerCase()
+  return m.includes('42p01') || m.includes('pgrst205') || m.includes('could not find the table')
+    || (m.includes('relation') && m.includes('does not exist')) || m.includes('404')
+}
+
+function isDeferredOptional(table: SyncTable, reason: string) {
+  return OPTIONAL_TABLES.has(table) && isMissingTableError(reason)
+}
+
 const conflictKey = (t: SyncTable) => (t === 'team_members' ? 'team_id,user_id' : t === 'game_events' ? 'client_id' : 'id')
 
 export interface PushResult { pushed: number; failed: number; skippedBackoff: number; requests: number }
@@ -169,7 +187,8 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
           if (op === 'upsert') {
             const rows = batch.map((b) => b.payload)
             await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId }))
-              : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId })) : rows, conflictKey(table))
+              : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId }))
+              : table === 'marketplace_listings' && pushUserId ? rows.map((r) => ({ ...r, seller_user_id: pushUserId })) : rows, conflictKey(table))
           } else if (op === 'void') {
             const clientIds = batch.map((b) => String(b.payload.client_id))
             if (remote.voidEvents) await remote.voidEvents(clientIds, batch.map((b) => b.payload))
@@ -179,6 +198,8 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
           result.pushed += batch.length
           await drainBatch(batch, seqsByKey)
         } catch (e) {
+          const reason = e instanceof Error ? e.message : String(e)
+          if (isDeferredOptional(table, reason)) continue
           result.failed += batch.length
           for (const it of batch) await markFailed(table, it, e)
         }
@@ -229,6 +250,7 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'game_events': await db.game_events.update(it.record_id, { _dirty: 0 }); break
       case 'feedback': await db.feedback_entries.update(it.record_id, { _dirty: 0 }); break
       case 'feed_posts': await db.feed_posts.update(it.record_id, { _dirty: 0 }); break
+      case 'marketplace_listings': await db.marketplace_listings.update(it.record_id, { _dirty: 0, sync_status: 'synced' }); break
     }
   }
 }
@@ -289,6 +311,10 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
       for (const r of rows) {
         const local = await tbl.get(String(r.id))
         if (local && (local as { _dirty?: number })._dirty) continue
+        if (table === 'marketplace_listings') {
+          await tbl.put({ photos: [], status: 'active', deleted_at: null, ...r, sync_status: 'synced', _dirty: 0 } as never)
+          continue
+        }
         await tbl.put(r as never)
       }
     }
@@ -316,6 +342,7 @@ export async function pullIncremental(remote: Remote, pageSize = 500): Promise<P
       // One failing table (e.g. feed_posts not migrated on the server yet) must not
       // abort the other tables or hide a successful push. Its cursor is left as is.
       const reason = e instanceof Error ? e.message : String(e)
+      if (isDeferredOptional(table, reason)) continue
       ;(res.errors ??= []).push({ table, reason })
     }
   }

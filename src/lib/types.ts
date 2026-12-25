@@ -187,7 +187,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {

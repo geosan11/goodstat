@@ -42,6 +42,7 @@ const migrations = [
   'supabase/migrations/0006_phase5_lineups_and_subs.sql',
   'supabase/migrations/0007_phase5_period_modes_and_timers.sql',
   'supabase/migrations/0008_feed_posts.sql',
+  'supabase/migrations/0009_marketplace_listings.sql',
 ]
 for (const m of migrations) {
   const sql = readFileSync(m, 'utf8')
@@ -484,6 +485,32 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!!steal.error, 'author cannot reassign a feed post to someone else')
   const priv = await db.query("select has_table_privilege('service_role', 'public.feed_posts', 'select') s, has_table_privilege('service_role', 'public.feed_posts', 'update') u, has_table_privilege('anon', 'public.feed_posts', 'select') a")
   ok(priv.rows[0].s && priv.rows[0].u && !priv.rows[0].a, 'service_role has full access to feed_posts; anon has none')
+}
+
+// 0009 marketplace
+{
+  await db.exec(readFileSync('supabase/migrations/0009_marketplace_listings.sql', 'utf8'))
+  ok(true, 'migration 0009 re-applies (idempotent)')
+  const ins = 'insert into public.marketplace_listings (seller_user_id, title, price_ngn, category, "group", location, whatsapp_phone) values ($1, $2, 45000, $3, $4, $5, $6) returning id'
+  let m = await as('authenticated', ids.alice, () => db.query(ins, [ids.alice, 'Ball', 'Basketballs', 'basketball', 'Yaba', '0803 123 4567']))
+  ok(!m.error, 'seller posts own listing ' + (m.error || ''))
+  const listingId = rows(m)[0]?.id
+  m = await as('authenticated', ids.bob, () => db.query(ins, [ids.alice, 'Fake', 'Basketballs', 'basketball', 'Yaba', null]))
+  ok(!!m.error, 'cannot post a listing as someone else')
+  m = await as('authenticated', ids.alice, () => db.query(ins, [ids.alice, 'Car', 'Cars', 'basketball', 'Yaba', null]))
+  ok(!!m.error, 'non basketball/gym category rejected')
+  m = await as('authenticated', ids.bob, () => db.query('select id from public.marketplace_listings'))
+  ok(!m.error && rows(m).length === 1, 'other signed-in players can read listings ' + (m.error || ''))
+  m = await as('anon', null, () => db.query('select id from public.marketplace_listings'))
+  ok(!!m.error, 'anon has no access to marketplace_listings')
+  m = await as('authenticated', ids.bob, () => db.query("update public.marketplace_listings set status = 'sold' where id = $1 returning id", [listingId]))
+  ok(!m.error && rows(m).length === 0, 'other users cannot update a listing')
+  m = await as('authenticated', ids.alice, () => db.query("update public.marketplace_listings set status = 'sold' where id = $1 returning status", [listingId]))
+  ok(!m.error && rows(m)[0]?.status === 'sold', 'owner marks own listing sold ' + (m.error || ''))
+  m = await as('authenticated', ids.alice, () => db.query('update public.marketplace_listings set deleted_at = now() where id = $1', [listingId]))
+  ok(!m.error, 'owner soft-deletes own listing ' + (m.error || ''))
+  m = await as('authenticated', ids.bob, () => db.query('select id, deleted_at from public.marketplace_listings where id = $1', [listingId]))
+  ok(!m.error && rows(m)[0]?.deleted_at, 'soft-deleted tombstone stays readable to signed-in sync so deletion propagates ' + (m.error || ''))
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

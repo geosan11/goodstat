@@ -47,6 +47,12 @@ const TrophyIcon = ({ className = 'h-6 w-6' }: IconProps) => (
     <path d="M12 14v3.5M8.5 20h7M9.5 17.5h5" />
   </svg>
 )
+const MarketIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}>
+    <path d="M5 8h14l-1 11.2a1.5 1.5 0 0 1-1.5 1.3h-9A1.5 1.5 0 0 1 6 19.2z" />
+    <path d="M9 10V6.5a3 3 0 0 1 6 0V10" />
+  </svg>
+)
 const ProfileIcon = ({ className = 'h-6 w-6' }: IconProps) => (
   <svg className={className} {...svgProps}><circle cx="12" cy="8" r="3.8" /><path d="M4.8 20c.8-4 3.6-6 7.2-6s6.4 2 7.2 6" /></svg>
 )
@@ -55,6 +61,7 @@ const tabs: { to: string; label: string; end?: boolean; icon: (p: IconProps) => 
   { to: '/feed', label: 'Feed', icon: FeedIcon },
   { to: '/', label: 'Games', end: true, icon: GamesIcon },
   { to: '/teams', label: 'Teams', icon: TeamsIcon },
+  { to: '/marketplace', label: 'Market', icon: MarketIcon },
   { to: '/profile', label: 'Profile', icon: ProfileIcon },
 ]
 
@@ -124,12 +131,12 @@ export function Layout() {
       {/* Floating pill dock + detached circular + button (hidden on Quick-Log so it never covers stat buttons) */}
       {!onQuickLog && (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-xl items-center justify-center gap-3 px-4 pb-[calc(1rem+env(safe-area-inset-bottom))]"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-xl items-center justify-center gap-2 px-2 pb-[calc(1rem+env(safe-area-inset-bottom))] min-[400px]:gap-3 min-[400px]:px-4"
           data-testid="floating-dock"
         >
           <nav
             aria-label="Main"
-            className="dock-pill pointer-events-auto flex items-center gap-1 rounded-full p-1.5"
+            className="dock-pill pointer-events-auto flex min-w-0 items-center gap-0.5 rounded-full p-1 min-[400px]:gap-1 min-[400px]:p-1.5"
           >
             {tabs.map((t) => {
               const Icon = t.icon
@@ -140,12 +147,12 @@ export function Layout() {
                   end={t.end}
                   className={({ isActive }) =>
                     'flex h-11 items-center justify-center rounded-full transition-colors ' +
-                    (isActive ? 'dock-active gap-2 px-4 text-sm font-bold' : 'w-11 text-fg/80 hover:bg-brand-soft')
+                    (isActive ? 'dock-active gap-1.5 px-3 text-[13px] font-bold min-[400px]:gap-2 min-[400px]:px-4 min-[400px]:text-sm' : 'w-10 text-fg/80 hover:bg-brand-soft min-[400px]:w-11')
                   }
                 >
                   {({ isActive }) => (
                     <>
-                      <Icon className="h-6 w-6 shrink-0" />
+                      <Icon className="h-[22px] w-[22px] shrink-0 min-[400px]:h-6 min-[400px]:w-6" />
                       {isActive ? <span>{t.label}</span> : <span className="sr-only">{t.label}</span>}
                     </>
                   )}
@@ -158,7 +165,7 @@ export function Layout() {
               type="button"
               aria-label="Start a new game"
               onClick={newGame}
-              className="fab pointer-events-auto flex h-14 w-14 shrink-0 items-center justify-center rounded-full transition-transform active:scale-95"
+              className="fab pointer-events-auto flex h-12 w-12 shrink-0 min-[400px]:h-14 min-[400px]:w-14 items-center justify-center rounded-full transition-transform active:scale-95"
               data-testid="fab-new-game"
             >
               <PlusIcon className="h-7 w-7" />

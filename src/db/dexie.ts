@@ -14,6 +14,12 @@ import type {
   FeedPost,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
+import {
+  LISTING_DESCRIPTION_MAX, LISTING_LOCATION_MAX, LISTING_TITLE_MAX, MAX_LISTING_PHOTOS,
+  groupForCategory, isCondition,
+  type MarketplaceGroup, type MarketplaceListing,
+} from '../lib/marketplace'
+import type { MarketplaceCondition } from '../lib/marketplace'
 
 export type LocalProfile = Profile & LocalFlags
 export type LocalTeam = Team & LocalFlags
@@ -24,6 +30,7 @@ export type LocalGamePlayer = GamePlayer & LocalFlags
 export type LocalGameEvent = GameEvent & LocalFlags
 export type LocalFeedback = FeedbackEntry & LocalFlags
 export type LocalFeedPost = FeedPost & LocalFlags
+export type LocalMarketplaceListing = MarketplaceListing & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -41,6 +48,7 @@ export class GoodstatDB extends Dexie {
   analytics_events!: EntityTable<AnalyticsEventEntry, 'id'>
   feedback_entries!: EntityTable<LocalFeedback, 'id'>
   feed_posts!: EntityTable<LocalFeedPost, 'id'>
+  marketplace_listings!: EntityTable<LocalMarketplaceListing, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -83,6 +91,11 @@ export class GoodstatDB extends Dexie {
     // Feed posts (home/feed page).
     this.version(6).stores({
       feed_posts: 'id, author_id, created_at, updated_at, _dirty',
+    })
+    // Marketplace (basketball gear & gym equipment). Adds a new store only; every
+    // existing store and its rows are kept untouched.
+    this.version(7).stores({
+      marketplace_listings: 'id, seller_user_id, group, category, status, created_at, updated_at, _dirty',
     })
   }
 }
@@ -487,7 +500,7 @@ export async function correctPlayerStatLocal(input: {
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -499,6 +512,7 @@ export async function clearLocalUserData() {
         db.game_events.clear(),
         db.feedback_entries.clear(),
         db.feed_posts.clear(),
+        db.marketplace_listings.clear(),
         db.sync_queue.clear(),
         db.sync_meta.clear(),
       ])
@@ -708,4 +722,145 @@ export async function deleteFeedPostLocal(postId: string, actorId: string): Prom
     ok = true
   })
   return ok
+}
+
+
+export interface MarketplaceListingInput {
+  seller_user_id: string
+  seller_name?: string | null
+  seller_avatar_url?: string | null
+  title: string
+  description?: string | null
+  price_ngn: number
+  category: string
+  group?: MarketplaceGroup
+  condition: MarketplaceCondition
+  location: string
+  whatsapp_phone?: string | null
+  photos?: string[]
+}
+
+export type MarketplaceListingPatch = Partial<Omit<MarketplaceListingInput, 'seller_user_id'>>
+
+function cleanListingFields(input: MarketplaceListingPatch, base?: LocalMarketplaceListing) {
+  const title = (input.title ?? base?.title ?? '').trim().slice(0, LISTING_TITLE_MAX)
+  if (!title) throw new Error('Add a title for your item.')
+  const price = Math.round(Number(input.price_ngn ?? base?.price_ngn))
+  if (!Number.isFinite(price) || price <= 0) throw new Error('Enter a price above ₦0.')
+  const category = (input.category ?? base?.category ?? '').trim()
+  const group = groupForCategory(category)
+  if (!group) throw new Error('Pick a basketball or gym category.')
+  const condition = input.condition ?? base?.condition ?? 'good'
+  if (!isCondition(condition)) throw new Error('Pick the item condition.')
+  const location = (input.location ?? base?.location ?? '').trim().slice(0, LISTING_LOCATION_MAX)
+  if (!location) throw new Error('Add a location or court.')
+  const phone = (input.whatsapp_phone !== undefined ? input.whatsapp_phone : base?.whatsapp_phone)?.trim() || null
+  if (!phone) throw new Error('Add a WhatsApp / phone number so buyers can reach you.')
+  const photos = (input.photos ?? base?.photos ?? []).filter((p) => typeof p === 'string' && p.length > 0).slice(0, MAX_LISTING_PHOTOS)
+  const description = (input.description !== undefined ? input.description : base?.description)?.trim().slice(0, LISTING_DESCRIPTION_MAX) || null
+  return { title, price_ngn: price, category, group, condition, location, whatsapp_phone: phone.slice(0, 32), photos, description }
+}
+
+/** Payload sent to Supabase: local-only flags (sync_status, _dirty) are stripped. */
+function listingPayload(row: LocalMarketplaceListing): Record<string, unknown> {
+  const { sync_status: _s, ...rest } = stripLocal(row) as Record<string, unknown> & { sync_status?: unknown }
+  void _s
+  return rest
+}
+
+/** True when the actor owns the listing (same account, or the device-local id used before sign-in). */
+async function ownsListing(row: LocalMarketplaceListing, actorId: string): Promise<boolean> {
+  if (row.seller_user_id === actorId) return true
+  const localId = await getMeta('local_user_id')
+  return Boolean(localId && row.seller_user_id === localId)
+}
+
+/** Offline-first marketplace post: stored in Dexie and queued for batched incremental sync. */
+export async function createListingLocal(input: MarketplaceListingInput): Promise<LocalMarketplaceListing> {
+  const fields = cleanListingFields(input)
+  const ts = nowIso()
+  const row: LocalMarketplaceListing = {
+    id: newId(),
+    seller_user_id: input.seller_user_id,
+    seller_name: input.seller_name?.trim().slice(0, 60) || null,
+    seller_avatar_url: input.seller_avatar_url?.trim() || null,
+    ...fields,
+    status: 'active',
+    created_at: ts,
+    updated_at: ts,
+    deleted_at: null,
+    sync_status: 'pending',
+    _dirty: 1,
+  }
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    await db.marketplace_listings.add(row)
+    await enqueue('marketplace_listings', 'upsert', row.id, listingPayload(row))
+  })
+  return row
+}
+
+/** Edit one of your own listings locally and queue the change. */
+export async function updateListingLocal(id: string, patch: MarketplaceListingPatch, actorId: string): Promise<LocalMarketplaceListing | null> {
+  let result: LocalMarketplaceListing | null = null
+  const existing = await db.marketplace_listings.get(id)
+  if (!existing || existing.deleted_at || !(await ownsListing(existing, actorId))) return null
+  const fields = cleanListingFields(patch, existing)
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    const row = await db.marketplace_listings.get(id)
+    if (!row) return
+    const next: LocalMarketplaceListing = {
+      ...row,
+      ...fields,
+      seller_name: patch.seller_name !== undefined ? (patch.seller_name?.trim().slice(0, 60) || null) : row.seller_name,
+      seller_avatar_url: patch.seller_avatar_url !== undefined ? (patch.seller_avatar_url?.trim() || null) : row.seller_avatar_url,
+      updated_at: nowIso(),
+      sync_status: 'pending',
+      _dirty: 1,
+    }
+    await db.marketplace_listings.put(next)
+    await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
+    result = next
+  })
+  return result
+}
+
+/** Mark one of your own listings sold, or available again. */
+export async function toggleListingSoldLocal(id: string, actorId: string, sold?: boolean): Promise<LocalMarketplaceListing | null> {
+  let result: LocalMarketplaceListing | null = null
+  const existing = await db.marketplace_listings.get(id)
+  if (!existing || existing.deleted_at || !(await ownsListing(existing, actorId))) return null
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    const row = await db.marketplace_listings.get(id)
+    if (!row) return
+    const nextSold = sold ?? row.status !== 'sold'
+    const next: LocalMarketplaceListing = { ...row, status: nextSold ? 'sold' : 'active', updated_at: nowIso(), sync_status: 'pending', _dirty: 1 }
+    await db.marketplace_listings.put(next)
+    await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
+    result = next
+  })
+  return result
+}
+
+/** Soft-delete one of your own listings (deleted_at) so incremental sync propagates the removal. */
+export async function deleteListingLocal(id: string, actorId: string): Promise<boolean> {
+  let ok = false
+  const existing = await db.marketplace_listings.get(id)
+  if (!existing || !(await ownsListing(existing, actorId))) return false
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    const row = await db.marketplace_listings.get(id)
+    if (!row) return
+    if (row.deleted_at) { ok = true; return }
+    const ts = nowIso()
+    const next: LocalMarketplaceListing = { ...row, deleted_at: ts, updated_at: ts, sync_status: 'pending', _dirty: 1 }
+    await db.marketplace_listings.put(next)
+    await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
+    ok = true
+  })
+  return ok
+}
+
+/** All non-deleted listings stored locally, newest first. Never seeds sample data. */
+export async function listMarketplaceListings(): Promise<LocalMarketplaceListing[]> {
+  const rows = await db.marketplace_listings.orderBy('created_at').reverse().toArray()
+  return rows.filter((r) => !r.deleted_at)
 }
