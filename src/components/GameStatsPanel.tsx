@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { StatCompareBars } from './StatCompareBars'
+import { CustomSelect } from './CustomSelect'
 import { useProfileAvatars } from './PlayerAvatar'
 import { positionPill } from '../lib/gamePosition'
 import {
@@ -58,22 +59,22 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
   const selector = (which: 'left' | 'right', current: GamePlayer | null, other: GamePlayer | null) => (
     <label className="min-w-0 flex-1 text-[10px] font-black uppercase tracking-wide text-muted">
       {which === 'left' ? 'Player 1' : 'Player 2'}
-      <select
-        className="input mt-0.5 min-h-10 py-1.5 text-sm font-bold normal-case tracking-normal"
+      <CustomSelect
+        variant="compact"
+        className="mt-0.5"
+        triggerClassName="min-h-10 py-1.5 text-sm font-bold normal-case tracking-normal"
         aria-label={which === 'left' ? 'Compare player 1' : 'Compare player 2'}
         value={current?.id ?? ''}
-        onChange={(e) => (which === 'left' ? setLeftId(e.target.value) : setRightId(e.target.value))}
-      >
-        {(['home', 'away'] as const).map((s) => {
-          const list = players.filter((p) => p.side === s)
-          if (list.length === 0) return null
-          return (
-            <optgroup key={s} label={s === 'home' ? homeLabel : awayLabel}>
-              {list.map((p) => <option key={p.id} value={p.id} disabled={p.id === other?.id}>{playerName(p)}</option>)}
-            </optgroup>
-          )
-        })}
-      </select>
+        onChange={(v) => (which === 'left' ? setLeftId(v) : setRightId(v))}
+        options={(['home', 'away'] as const).flatMap((s) =>
+          players.filter((p) => p.side === s).map((p) => ({
+            value: p.id,
+            label: playerName(p),
+            disabled: p.id === other?.id,
+            group: s === 'home' ? homeLabel : awayLabel,
+          })),
+        )}
+      />
     </label>
   )
 

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/dexie'
 import { StatCompareBars } from './StatCompareBars'
+import { CustomSelect } from './CustomSelect'
 import { useProfileAvatars } from './PlayerAvatar'
 import { seasonCompareSections, seasonPlayers, type SeasonMode } from '../lib/compare'
 
@@ -26,14 +27,15 @@ export function SeasonPlayerCompare() {
     return (
       <label className="min-w-0 flex-1 text-[10px] font-black uppercase tracking-wide text-muted">
         {which === 'left' ? 'Player 1' : 'Player 2'}
-        <select
-          className="input mt-0.5 min-h-10 py-1.5 text-sm font-bold normal-case tracking-normal"
+        <CustomSelect
+          variant="compact"
+          className="mt-0.5"
+          triggerClassName="min-h-10 py-1.5 text-sm font-bold normal-case tracking-normal"
           aria-label={which === 'left' ? 'Season player 1' : 'Season player 2'}
           value={cur?.key ?? ''}
-          onChange={(e) => (which === 'left' ? setLeftKey(e.target.value) : setRightKey(e.target.value))}
-        >
-          {all.map((p) => <option key={p.key} value={p.key} disabled={p.key === other?.key}>{p.name}</option>)}
-        </select>
+          onChange={(v) => (which === 'left' ? setLeftKey(v) : setRightKey(v))}
+          options={all.map((p) => ({ value: p.key, label: p.name, disabled: p.key === other?.key }))}
+        />
       </label>
     )
   }

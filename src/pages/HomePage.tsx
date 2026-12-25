@@ -15,6 +15,7 @@ import { focusStartGame } from '../lib/startGame'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { FollowButton } from '../components/FollowButton'
 import type { Side } from '../lib/types'
+import { CustomSelect } from '../components/CustomSelect'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -115,17 +116,14 @@ export function HomePage() {
           </div>
           <label className="block text-xs font-semibold text-muted">
             Team (optional)
-            <select
-              className="input min-h-11 text-sm font-normal"
+            <CustomSelect
+              className="mt-1.5"
+              triggerClassName="!mt-0 min-h-11 text-sm font-normal"
               aria-label="Select team"
               value={selectedTeamId}
-              onChange={(e) => setSelectedTeamId(e.target.value)}
-            >
-              <option value="">Pickup game (no team)</option>
-              {teams.map((t) => (
-                <option key={t.id} value={t.id}>{t.name}</option>
-              ))}
-            </select>
+              onChange={setSelectedTeamId}
+              options={[{ value: '', label: 'Pickup game (no team)' }, ...teams.map((t) => ({ value: t.id, label: t.name }))]}
+            />
           </label>
           <input className="input min-h-11" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
           <input className="input min-h-11" placeholder="Court (optional)" value={court} onChange={(e) => setCourt(e.target.value)} aria-label="Court name" />

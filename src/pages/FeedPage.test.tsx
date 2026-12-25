@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../auth/AuthProvider'
 import { FeedPage } from './FeedPage'
 import { createGameLocal, db } from '../db/dexie'
+import { chooseCustomOption } from '../test/customSelect'
 
 beforeEach(async () => {
   await Promise.all(db.tables.map((t) => t.clear()))
@@ -39,7 +40,7 @@ describe('Feed page (offline-first posts)', () => {
     await userEvent.type(screen.getByLabelText('Post text'), 'Run at Rowe Park tonight, 6pm')
     await userEvent.click(screen.getByRole('radio', { name: 'Run alert' }))
     await userEvent.type(screen.getByLabelText('Post court'), 'Rowe Park')
-    await userEvent.selectOptions(screen.getByLabelText('Link a game'), game.id)
+    await chooseCustomOption(screen.getByLabelText('Link a game'), { value: game.id })
     await userEvent.click(screen.getByRole('button', { name: 'Post' }))
 
     const post = await screen.findByTestId('feed-post')

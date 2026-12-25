@@ -12,6 +12,7 @@ import {
   aggregateLine, gameCompareSections, missesTracked, pct, seasonCompareSections, seasonPlayers, emptyLine,
 } from './compare'
 import type { EventType, GameEvent, GamePlayer } from './types'
+import { chooseCustomOption } from '../test/customSelect'
 
 beforeEach(async () => {
   await db.delete()
@@ -189,14 +190,14 @@ describe('Game stats tabs: Team vs Team and Player vs Player', () => {
     const user = userEvent.setup()
     await user.click(await screen.findByRole('tab', { name: 'Compare Players' }))
     const pc = await screen.findByTestId('player-compare')
-    expect(screen.getByLabelText('Compare player 1')).toHaveValue(chidi.id)
-    expect(screen.getByLabelText('Compare player 2')).toHaveValue(kunle.id)
+    expect(screen.getByLabelText('Compare player 1')).toHaveAttribute('data-value', chidi.id)
+    expect(screen.getByLabelText('Compare player 2')).toHaveAttribute('data-value', kunle.id)
     expect(rowText(pc, 'pts')).toMatchObject({ left: '6', right: '3', leader: 'left' })
 
-    await user.selectOptions(screen.getByLabelText('Compare player 1'), tunde.id)
+    await chooseCustomOption(screen.getByLabelText('Compare player 1'), { value: tunde.id }, user)
     await waitFor(() => expect(rowText(pc, 'pts')).toMatchObject({ left: '2', right: '3', leader: 'right' }))
     expect(rowText(pc, 'ast')).toMatchObject({ left: '1', right: '0' })
-    await user.selectOptions(screen.getByLabelText('Compare player 2'), emeka.id)
+    await chooseCustomOption(screen.getByLabelText('Compare player 2'), { value: emeka.id }, user)
     await waitFor(() => expect(rowText(pc, 'pts')).toMatchObject({ left: '2', right: '1' }))
     expect(rowText(pc, 'tov')).toMatchObject({ left: '0', right: '1', leader: 'left' })
     expect(pc.textContent).not.toMatch(/NaN|Infinity/)
@@ -224,11 +225,8 @@ describe('Teams page season player comparison', () => {
     render(<AuthProvider><MemoryRouter><TeamsPage /></MemoryRouter></AuthProvider>)
     const card = await screen.findByTestId('season-player-compare')
     await waitFor(() => expect(within(card).getByLabelText('Season player 1')).toBeInTheDocument())
-    const sel = within(card).getByLabelText('Season player 1') as HTMLSelectElement
-    const tundeKey = [...sel.options].find((o) => o.text.startsWith('Tunde'))!.value
-    const kunleKey = [...sel.options].find((o) => o.text.startsWith('Kunle'))!.value
-    await userEvent.setup().selectOptions(sel, tundeKey)
-    await userEvent.setup().selectOptions(within(card).getByLabelText('Season player 2'), kunleKey)
+    await chooseCustomOption(within(card).getByLabelText('Season player 1'), { label: /^Tunde/ })
+    await chooseCustomOption(within(card).getByLabelText('Season player 2'), { label: /^Kunle/ })
     await waitFor(() => expect(rowText(card, 'gp')).toMatchObject({ left: '2', right: '2' }))
     expect(rowText(card, 'pts')).toMatchObject({ left: '3', right: '1' })
     await userEvent.setup().click(within(card).getByRole('button', { name: 'Totals' }))

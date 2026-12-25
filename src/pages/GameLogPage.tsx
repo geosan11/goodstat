@@ -22,6 +22,7 @@ import { trackEvent } from '../lib/analytics'
 import { LiveBoxScore } from '../components/LiveBoxScore'
 import { GAME_POSITIONS, gamePosition } from '../lib/gamePosition'
 import { GameStatsPanel } from '../components/GameStatsPanel'
+import { CustomSelect } from '../components/CustomSelect'
 import { MiniCourtLineup } from '../components/MiniCourtLineup'
 import { PlayerStatSheet } from '../components/PlayerStatSheet'
 import { ActivePeriodTeamRollup } from '../components/TeamPeriodStats'
@@ -712,24 +713,22 @@ export function GameLogPage() {
             value={newPlayerName}
             onChange={(e) => setNewPlayerName(e.target.value)}
           />
-          <select
-            className="input col-span-7 mt-0 min-h-11 py-2 text-sm"
+          <CustomSelect
+            className="col-span-7"
+            triggerClassName="!mt-0 min-h-11 py-2 text-sm"
             aria-label="Player side"
             value={newPlayerSide}
-            onChange={(e) => setNewPlayerSide(e.target.value as Side)}
-          >
-            <option value="home">Home</option>
-            <option value="away">Away</option>
-          </select>
-          <select
-            className="input col-span-5 mt-0 min-h-11 py-2 text-sm"
+            onChange={(v) => setNewPlayerSide(v as Side)}
+            options={[{ value: 'home', label: 'Home' }, { value: 'away', label: 'Away' }]}
+          />
+          <CustomSelect
+            className="col-span-5"
+            triggerClassName="!mt-0 min-h-11 py-2 text-sm"
             aria-label="Position today"
             value={newPlayerJersey}
-            onChange={(e) => setNewPlayerJersey(e.target.value)}
-          >
-            <option value="">Pos</option>
-            {GAME_POSITIONS.map((p) => <option key={p.value} value={String(p.value)}>{p.label}</option>)}
-          </select>
+            onChange={setNewPlayerJersey}
+            options={[{ value: '', label: 'Pos' }, ...GAME_POSITIONS.map((p) => ({ value: String(p.value), label: p.label }))]}
+          />
           <button type="submit" className="btn-ghost col-span-12 min-h-11 text-sm">
             + Add player to game
           </button>

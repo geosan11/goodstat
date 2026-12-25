@@ -13,6 +13,7 @@ import { FeedbackForm } from '../components/FeedbackForm'
 import { isValidHeightCm } from '../lib/height'
 import { syncNow } from '../lib/sync'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
+import { CustomSelect } from '../components/CustomSelect'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
 export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
@@ -155,10 +156,11 @@ export function ProfilePage() {
         </label>
         <div className="grid grid-cols-2 gap-2">
           <label className="block text-sm font-semibold">Position
-            <select className="input" value={position} onChange={(e) => edit(setPosition)(e.target.value as Position | '')}>
-              <option value="">–</option>
-              {POSITIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-            </select>
+            <CustomSelect
+              value={position}
+              onChange={(v) => edit(setPosition)(v as Position | '')}
+              options={[{ value: '', label: '–' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
+            />
           </label>
           <label className="block text-sm font-semibold">Jersey #
             <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => edit(setJersey)(e.target.value)} />

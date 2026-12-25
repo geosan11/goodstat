@@ -38,7 +38,8 @@ async function addPlayers(page: Page) {
   await page.getByLabel('Quick-add player name').fill('Marcus')
   await page.getByRole('button', { name: '+ Add player to game' }).click()
   await page.getByLabel('Quick-add player name').fill('Kunle')
-  await page.getByLabel('Player side').selectOption('away')
+  await page.getByLabel('Player side').click()
+    await page.getByRole('option', { name: 'Away', exact: true }).click()
   await page.getByRole('button', { name: '+ Add player to game' }).click()
 }
 

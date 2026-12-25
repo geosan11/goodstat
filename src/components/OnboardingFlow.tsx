@@ -7,6 +7,7 @@ import type { Position } from '../lib/types'
 import { HeightInputs } from './HeightInputs'
 import { AvatarPicker } from './AvatarPicker'
 import { isValidHeightCm } from '../lib/height'
+import { CustomSelect } from './CustomSelect'
 
 const STORAGE_KEY = 'goodstat-onboarded'
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
@@ -129,15 +130,12 @@ export function OnboardingFlow() {
             value={displayName}
             onChange={(e) => setDisplayName(e.target.value)}
           />
-          <select
-            className="input"
+          <CustomSelect
             aria-label="Onboarding position"
             value={position}
-            onChange={(e) => setPosition(e.target.value as Position | '')}
-          >
-            <option value="">Position (optional)</option>
-            {POSITIONS.map((p) => <option key={p} value={p}>{p}</option>)}
-          </select>
+            onChange={(v) => setPosition(v as Position | '')}
+            options={[{ value: '', label: 'Position (optional)' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
+          />
           <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="onboarding-height" />
           {err && <p role="alert" className="text-xs text-live">{err}</p>}
           <button type="submit" className="btn min-h-11 w-full text-sm" disabled={saving}>

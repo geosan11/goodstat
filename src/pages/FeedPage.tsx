@@ -9,6 +9,7 @@ import { EventsShortcut } from '../components/EventsShortcut'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
+import { CustomSelect } from '../components/CustomSelect'
 import type { FeedCategory } from '../lib/types'
 import {
   captureVideoPoster,
@@ -240,12 +241,16 @@ export function FeedPage() {
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <input className="input mt-0" placeholder="Court (optional)" aria-label="Post court" maxLength={80}
             value={court} onChange={(e) => setCourt(e.target.value)} />
-          <select className="input mt-0" aria-label="Link a game" value={gameId} onChange={(e) => setGameId(e.target.value)}>
-            <option value="">Link a game (optional)</option>
-            {games.map((g) => (
-              <option key={g.id} value={g.id}>{(g.title ?? 'Pickup game') + ' · ' + g.home_score + '–' + g.away_score}</option>
-            ))}
-          </select>
+          <CustomSelect
+            triggerClassName="!mt-0"
+            aria-label="Link a game"
+            value={gameId}
+            onChange={setGameId}
+            options={[
+              { value: '', label: 'Link a game (optional)' },
+              ...games.map((g) => ({ value: g.id, label: (g.title ?? 'Pickup game') + ' · ' + g.home_score + '–' + g.away_score })),
+            ]}
+          />
         </div>
         {err && <p role="alert" className="text-xs text-live">{err}</p>}
         <button type="submit" className="btn-brand min-h-12 w-full text-sm">Post</button>

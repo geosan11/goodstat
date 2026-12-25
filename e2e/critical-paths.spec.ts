@@ -33,7 +33,8 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByRole('button', { name: 'Set up my player card' }).click()
     await page.getByLabel('Onboarding handle').fill('lagos_baller')
     await page.getByLabel('Onboarding display name').fill('Tunde')
-    await page.getByLabel('Onboarding position').selectOption('PG')
+    await page.getByLabel('Onboarding position').click()
+    await page.getByRole('option', { name: 'PG', exact: true }).click()
     await page.getByRole('button', { name: 'Save & continue' }).click()
     await page.getByRole('button', { name: 'Start logging' }).click()
     await expect(page.getByTestId('onboarding-flow')).toBeHidden()
@@ -60,7 +61,8 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByLabel('Quick-add player name').fill('Chidi')
     await page.getByRole('button', { name: '+ Add player to game' }).click()
     await page.getByLabel('Quick-add player name').fill('Bola')
-    await page.getByLabel('Player side').selectOption('away')
+    await page.getByLabel('Player side').click()
+    await page.getByRole('option', { name: 'Away', exact: true }).click()
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Select Home player Chidi and rapid-tap all stats
@@ -141,7 +143,8 @@ test.describe('Goodstat E2E critical paths', () => {
     // Start a game attached to that team via optional team selector
     await page.getByRole('link', { name: 'Games' }).click()
     await page.getByRole('button', { name: 'Skip' }).click()
-    await page.getByLabel('Select team').selectOption({ label: 'Victoria Island Ballers' })
+    await page.getByLabel('Select team').click()
+    await page.getByRole('option', { name: 'Victoria Island Ballers', exact: true }).click()
     await page.getByRole('button', { name: /Create game/ }).click()
     await page.getByRole('button', { name: 'Next: Assign sides' }).click()
     await page.getByRole('button', { name: 'Open Quick-Log', exact: true }).click()
@@ -216,7 +219,8 @@ test.describe('Goodstat E2E critical paths', () => {
     await page.getByLabel('Quick-add player name').fill('Tunde')
     await page.getByRole('button', { name: '+ Add player to game' }).click()
     await page.getByLabel('Quick-add player name').fill('Bola')
-    await page.getByLabel('Player side').selectOption('away')
+    await page.getByLabel('Player side').click()
+    await page.getByRole('option', { name: 'Away', exact: true }).click()
     await page.getByRole('button', { name: '+ Add player to game' }).click()
 
     // Away player commits 5 fouls -> away team bonus

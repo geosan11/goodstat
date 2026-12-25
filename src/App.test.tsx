@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import App from './App'
 import { isSupabaseConfigured } from './lib/supabase'
 import { createGameLocal, createTeamLocal, db } from './db/dexie'
+import { chooseCustomOption } from './test/customSelect'
 
 beforeEach(async () => {
   await db.delete()
@@ -53,7 +54,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
 
     // Go back and create a team game
     await userEvent.click(await screen.findByRole('link', { name: '← Games' }))
-    await userEvent.selectOptions(await screen.findByLabelText('Select team'), team.id)
+    await chooseCustomOption(await screen.findByLabelText('Select team'), { value: team.id })
     await userEvent.type(screen.getByLabelText('Game title'), 'Team scrimmage')
     await userEvent.click(screen.getByRole('button', { name: /Create game/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))

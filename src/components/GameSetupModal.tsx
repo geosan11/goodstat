@@ -13,6 +13,7 @@ import type { PeriodFormat, PeriodMode, Side } from '../lib/types'
 import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
 import { BackButton } from './BackButton'
 import { GAME_POSITIONS } from '../lib/gamePosition'
+import { CustomSelect } from './CustomSelect'
 import { CourtLocationPicker, emptyCompetitionDraft, type CompetitionLocationDraft } from './CourtLocationPicker'
 
 export interface SetupPlayer {
@@ -371,15 +372,14 @@ export function GameSetupModal({
                     <li key={p.key} className="space-y-2.5 rounded-xl border border-line bg-surface px-4 py-3" data-testid="assign-row">
                       <span className="block break-words text-base font-bold leading-snug" data-testid="assign-name">{p.name}{p.isMe ? ' (you)' : ''}</span>
                       <div className="flex items-center justify-between gap-3">
-                      <select
+                      <CustomSelect
+                        variant="pill"
+                        className="shrink-0"
                         aria-label={'Position today for ' + p.name}
-                        value={p.position ?? ''}
-                        onChange={(e) => { const v = e.target.value === '' ? null : Number(e.target.value); setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, position: v } : x))) }}
-                        className="min-h-10 shrink-0 rounded-full border border-line bg-surface px-2 text-xs font-bold"
-                      >
-                        <option value="">Pos</option>
-                        {GAME_POSITIONS.map((o) => <option key={o.value} value={String(o.value)}>{o.label}</option>)}
-                      </select>
+                        value={p.position == null ? '' : String(p.position)}
+                        onChange={(val) => { const v = val === '' ? null : Number(val); setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, position: v } : x))) }}
+                        options={[{ value: '', label: 'Pos' }, ...GAME_POSITIONS.map((o) => ({ value: String(o.value), label: o.label }))]}
+                      />
                       <div className="flex shrink-0 overflow-hidden rounded-full border border-line" role="group" aria-label={'Side for ' + p.name}>
                         <button type="button" aria-pressed={p.side === 'home'}
                           onClick={() => setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, side: 'home' } : x)))}
