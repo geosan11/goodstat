@@ -5,6 +5,7 @@ import App from '../App'
 import { AuthProvider } from '../auth/AuthProvider'
 import { addRosterLocal, createGameLocal, db } from '../db/dexie'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
+import { pickCourt } from '../test/courtPicker'
 
 beforeEach(async () => {
   await db.delete()
@@ -25,6 +26,7 @@ describe('2-step Game Setup modal', () => {
     expect(screen.queryByTestId('game-format-options')).not.toBeInTheDocument()
     expect(screen.queryByTestId('manual-roster')).not.toBeInTheDocument()
     await user.type(screen.getByLabelText('Game title'), 'Setup run')
+    await pickCourt(user)
     await user.click(screen.getByRole('button', { name: 'Create game & open Quick-Log' }))
 
     const modal = await screen.findByTestId('game-setup-modal')
@@ -81,6 +83,7 @@ describe('2-step Game Setup modal', () => {
   it('allows continuing with 0 players', async () => {
     const user = userEvent.setup()
     renderApp()
+    await pickCourt(user)
     await user.click(await screen.findByRole('button', { name: 'Create game & open Quick-Log' }))
     await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
     expect(screen.getByText(/No players yet/)).toBeInTheDocument()
@@ -92,6 +95,7 @@ describe('2-step Game Setup modal', () => {
   it('custom side names (e.g. Younger Guys / Veterans) are saved', async () => {
     const user = userEvent.setup()
     renderApp()
+    await pickCourt(user)
     await user.click(await screen.findByRole('button', { name: 'Create game & open Quick-Log' }))
     await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
     const s1 = screen.getByLabelText('Side 1 name')

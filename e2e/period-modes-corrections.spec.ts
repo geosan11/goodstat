@@ -30,6 +30,8 @@ async function openFormat(page: Page) {
   await page.goto('/')
   const skip = page.getByRole('button', { name: 'Skip' })
   if (await skip.isVisible().catch(() => false)) await skip.click()
+  await page.getByTestId('court-picker-field').click()
+  await page.getByTestId('court-picker-sheet').getByTestId('court-picker-option').first().click()
   await page.getByRole('button', { name: /Create game/ }).click()
     await page.getByTestId('game-setup-modal').waitFor()
 }

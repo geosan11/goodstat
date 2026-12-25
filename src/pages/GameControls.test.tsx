@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { AuthProvider } from '../auth/AuthProvider'
 import App from '../App'
 import { db } from '../db/dexie'
+import { pickCourt } from '../test/courtPicker'
 
 beforeEach(async () => {
   await db.delete()
@@ -19,6 +20,7 @@ async function createFromForm(title: string) {
     </AuthProvider>,
   )
   await user.type(await screen.findByLabelText('Game title'), title)
+  await pickCourt(user)
   await user.click(screen.getByRole('button', { name: 'Create game & open Quick-Log' }))
   await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
   await user.click(await screen.findByRole('button', { name: 'Open Quick-Log' }))

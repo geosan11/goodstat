@@ -928,5 +928,52 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!!emptyText.error, 'text post with an empty body and no video is still rejected')
 }
 
+// 0014 Pre-seeded Lagos courts directory
+{
+  const mig = 'supabase/migrations/0014_lagos_courts_directory.sql'
+  for (let i = 0; i < 2; i++) await db.exec(readFileSync(mig, 'utf8'))
+  ok(true, 'migration 0014 applies twice (idempotent)')
+
+  const total = await db.query('select count(*)::int n from public.courts')
+  ok(total.rows[0].n === 37, 'public.courts is seeded with 37 Lagos courts (got ' + total.rows[0].n + ')')
+  const pinned = await db.query('select count(*)::int n from public.courts where lat is not null and lng is not null')
+  ok(pinned.rows[0].n === 31, '31 Lagos courts have verified coordinates (got ' + pinned.rows[0].n + ')')
+  const indoor = await db.query('select count(*)::int n from public.courts where indoor')
+  ok(indoor.rows[0].n === 2, '2 indoor Lagos courts seeded')
+
+  const rowe = await db.query('select name, area, lat, lng from public.courts where slug = $1', ['rowe-park-sports-centre-yaba'])
+  ok(rowe.rows[0]?.name === 'Rowe Park Sports Centre, Yaba' && Number(rowe.rows[0]?.lat) === 6.496938, 'Rowe Park Sports Centre seeded with verified pin')
+
+  // Re-apply must not duplicate or overwrite (ON CONFLICT DO NOTHING)
+  await db.query('update public.courts set name = $1 where slug = $2', ['Edited Rowe', 'rowe-park-sports-centre-yaba'])
+  await db.exec(readFileSync(mig, 'utf8'))
+  const again = await db.query('select count(*)::int n from public.courts')
+  const edited = await db.query('select name from public.courts where slug = $1', ['rowe-park-sports-centre-yaba'])
+  ok(again.rows[0].n === 37 && edited.rows[0].name === 'Edited Rowe', 're-applying 0014 keeps 37 rows and does not overwrite existing courts')
+  await db.query('update public.courts set name = $1 where slug = $2', ['Rowe Park Sports Centre, Yaba', 'rowe-park-sports-centre-yaba'])
+
+  const dup = await db.query('insert into public.courts (slug, name, area, lga) values ($1, $2, $3, $4)', ['rowe-park-sports-centre-yaba', 'Dup', 'Yaba', 'Lagos Mainland']).then(() => ({ error: null }), (e) => ({ error: e.message }))
+  ok(!!dup.error, 'duplicate court slug is rejected by the unique constraint')
+
+  const authRead = await as('authenticated', ids.alice, () => db.query('select slug from public.courts'))
+  ok(!authRead.error && rows(authRead).length === 37, 'authenticated user can read all 37 courts ' + (authRead.error || ''))
+
+  const anonRead = await as('anon', null, () => db.query('select slug from public.courts'))
+  ok(!!anonRead.error || rows(anonRead).length === 0, 'anon cannot read courts')
+
+  const authWrite = await as('authenticated', ids.alice, () => db.query('insert into public.courts (slug, name, area, lga) values ($1, $2, $3, $4)', ['fake-court', 'Fake', 'X', 'Y']))
+  ok(!!authWrite.error, 'authenticated user cannot insert courts')
+  const authUpd = await as('authenticated', ids.alice, () => db.query("update public.courts set name = 'Hacked'"))
+  ok(!!authUpd.error, 'authenticated user cannot update courts')
+  const authDel = await as('authenticated', ids.alice, () => db.query('delete from public.courts'))
+  ok(!!authDel.error, 'authenticated user cannot delete courts')
+
+  const rls = await db.query("select relrowsecurity from pg_class where oid = 'public.courts'::regclass")
+  ok(rls.rows[0]?.relrowsecurity === true, 'RLS is enabled on public.courts')
+  const anonGrant = await db.query("select count(*)::int n from information_schema.role_table_grants where table_schema = 'public' and table_name = 'courts' and grantee = 'anon'")
+  ok(anonGrant.rows[0].n === 0, 'anon has zero grants on public.courts')
+}
+
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

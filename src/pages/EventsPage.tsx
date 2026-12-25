@@ -6,6 +6,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { computeEventPool, formatNaira, matchesOrganizerInvite } from '../lib/events'
+import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
 
 type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
 
@@ -34,7 +35,8 @@ export function EventsPage() {
 
   // Create form state
   const [title, setTitle] = useState('')
-  const [court, setCourt] = useState('')
+  const [courtChoice, setCourtChoice] = useState<CourtChoice | null>(null)
+  const court = courtChoice?.name ?? ''
   const [eventDate, setEventDate] = useState(defaultEventDateInput)
   const [fee, setFee] = useState('5000')
   const [maxPlayers, setMaxPlayers] = useState('24')
@@ -107,7 +109,7 @@ export function EventsPage() {
       })
       setCreateOpen(false)
       setTitle('')
-      setCourt('')
+      setCourtChoice(null)
       setJerseyNotes('')
       setBankInfo('')
       navigate('/events/' + created.id)
@@ -161,16 +163,14 @@ export function EventsPage() {
             />
           </label>
 
-          <label className="block text-xs font-semibold text-muted">
-            Court / Venue
-            <input
-              className="input mt-1 min-h-11 text-sm font-normal"
-              placeholder="e.g. Rowe Park Sports Centre, Yaba"
-              value={court}
-              onChange={(e) => setCourt(e.target.value)}
-              required
-            />
-          </label>
+          <CourtPickerField
+            label="Court / Venue"
+            required
+            placeholder="Select basketball court"
+            value={courtChoice}
+            onChange={setCourtChoice}
+            testId="event-court-picker-field"
+          />
 
           <label className="block text-xs font-semibold text-muted">
             Date &amp; time

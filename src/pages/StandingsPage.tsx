@@ -10,6 +10,7 @@ import {
 } from '../lib/standings'
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
+import { CourtsDirectory } from '../components/CourtsDirectory'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
@@ -86,6 +87,10 @@ export function StandingsPage() {
 
       {loading ? (
         <p className="text-sm text-muted">Loading standings…</p>
+      ) : !hasCompleted && tab === 'courts' ? (
+        <div className="space-y-3" role="tabpanel">
+          <CourtsDirectory />
+        </div>
       ) : !hasCompleted ? (
         <div className="card text-center" data-testid="standings-empty">
           <p className="text-base font-bold">No completed games yet</p>
@@ -126,6 +131,7 @@ export function StandingsPage() {
         </div>
       ) : tab === 'courts' ? (
         <div className="space-y-3" role="tabpanel">
+          <CourtsDirectory />
           <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
           {courtRows.length > 0 && (
             <details className="card !py-2.5" data-testid="standings-follow-courts">

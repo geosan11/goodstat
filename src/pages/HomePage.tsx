@@ -16,6 +16,8 @@ import { LiveNowStrip } from '../components/LiveAlerts'
 import { FollowButton } from '../components/FollowButton'
 import type { Side } from '../lib/types'
 import { CustomSelect } from '../components/CustomSelect'
+import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
+import { findLagosCourtByName } from '../data/lagosCourts'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -38,7 +40,9 @@ export function HomePage() {
   const teams = useLiveQuery(() => db.teams.toArray(), [], [])
 
   const [title, setTitle] = useState('')
-  const [court, setCourt] = useState('')
+  const [courtChoice, setCourtChoice] = useState<CourtChoice | null>(null)
+  const [courtMissing, setCourtMissing] = useState(false)
+  const court = courtChoice?.name ?? ''
   const [selectedTeamId, setSelectedTeamId] = useState('')
   const [setupOpen, setSetupOpen] = useState(false)
 
@@ -50,6 +54,12 @@ export function HomePage() {
     if (!allowedToCreate) return
     const actor = await getLocalUserId(user?.id ?? null)
     const teamId = selectedTeamId || null
+    // Pre-seeded Lagos court with verified coordinates: pin the game so the Court Map
+    // & Leave-By Timer work without anyone dropping a pin by hand.
+    const seeded = courtChoice && !courtChoice.custom ? findLagosCourtByName(courtChoice.name) : findLagosCourtByName(court)
+    const seededPin = seeded && seeded.lat != null && seeded.lng != null ? seeded : null
+    const comp = setup.competition
+    const compHasPin = comp?.venue_lat != null && comp?.venue_lng != null
     const game = await createGameLocal({
       created_by: actor,
       team_id: teamId,
@@ -63,18 +73,25 @@ export function HomePage() {
       period_duration_seconds: setup.period_duration_seconds,
       home_label: setup.home_label,
       away_label: setup.away_label,
-      ...(setup.competition
+      ...(comp
         ? {
-            is_competition: setup.competition.is_competition,
-            venue_name: setup.competition.venue_name.trim() || court.trim() || null,
-            venue_address: setup.competition.venue_address.trim() || null,
-            venue_lat: setup.competition.venue_lat,
-            venue_lng: setup.competition.venue_lng,
-            scheduled_start_at: setup.competition.scheduled_start_at,
-            arrival_buffer_mins: setup.competition.arrival_buffer_mins,
-            traffic_level: setup.competition.traffic_level,
+            is_competition: comp.is_competition,
+            venue_name: comp.venue_name.trim() || court.trim() || null,
+            venue_address: comp.venue_address.trim() || (!compHasPin ? seededPin?.address ?? null : null),
+            venue_lat: compHasPin ? comp.venue_lat : seededPin?.lat ?? comp.venue_lat,
+            venue_lng: compHasPin ? comp.venue_lng : seededPin?.lng ?? comp.venue_lng,
+            scheduled_start_at: comp.scheduled_start_at,
+            arrival_buffer_mins: comp.arrival_buffer_mins,
+            traffic_level: comp.traffic_level,
           }
-        : {}),
+        : seededPin
+          ? {
+              venue_name: court.trim() || seededPin.name,
+              venue_address: seededPin.address,
+              venue_lat: seededPin.lat,
+              venue_lng: seededPin.lng,
+            }
+          : {}),
     })
     const onSide: Record<Side, number> = { home: 0, away: 0 }
     for (const p of setup.players) {
@@ -88,7 +105,8 @@ export function HomePage() {
     }
     setSetupOpen(false)
     setTitle('')
-    setCourt('')
+    setCourtChoice(null)
+    setCourtMissing(false)
     setSelectedTeamId('')
     navigate('/games/' + game.id)
   }
@@ -110,7 +128,17 @@ export function HomePage() {
       <OnboardingFlow />
 
       {allowedToCreate ? (
-        <form id="start-game" onSubmit={(e) => { e.preventDefault(); setSetupOpen(true) }} className="card scroll-mt-20 space-y-4">
+        <form
+            id="start-game"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              // Court is compulsory for every game started here (pickup or team).
+              if (!courtChoice) { setCourtMissing(true); return }
+              setSetupOpen(true)
+            }}
+            className="card scroll-mt-20 space-y-4"
+          >
           <div className="flex items-center justify-between gap-3">
             <h2 className="section-title min-w-0">Start a game</h2>
           </div>
@@ -126,7 +154,19 @@ export function HomePage() {
             />
           </label>
           <input className="input min-h-11" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
-          <input className="input min-h-11" placeholder="Court (optional)" value={court} onChange={(e) => setCourt(e.target.value)} aria-label="Court name" />
+          <div>
+            <CourtPickerField
+              value={courtChoice}
+              required
+              invalid={courtMissing && !courtChoice}
+              onChange={(c) => { setCourtChoice(c); setCourtMissing(false) }}
+            />
+            {courtMissing && !courtChoice && (
+              <p role="alert" className="mt-1.5 text-xs font-semibold text-red-500" data-testid="court-required-hint">
+                Select the basketball court before starting the game.
+              </p>
+            )}
+          </div>
           <button className="btn min-h-12 w-full text-[15px]" type="submit">Create game &amp; open Quick-Log</button>
           <p className="text-xs text-muted">Next: pick the game format, add players and assign sides</p>
         </form>

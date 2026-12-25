@@ -5,6 +5,7 @@ import App from './App'
 import { isSupabaseConfigured } from './lib/supabase'
 import { createGameLocal, createTeamLocal, db } from './db/dexie'
 import { chooseCustomOption } from './test/customSelect'
+import { pickCourt } from './test/courtPicker'
 
 beforeEach(async () => {
   await db.delete()
@@ -45,6 +46,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     const team = await createTeamLocal({ owner_id: 'u1', name: 'Lagos Hoopers' })
     render(<App />)
     await userEvent.type(await screen.findByLabelText('Game title'), 'Evening run')
+    await pickCourt(userEvent.setup())
     await userEvent.click(screen.getByRole('button', { name: /Create game/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open Quick-Log' }))
@@ -56,6 +58,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     await userEvent.click(await screen.findByRole('link', { name: '← Games' }))
     await chooseCustomOption(await screen.findByLabelText('Select team'), { value: team.id })
     await userEvent.type(screen.getByLabelText('Game title'), 'Team scrimmage')
+    await pickCourt(userEvent.setup())
     await userEvent.click(screen.getByRole('button', { name: /Create game/ }))
     await userEvent.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Open Quick-Log' }))
@@ -71,6 +74,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     expect(screen.queryByText('Free test game limit reached')).not.toBeInTheDocument()
     for (const title of ['Test Game 3', 'Test Game 4']) {
       await userEvent.type(await screen.findByLabelText('Game title'), title)
+      await pickCourt(userEvent.setup())
       await userEvent.click(screen.getByRole('button', { name: /Create game/ }))
       await userEvent.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
       await userEvent.click(await screen.findByRole('button', { name: 'Open Quick-Log' }))
