@@ -173,10 +173,31 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 button, a, [role="button"], select, label { touch-action: manipulation; }
 
 /* Mini court lineup (Quick-Log) */
-:root { --court-line: rgba(15, 15, 20, 0.20); --court-floor: #fbfbfc; }
-:root[data-theme="dark"] { --court-line: rgba(255, 255, 255, 0.22); --court-floor: #121217; }
+:root {
+  --court-line: rgba(15, 15, 20, 0.34);
+  --court-line-strong: rgba(15, 15, 20, 0.62);
+  --court-floor: #f6efe6;
+  --court-paint: rgba(110, 13, 37, 0.10);
+  --court-rim: #d9480f;
+  --court-board: rgba(120, 80, 40, 0.07);
+}
+:root[data-theme="dark"] {
+  --court-line: rgba(255, 255, 255, 0.36);
+  --court-line-strong: rgba(255, 255, 255, 0.66);
+  --court-floor: #141419;
+  --court-paint: rgba(216, 68, 106, 0.16);
+  --court-rim: #ff7a3d;
+  --court-board: rgba(255, 255, 255, 0.035);
+}
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { --court-line: rgba(255, 255, 255, 0.22); --court-floor: #121217; }
+  :root:not([data-theme="light"]) {
+    --court-line: rgba(255, 255, 255, 0.36);
+    --court-line-strong: rgba(255, 255, 255, 0.66);
+    --court-floor: #141419;
+    --court-paint: rgba(216, 68, 106, 0.16);
+    --court-rim: #ff7a3d;
+    --court-board: rgba(255, 255, 255, 0.035);
+  }
 }
 .court-card {
   background-color: var(--court-floor);
@@ -200,8 +221,9 @@ button, a, [role="button"], select, label { touch-action: manipulation; }
   white-space: nowrap;
   z-index: 5;
 }
-/* Two-team court: sized so both baselines fit a 390x844 phone without scrolling. */
-.court-fit { height: clamp(24rem, calc(100dvh - 22rem), 34rem); }
+/* Regulation FIBA full court, 15 m wide x 28 m long. Width drives height so the
+   diagram keeps true proportions (circles stay circles) on every screen. */
+.court-board { width: 100%; max-width: 24rem; aspect-ratio: 312 / 572; /* viewBox incl. 6-unit margin around the 300x560 court */ }
 .quicklog-scoreboard { padding: 1rem 0.875rem 1.125rem; }
 .court-selected-ring {
   --tw-ring-color: #6e0d25;
