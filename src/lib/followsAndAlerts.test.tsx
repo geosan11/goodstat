@@ -122,7 +122,7 @@ describe('Follows & competition start alerts (data)', () => {
     const { GoodstatDB } = await import('../db/dexie')
     const next = new GoodstatDB(name)
     await next.open()
-    expect(next.verno).toBe(9)
+    expect(next.verno).toBeGreaterThanOrEqual(9)
     expect(await next.table('games').get('g-old')).toBeTruthy()
     expect(next.tables.map((t) => t.name)).toEqual(expect.arrayContaining(['user_follows', 'competition_alerts']))
     next.close()

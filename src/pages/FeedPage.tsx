@@ -5,6 +5,7 @@ import { createFeedPostLocal, db, deleteFeedPostLocal, FEED_POST_MAX_LENGTH, get
 import { useAuth } from '../auth/AuthProvider'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
+import { EventsShortcut } from '../components/EventsShortcut'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import type { FeedCategory } from '../lib/types'
@@ -89,7 +90,7 @@ export function FeedPage() {
       <div className="flex items-baseline justify-between">
         <h1 className="page-title">Feed</h1>
         <div className="flex items-center gap-3">
-          <StandingsShortcut />
+          <div className="flex items-center gap-2"><EventsShortcut /><StandingsShortcut /></div>
           <Link to="/" className="link-quiet text-sm">Games</Link>
         </div>
       </div>

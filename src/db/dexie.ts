@@ -21,7 +21,15 @@ import {
 } from '../lib/marketplace'
 import type { MarketplaceCondition } from '../lib/marketplace'
 import { buildAlertTargets } from '../lib/followsAndAlerts'
-import type { UserFollow } from '../lib/types'
+import type {
+  EventChecklistItem, EventOrganizer, EventRegistration, EventStatus,
+  GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
+  OrganizerPayoutStatus, RegistrationPaymentStatus, UserFollow,
+} from '../lib/types'
+import {
+  buildEventCode, DEFAULT_CHECKLIST_ITEMS, EVENT_COURT_MAX, EVENT_NOTES_MAX,
+  EVENT_TITLE_MAX, generateRegistrationNumber, normalizeContact, ORGANIZER_ROLE_MAX,
+} from '../lib/events'
 
 export type LocalProfile = Profile & LocalFlags
 export type LocalTeam = Team & LocalFlags
@@ -36,6 +44,10 @@ export type LocalMarketplaceListing = MarketplaceListing & LocalFlags
 export type LocalCompetitionCheckin = CompetitionCheckin & LocalFlags
 export type LocalUserFollow = UserFollow & LocalFlags
 export type LocalCompetitionAlert = CompetitionAlert & LocalFlags
+export type LocalEvent = GoodstatEvent & LocalFlags
+export type LocalEventRegistration = EventRegistration & LocalFlags
+export type LocalEventOrganizer = EventOrganizer & LocalFlags
+export type LocalEventChecklistItem = EventChecklistItem & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -57,6 +69,10 @@ export class GoodstatDB extends Dexie {
   competition_checkins!: EntityTable<LocalCompetitionCheckin, 'id'>
   user_follows!: EntityTable<LocalUserFollow, 'id'>
   competition_alerts!: EntityTable<LocalCompetitionAlert, 'id'>
+  events!: EntityTable<LocalEvent, 'id'>
+  event_registrations!: EntityTable<LocalEventRegistration, 'id'>
+  event_organizers!: EntityTable<LocalEventOrganizer, 'id'>
+  event_checklist_items!: EntityTable<LocalEventChecklistItem, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -115,6 +131,14 @@ export class GoodstatDB extends Dexie {
     this.version(9).stores({
       user_follows: 'id, follower_user_id, [follower_user_id+target_type+target_id], target_type, target_id, updated_at, _dirty',
       competition_alerts: 'id, &game_id, organizer_user_id, started_at, updated_at, _dirty',
+    })
+    // Event registration, co-organizer invites, payouts & preparation checklist.
+    // Adds new stores only; every existing store and its rows are kept untouched.
+    this.version(10).stores({
+      events: 'id, host_user_id, status, event_date, updated_at, _dirty',
+      event_registrations: 'id, event_id, user_id, [event_id+registration_number], payment_status, updated_at, _dirty',
+      event_organizers: 'id, event_id, host_user_id, invitee_user_id, invitee_contact, invite_status, updated_at, _dirty',
+      event_checklist_items: 'id, event_id, sort_order, updated_at, _dirty',
     })
   }
 }
@@ -1092,4 +1116,402 @@ export async function createCompetitionAlertLocal(gameId: string, organizerName?
     return (await db.competition_alerts.where('game_id').equals(gameId).first()) ?? null
   }
   return row
+}
+
+// ---------------------------------------------------------------------------
+// Events, Player Registration, Co-Organizer Invites & Payouts (v10)
+// ---------------------------------------------------------------------------
+
+export async function createEventLocal(input: {
+  host_user_id: string
+  host_name?: string | null
+  title: string
+  court_name: string
+  event_date: string
+  registration_fee_ngn: number
+  max_players: number
+  jersey_notes?: string | null
+  bank_account_info?: string | null
+}): Promise<LocalEvent> {
+  const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
+  if (!title) throw new Error('Event title is required.')
+  const court = input.court_name.trim().slice(0, EVENT_COURT_MAX)
+  if (!court) throw new Error('Court or venue name is required.')
+  const fee = Math.max(0, Math.round(Number.isFinite(input.registration_fee_ngn) ? input.registration_fee_ngn : 0))
+  const maxPlayers = Math.max(2, Math.min(500, Math.round(Number.isFinite(input.max_players) ? input.max_players : 24)))
+  const eventDate = input.event_date.trim() || nowIso()
+  const ts = nowIso()
+  const event: LocalEvent = {
+    id: newId(),
+    host_user_id: input.host_user_id,
+    host_name: input.host_name?.trim().slice(0, 100) || null,
+    title,
+    event_code: buildEventCode(title, eventDate),
+    court_name: court,
+    event_date: eventDate,
+    registration_fee_ngn: fee,
+    max_players: maxPlayers,
+    jersey_notes: input.jersey_notes?.trim().slice(0, EVENT_NOTES_MAX) || null,
+    bank_account_info: input.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null,
+    status: 'open',
+    deleted_at: null,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }
+  const defaults: LocalEventChecklistItem[] = DEFAULT_CHECKLIST_ITEMS.map((item, idx) => ({
+    id: newId(),
+    event_id: event.id,
+    label: item.label,
+    budget_ngn: item.budget_ngn,
+    completed: false,
+    sort_order: idx,
+    deleted_at: null,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }))
+  await db.transaction('rw', db.events, db.event_checklist_items, db.sync_queue, async () => {
+    await db.events.put(event)
+    await enqueue('events', 'upsert', event.id, stripLocal(event))
+    for (const c of defaults) {
+      await db.event_checklist_items.put(c)
+      await enqueue('event_checklist_items', 'upsert', c.id, stripLocal(c))
+    }
+  })
+  return event
+}
+
+export async function updateEventLocal(
+  eventId: string,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status'>>,
+): Promise<LocalEvent | null> {
+  let updated: LocalEvent | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.events, db.sync_queue, async () => {
+    const existing = await db.events.get(eventId)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEvent = {
+      ...existing,
+      ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, EVENT_TITLE_MAX) || existing.title } : {}),
+      ...(patch.court_name !== undefined ? { court_name: patch.court_name.trim().slice(0, EVENT_COURT_MAX) || existing.court_name } : {}),
+      ...(patch.event_date !== undefined ? { event_date: patch.event_date } : {}),
+      ...(patch.registration_fee_ngn !== undefined ? { registration_fee_ngn: Math.max(0, Math.round(patch.registration_fee_ngn)) } : {}),
+      ...(patch.max_players !== undefined ? { max_players: Math.max(2, Math.min(500, Math.round(patch.max_players))) } : {}),
+      ...(patch.jersey_notes !== undefined ? { jersey_notes: patch.jersey_notes?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
+      ...(patch.bank_account_info !== undefined ? { bank_account_info: patch.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
+      ...(patch.status !== undefined ? { status: patch.status as EventStatus } : {}),
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.events.put(next)
+    await enqueue('events', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function registerForEventLocal(input: {
+  event_id: string
+  user_id: string | null
+  player_name: string
+  phone?: string | null
+  jersey_size: JerseySize
+  preferred_position: 1 | 2 | 3 | 4 | 5
+}): Promise<LocalEventRegistration> {
+  const playerName = input.player_name.trim().slice(0, 80)
+  if (!playerName) throw new Error('Player name is required.')
+  const ts = nowIso()
+  let created!: LocalEventRegistration
+  await db.transaction('rw', db.events, db.event_registrations, db.sync_queue, async () => {
+    const ev = await db.events.get(input.event_id)
+    if (!ev || ev.deleted_at) throw new Error('Event not found.')
+    if (ev.status !== 'open') throw new Error('Registration is closed for this event.')
+    const allRegs = await db.event_registrations.where('event_id').equals(ev.id).toArray()
+    const activeRegs = allRegs.filter((r) => !r.deleted_at && r.payment_status !== 'refunded')
+    if (input.user_id) {
+      const dup = activeRegs.find((r) => r.user_id === input.user_id)
+      if (dup) throw new Error('You are already registered (' + dup.registration_number + ').')
+    }
+    if (activeRegs.length >= ev.max_players) {
+      throw new Error('This event has reached its max capacity of ' + ev.max_players + ' players.')
+    }
+    const id = newId()
+    const regNumber = generateRegistrationNumber(
+      ev.event_code,
+      allRegs.map((r) => r.registration_number),
+      id,
+    )
+    const isFree = ev.registration_fee_ngn <= 0
+    const row: LocalEventRegistration = {
+      id,
+      event_id: ev.id,
+      user_id: input.user_id,
+      player_name: playerName,
+      phone: input.phone?.trim().slice(0, 32) || null,
+      jersey_size: input.jersey_size,
+      preferred_position: input.preferred_position,
+      registration_number: regNumber,
+      payment_status: isFree ? 'paid' : 'pending',
+      amount_ngn: Math.max(0, Math.round(ev.registration_fee_ngn)),
+      payment_method: isFree ? 'free' : 'manual',
+      payment_reference: null,
+      paid_at: isFree ? ts : null,
+      deleted_at: null,
+      created_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_registrations.put(row)
+    await enqueue('event_registrations', 'upsert', row.id, stripLocal(row))
+    created = row
+  })
+  return created
+}
+
+export async function updateRegistrationPaymentLocal(input: {
+  registration_id: string
+  payment_status: RegistrationPaymentStatus
+  payment_reference?: string | null
+  payment_method?: 'manual' | 'paystack' | 'free'
+}): Promise<LocalEventRegistration | null> {
+  let updated: LocalEventRegistration | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_registrations, db.sync_queue, async () => {
+    const existing = await db.event_registrations.get(input.registration_id)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventRegistration = {
+      ...existing,
+      payment_status: input.payment_status,
+      payment_method: input.payment_method ?? existing.payment_method,
+      payment_reference: input.payment_reference !== undefined
+        ? (input.payment_reference?.trim().slice(0, 80) || null)
+        : existing.payment_reference,
+      paid_at: input.payment_status === 'paid' ? (existing.paid_at ?? ts) : null,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_registrations.put(next)
+    await enqueue('event_registrations', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function inviteEventOrganizerLocal(input: {
+  event_id: string
+  host_user_id: string
+  invitee_name: string
+  invitee_contact: string
+  invitee_user_id?: string | null
+  role: string
+  agreed_payout_ngn: number
+}): Promise<LocalEventOrganizer> {
+  const name = input.invitee_name.trim().slice(0, 80)
+  const contact = normalizeContact(input.invitee_contact)
+  const role = input.role.trim().slice(0, ORGANIZER_ROLE_MAX)
+  if (!name) throw new Error('Co-organizer name is required.')
+  if (!contact) throw new Error('Email or @handle is required.')
+  if (!role) throw new Error('Role is required.')
+  const payout = Math.max(0, Math.round(Number.isFinite(input.agreed_payout_ngn) ? input.agreed_payout_ngn : 0))
+  const ts = nowIso()
+  let saved!: LocalEventOrganizer
+  await db.transaction('rw', db.event_organizers, db.sync_queue, async () => {
+    const existing = (await db.event_organizers.where('event_id').equals(input.event_id).toArray())
+      .find((o) => !o.deleted_at && normalizeContact(o.invitee_contact) === contact)
+    if (existing) throw new Error('This organizer has already been invited to this event.')
+    const row: LocalEventOrganizer = {
+      id: newId(),
+      event_id: input.event_id,
+      host_user_id: input.host_user_id,
+      invitee_user_id: input.invitee_user_id ?? null,
+      invitee_name: name,
+      invitee_contact: contact,
+      role,
+      invite_status: 'pending',
+      decline_note: null,
+      responded_at: null,
+      agreed_payout_ngn: payout,
+      payout_status: 'unpaid',
+      payout_method: 'manual',
+      payout_reference: null,
+      bank_name: null,
+      bank_account_number: null,
+      bank_account_name: null,
+      paid_at: null,
+      deleted_at: null,
+      created_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_organizers.put(row)
+    await enqueue('event_organizers', 'upsert', row.id, stripLocal(row))
+    saved = row
+  })
+  return saved
+}
+
+export async function respondToOrganizerInviteLocal(input: {
+  organizer_id: string
+  invite_status: Extract<OrganizerInviteStatus, 'accepted' | 'declined'>
+  responder_user_id?: string | null
+  decline_note?: string | null
+}): Promise<LocalEventOrganizer | null> {
+  let updated: LocalEventOrganizer | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_organizers, db.sync_queue, async () => {
+    const existing = await db.event_organizers.get(input.organizer_id)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventOrganizer = {
+      ...existing,
+      invite_status: input.invite_status,
+      invitee_user_id: existing.invitee_user_id ?? input.responder_user_id ?? null,
+      decline_note: input.invite_status === 'declined' ? (input.decline_note?.trim().slice(0, 200) || null) : null,
+      responded_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_organizers.put(next)
+    await enqueue('event_organizers', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function removeEventOrganizerLocal(organizerId: string): Promise<void> {
+  const ts = nowIso()
+  await db.transaction('rw', db.event_organizers, db.sync_queue, async () => {
+    const existing = await db.event_organizers.get(organizerId)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventOrganizer = { ...existing, deleted_at: ts, updated_at: ts, _dirty: 1 }
+    await db.event_organizers.put(next)
+    await enqueue('event_organizers', 'upsert', next.id, stripLocal(next))
+  })
+}
+
+export async function updateOrganizerBankDetailsLocal(input: {
+  organizer_id: string
+  bank_name: string
+  bank_account_number: string
+  bank_account_name: string
+}): Promise<LocalEventOrganizer | null> {
+  let updated: LocalEventOrganizer | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_organizers, db.sync_queue, async () => {
+    const existing = await db.event_organizers.get(input.organizer_id)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventOrganizer = {
+      ...existing,
+      bank_name: input.bank_name.trim().slice(0, 80) || null,
+      bank_account_number: input.bank_account_number.trim().slice(0, 24) || null,
+      bank_account_name: input.bank_account_name.trim().slice(0, 100) || null,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_organizers.put(next)
+    await enqueue('event_organizers', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function recordOrganizerPayoutLocal(input: {
+  organizer_id: string
+  payout_status: OrganizerPayoutStatus
+  payout_method?: OrganizerPayoutMethod
+  payout_reference?: string | null
+}): Promise<LocalEventOrganizer | null> {
+  let updated: LocalEventOrganizer | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_organizers, db.sync_queue, async () => {
+    const existing = await db.event_organizers.get(input.organizer_id)
+    if (!existing || existing.deleted_at) return
+    if (existing.invite_status !== 'accepted' && input.payout_status === 'paid') {
+      throw new Error('Only accepted co-organizers can be marked paid.')
+    }
+    const next: LocalEventOrganizer = {
+      ...existing,
+      payout_status: input.payout_status,
+      payout_method: input.payout_method ?? existing.payout_method,
+      payout_reference: input.payout_reference !== undefined
+        ? (input.payout_reference?.trim().slice(0, 80) || null)
+        : existing.payout_reference,
+      paid_at: input.payout_status === 'paid' ? (existing.paid_at ?? ts) : null,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_organizers.put(next)
+    await enqueue('event_organizers', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function toggleChecklistItemLocal(itemId: string): Promise<LocalEventChecklistItem | null> {
+  let updated: LocalEventChecklistItem | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_checklist_items, db.sync_queue, async () => {
+    const existing = await db.event_checklist_items.get(itemId)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventChecklistItem = {
+      ...existing,
+      completed: !existing.completed,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_checklist_items.put(next)
+    await enqueue('event_checklist_items', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function updateChecklistItemBudgetLocal(itemId: string, budgetNgn: number): Promise<LocalEventChecklistItem | null> {
+  let updated: LocalEventChecklistItem | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.event_checklist_items, db.sync_queue, async () => {
+    const existing = await db.event_checklist_items.get(itemId)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventChecklistItem = {
+      ...existing,
+      budget_ngn: Math.max(0, Math.round(Number.isFinite(budgetNgn) ? budgetNgn : 0)),
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_checklist_items.put(next)
+    await enqueue('event_checklist_items', 'upsert', next.id, stripLocal(next))
+    updated = next
+  })
+  return updated
+}
+
+export async function addChecklistItemLocal(input: {
+  event_id: string
+  label: string
+  budget_ngn?: number
+}): Promise<LocalEventChecklistItem> {
+  const label = input.label.trim().slice(0, 100)
+  if (!label) throw new Error('Checklist item label is required.')
+  const ts = nowIso()
+  let saved!: LocalEventChecklistItem
+  await db.transaction('rw', db.event_checklist_items, db.sync_queue, async () => {
+    const existing = await db.event_checklist_items.where('event_id').equals(input.event_id).toArray()
+    const nextOrder = existing.reduce((m, c) => Math.max(m, c.sort_order), -1) + 1
+    const row: LocalEventChecklistItem = {
+      id: newId(),
+      event_id: input.event_id,
+      label,
+      budget_ngn: Math.max(0, Math.round(Number.isFinite(input.budget_ngn ?? 0) ? (input.budget_ngn ?? 0) : 0)),
+      completed: false,
+      sort_order: nextOrder,
+      deleted_at: null,
+      created_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.event_checklist_items.put(row)
+    await enqueue('event_checklist_items', 'upsert', row.id, stripLocal(row))
+    saved = row
+  })
+  return saved
 }

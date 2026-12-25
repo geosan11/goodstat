@@ -747,5 +747,141 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(rows(pub).length === 1, 'competition_alerts is in supabase_realtime publication')
 }
 
+
+// 0012 events, registration numbers, co-organizer invites & payout ledger
+{
+  for (let i = 0; i < 2; i++) await db.exec(readFileSync('supabase/migrations/0012_events_registration_payouts.sql', 'utf8'))
+  ok(true, 'migration 0012 applies twice (idempotent)')
+
+  const outsider = '55555555-5555-5555-5555-555555555555'
+  const player1 = '66666666-6666-6666-6666-666666666666'
+  await db.query("insert into auth.users (id, email) values ($1, 'outsider@test.dev'), ($2, 'player1@test.dev') on conflict do nothing", [outsider, player1])
+  await db.query("insert into public.profiles (id, handle, display_name) values ($1, 'outsider', 'Outsider'), ($2, 'player1', 'Player One') on conflict do nothing", [outsider, player1])
+
+  // Host creates an open event
+  const evRes = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.events (host_user_id, host_name, title, event_code, court_name, event_date, registration_fee_ngn, max_players) values ($1, 'Sanni', 'goodStat Lagos Launch Cup', 'LAG26', 'Rowe Park', now() + interval '7 days', 5000, 24) returning id",
+    [ids.owner]))
+  ok(!evRes.error && rows(evRes).length === 1, 'host can create an event ' + (evRes.error || ''))
+  const eventId = rows(evRes)[0].id
+
+  // Outsider cannot spoof host_user_id
+  const spoofEv = await as('authenticated', outsider, () => db.query(
+    "insert into public.events (host_user_id, title, event_code, court_name, event_date) values ($1, 'Fake', 'FAK26', 'Court', now())",
+    [ids.owner]))
+  ok(!!spoofEv.error, 'outsider cannot create an event under another host_user_id')
+
+  // Authenticated player can read open event; anon cannot
+  const playerReadEv = await as('authenticated', player1, () => db.query("select id from public.events where id = $1", [eventId]))
+  ok(rows(playerReadEv).length === 1, 'authenticated player can read open event')
+  const anonEv = await as('anon', null, () => db.query("select id from public.events"))
+  ok(!!anonEv.error, 'anon has zero access to events')
+
+  // Host creates checklist item; non-host cannot
+  const chkHost = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.event_checklist_items (event_id, label, budget_ngn) values ($1, 'Court booked', 40000) returning id", [eventId]))
+  ok(!chkHost.error && rows(chkHost).length === 1, 'host can add checklist item')
+  const chkOut = await as('authenticated', outsider, () => db.query(
+    "insert into public.event_checklist_items (event_id, label, budget_ngn) values ($1, 'Hack', 0)", [eventId]))
+  ok(!!chkOut.error, 'non-host cannot add checklist item')
+
+  // Player registers for open event (pending payment); cannot self-mark paid on a paid event
+  const selfPaid = await as('authenticated', player1, () => db.query(
+    "insert into public.event_registrations (event_id, user_id, player_name, jersey_size, preferred_position, registration_number, payment_status, amount_ngn) values ($1, $2, 'Player One', 'L', 2, 'GS-LAG26-001', 'paid', 5000)",
+    [eventId, player1]))
+  ok(!!selfPaid.error, 'player cannot self-insert payment_status = paid on a paid event')
+
+  const reg1 = await as('authenticated', player1, () => db.query(
+    "insert into public.event_registrations (event_id, user_id, player_name, jersey_size, preferred_position, registration_number, payment_status, amount_ngn) values ($1, $2, 'Player One', 'L', 2, 'GS-LAG26-001', 'pending', 5000) returning id",
+    [eventId, player1]))
+  ok(!reg1.error && rows(reg1).length === 1, 'player can register themselves with pending payment ' + (reg1.error || ''))
+  const reg1Id = rows(reg1)[0].id
+
+  // Unique registration number per event enforced
+  const dupRegNum = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.event_registrations (event_id, user_id, player_name, registration_number, amount_ngn) values ($1, $2, 'Dup', 'GS-LAG26-001', 5000)",
+    [eventId, ids.bob]))
+  ok(!!dupRegNum.error, 'duplicate registration_number in same event is rejected')
+
+  // Player can read own registration; outsider cannot read player1 registration
+  const p1Own = await as('authenticated', player1, () => db.query("select id from public.event_registrations where event_id = $1", [eventId]))
+  ok(rows(p1Own).length === 1, 'player can read their own registration')
+  const outReadReg = await as('authenticated', outsider, () => db.query("select id from public.event_registrations where event_id = $1", [eventId]))
+  ok(rows(outReadReg).length === 0, 'outsider cannot read another player registration')
+
+  // Player cannot self-update payment_status to paid
+  const p1SelfPay = await as('authenticated', player1, () => db.query(
+    "update public.event_registrations set payment_status = 'paid' where id = $1 returning id", [reg1Id]))
+  ok(!p1SelfPay.error && rows(p1SelfPay).length === 0, 'player cannot self-update payment_status to paid')
+
+  // Host invites Alice (by handle) and Bob (by user_id) as co-organizers; outsider cannot invite
+  const outInv = await as('authenticated', outsider, () => db.query(
+    "insert into public.event_organizers (event_id, host_user_id, invitee_name, invitee_contact, role, agreed_payout_ngn) values ($1, $2, 'Alice', 'alice', 'Stat Keeper', 15000)",
+    [eventId, outsider]))
+  ok(!!outInv.error, 'non-host cannot invite co-organizers')
+
+  const invAliceRes = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.event_organizers (event_id, host_user_id, invitee_name, invitee_contact, role, agreed_payout_ngn) values ($1, $2, 'Alice', 'alice', 'Stat Keeper', 15000) returning id",
+    [eventId, ids.owner]))
+  ok(!invAliceRes.error && rows(invAliceRes).length === 1, 'host can invite co-organizer by handle ' + (invAliceRes.error || ''))
+  const orgAliceId = rows(invAliceRes)[0].id
+
+  const invBobRes = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.event_organizers (event_id, host_user_id, invitee_user_id, invitee_name, invitee_contact, role, agreed_payout_ngn) values ($1, $2, $3, 'Bob', 'bob@example.test', 'Court Coordinator', 20000) returning id",
+    [eventId, ids.owner, ids.bob]))
+  ok(!invBobRes.error && rows(invBobRes).length === 1, 'host can invite co-organizer by user_id ' + (invBobRes.error || ''))
+  const orgBobId = rows(invBobRes)[0].id
+
+  // Outsider cannot read organizer invites/payouts
+  const outOrgRead = await as('authenticated', outsider, () => db.query("select id from public.event_organizers where event_id = $1", [eventId]))
+  ok(rows(outOrgRead).length === 0, 'outsider cannot read organizer invites or payouts')
+
+  // Pending organizer (Alice) can read her own invite, cannot yet read full roster
+  const aliceSeesInv = await as('authenticated', ids.alice, () => db.query("select id from public.event_organizers where id = $1", [orgAliceId]))
+  ok(rows(aliceSeesInv).length === 1, 'invited organizer can read their own pending invite by handle')
+  const alicePreRoster = await as('authenticated', ids.alice, () => db.query("select id from public.event_registrations where event_id = $1", [eventId]))
+  ok(rows(alicePreRoster).length === 0, 'pending (not yet accepted) organizer cannot read full event roster')
+
+  // Invited organizer CANNOT tamper with agreed_payout_ngn or payout_status
+  const aliceTamper = await as('authenticated', ids.alice, () => db.query(
+    "update public.event_organizers set invite_status = 'accepted', agreed_payout_ngn = 999999 where id = $1 returning id", [orgAliceId]))
+  ok(!!aliceTamper.error, 'invited organizer cannot tamper with agreed_payout_ngn')
+  const aliceSelfPaid = await as('authenticated', ids.alice, () => db.query(
+    "update public.event_organizers set invite_status = 'accepted', payout_status = 'paid' where id = $1 returning id", [orgAliceId]))
+  ok(!!aliceSelfPaid.error, 'invited organizer cannot self-mark payout_status = paid')
+
+  // Alice accepts her invite cleanly; Bob declines with a note
+  const aliceAccept = await as('authenticated', ids.alice, () => db.query(
+    "update public.event_organizers set invite_status = 'accepted', responded_at = now() where id = $1 returning invite_status, invitee_user_id", [orgAliceId]))
+  ok(!aliceAccept.error && rows(aliceAccept)[0]?.invite_status === 'accepted' && rows(aliceAccept)[0]?.invitee_user_id === ids.alice, 'invited organizer can accept invite and bind invitee_user_id ' + (aliceAccept.error || ''))
+
+  const bobDecline = await as('authenticated', ids.bob, () => db.query(
+    "update public.event_organizers set invite_status = 'declined', decline_note = 'Out of town', responded_at = now() where id = $1 returning invite_status", [orgBobId]))
+  ok(!bobDecline.error && rows(bobDecline)[0]?.invite_status === 'declined', 'invited organizer can decline invite with note ' + (bobDecline.error || ''))
+
+  // Outsider cannot accept/modify Alice or Bob invite
+  const outMutateInv = await as('authenticated', outsider, () => db.query(
+    "update public.event_organizers set invite_status = 'declined' where id = $1 returning id", [orgAliceId]))
+  ok(!outMutateInv.error && rows(outMutateInv).length === 0, 'outsider cannot modify someone else organizer invite')
+
+  // Now that Alice is accepted, she can read the full roster and mark player1 paid
+  const aliceRoster = await as('authenticated', ids.alice, () => db.query("select id from public.event_registrations where event_id = $1", [eventId]))
+  ok(rows(aliceRoster).length === 1, 'accepted co-organizer can read full event roster')
+  const aliceMarkPaid = await as('authenticated', ids.alice, () => db.query(
+    "update public.event_registrations set payment_status = 'paid', payment_reference = 'GTB-001', paid_at = now() where id = $1 returning payment_status", [reg1Id]))
+  ok(!aliceMarkPaid.error && rows(aliceMarkPaid)[0]?.payment_status === 'paid', 'accepted co-organizer can mark a registration paid')
+
+  // Host records payout for Alice
+  const hostPay = await as('authenticated', ids.owner, () => db.query(
+    "update public.event_organizers set payout_status = 'paid', payout_method = 'manual', payout_reference = 'TRF-8841', paid_at = now() where id = $1 returning payout_status", [orgAliceId]))
+  ok(!hostPay.error && rows(hostPay)[0]?.payout_status === 'paid', 'host can record organizer payout')
+
+  // Anon has zero access to all 0012 tables
+  for (const tbl of ['event_registrations', 'event_organizers', 'event_checklist_items']) {
+    const ar = await as('anon', null, () => db.query('select id from public.' + tbl))
+    ok(!!ar.error, 'anon has zero access to ' + tbl)
+  }
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

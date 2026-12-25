@@ -1,0 +1,371 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { createEventLocal, db, getLocalUserId } from '../db/dexie'
+import { useAuth } from '../auth/AuthProvider'
+import { BackButton } from '../components/BackButton'
+import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
+import { computeEventPool, formatNaira, matchesOrganizerInvite } from '../lib/events'
+
+type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
+
+function defaultEventDateInput(): string {
+  const d = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+  d.setHours(9, 0, 0, 0)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' + pad(d.getMinutes())
+}
+
+export function EventsPage() {
+  const { user } = useAuth()
+  const navigate = useNavigate()
+  const [uid, setUid] = useState<string | null>(null)
+  useEffect(() => { let alive = true; void getLocalUserId(user?.id ?? null).then((id) => { if (alive) setUid(id) }); return () => { alive = false } }, [user?.id])
+
+  const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
+  const events = useLiveQuery(() => db.events.orderBy('event_date').toArray(), [], [])
+  const registrations = useLiveQuery(() => db.event_registrations.toArray(), [], [])
+  const organizers = useLiveQuery(() => db.event_organizers.toArray(), [], [])
+  const checklist = useLiveQuery(() => db.event_checklist_items.toArray(), [], [])
+
+  const [filter, setFilter] = useState<EventFilter>('all')
+  const [createOpen, setCreateOpen] = useState(false)
+  const [showOptional, setShowOptional] = useState(false)
+
+  // Create form state
+  const [title, setTitle] = useState('')
+  const [court, setCourt] = useState('')
+  const [eventDate, setEventDate] = useState(defaultEventDateInput)
+  const [fee, setFee] = useState('5000')
+  const [maxPlayers, setMaxPlayers] = useState('24')
+  const [jerseyNotes, setJerseyNotes] = useState('')
+  const [bankInfo, setBankInfo] = useState('')
+  const [err, setErr] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+
+  const identity = useMemo(() => ({
+    userId: uid,
+    email: user?.email ?? null,
+    handle: profile?.handle ?? null,
+  }), [uid, user?.email, profile?.handle])
+
+  const activeEvents = useMemo(
+    () => events.filter((e) => !e.deleted_at),
+    [events],
+  )
+  const eventsById = useMemo(
+    () => new Map(activeEvents.map((e) => [e.id, e])),
+    [activeEvents],
+  )
+
+  const pendingInvites = useMemo(
+    () => organizers.filter((o) => !o.deleted_at && o.invite_status === 'pending' && matchesOrganizerInvite(o, identity)),
+    [organizers, identity],
+  )
+
+  const filteredEvents = useMemo(() => {
+    return activeEvents.filter((ev) => {
+      if (filter === 'open') return ev.status === 'open'
+      if (filter === 'hosting') {
+        const isCoOrg = organizers.some(
+          (o) => o.event_id === ev.id && !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity),
+        )
+        return ev.host_user_id === uid || isCoOrg
+      }
+      if (filter === 'registered') {
+        return registrations.some((r) => r.event_id === ev.id && !r.deleted_at && r.payment_status !== 'refunded' && r.user_id === uid)
+      }
+      return true
+    })
+  }, [activeEvents, filter, organizers, registrations, uid, identity])
+
+  async function handleCreate(e: FormEvent) {
+    e.preventDefault()
+    setErr(null)
+    if (!title.trim()) { setErr('Give your event a title.'); return }
+    if (!court.trim()) { setErr('Enter the court or venue name.'); return }
+    const parsedFee = Number(fee || '0')
+    const parsedMax = Number(maxPlayers || '24')
+    if (!Number.isFinite(parsedFee) || parsedFee < 0) { setErr('Registration fee must be 0 or more.'); return }
+    if (!Number.isFinite(parsedMax) || parsedMax < 2) { setErr('Capacity must be at least 2 players.'); return }
+
+    setCreating(true)
+    try {
+      const actor = await getLocalUserId(user?.id ?? null)
+      const hostName = profile?.display_name?.trim() || (profile?.handle ? '@' + profile.handle : null) || user?.email?.split('@')[0] || 'Host'
+      const isoDate = eventDate ? new Date(eventDate).toISOString() : new Date().toISOString()
+      const created = await createEventLocal({
+        host_user_id: actor,
+        host_name: hostName,
+        title,
+        court_name: court,
+        event_date: isoDate,
+        registration_fee_ngn: parsedFee,
+        max_players: parsedMax,
+        jersey_notes: jerseyNotes,
+        bank_account_info: bankInfo,
+      })
+      setCreateOpen(false)
+      setTitle('')
+      setCourt('')
+      setJerseyNotes('')
+      setBankInfo('')
+      navigate('/events/' + created.id)
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Could not create event.')
+    } finally {
+      setCreating(false)
+    }
+  }
+
+  return (
+    <section className="space-y-5">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <BackButton to="/" />
+          <h1 className="page-title truncate">Events</h1>
+        </div>
+        <button
+          type="button"
+          onClick={() => setCreateOpen((v) => !v)}
+          data-testid="toggle-create-event"
+          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#6e0d25] px-3.5 text-xs font-extrabold text-white transition-colors hover:bg-[#57091d]"
+        >
+          {createOpen ? 'Close' : '+ Launch Event'}
+        </button>
+      </div>
+
+      <PendingEventInvitesBanner
+        invites={pendingInvites}
+        eventsById={eventsById}
+        responderUserId={uid}
+      />
+
+      {createOpen && (
+        <form onSubmit={handleCreate} data-testid="create-event-form" className="card space-y-3.5">
+          <div>
+            <h2 className="section-title">Launch a Competition Event</h2>
+            <p className="mt-0.5 text-xs text-muted">
+              Collect registrations, issue reg numbers, and invite co-organizers.
+            </p>
+          </div>
+
+          <label className="block text-xs font-semibold text-muted">
+            Event title
+            <input
+              className="input mt-1 min-h-11 text-sm font-normal"
+              placeholder="e.g. goodStat Lagos Launch Cup"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              required
+            />
+          </label>
+
+          <label className="block text-xs font-semibold text-muted">
+            Court / Venue
+            <input
+              className="input mt-1 min-h-11 text-sm font-normal"
+              placeholder="e.g. Rowe Park Sports Centre, Yaba"
+              value={court}
+              onChange={(e) => setCourt(e.target.value)}
+              required
+            />
+          </label>
+
+          <label className="block text-xs font-semibold text-muted">
+            Date &amp; time
+            <input
+              type="datetime-local"
+              className="input mt-1 min-h-11 text-sm font-normal"
+              value={eventDate}
+              onChange={(e) => setEventDate(e.target.value)}
+              required
+            />
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-semibold text-muted">
+              Fee (₦ NGN)
+              <input
+                type="number"
+                min={0}
+                step={500}
+                className="input mt-1 min-h-11 text-sm font-normal tabular-nums"
+                value={fee}
+                onChange={(e) => setFee(e.target.value)}
+              />
+            </label>
+            <label className="block text-xs font-semibold text-muted">
+              Max players
+              <input
+                type="number"
+                min={2}
+                max={500}
+                className="input mt-1 min-h-11 text-sm font-normal tabular-nums"
+                value={maxPlayers}
+                onChange={(e) => setMaxPlayers(e.target.value)}
+              />
+            </label>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowOptional((v) => !v)}
+            className="text-xs font-bold text-brand hover:underline"
+          >
+            {showOptional ? '− Hide jersey & payment details' : '+ Jersey, gear & transfer details (optional)'}
+          </button>
+
+          {showOptional && (
+            <div className="space-y-3 rounded-xl border border-line bg-surface-2/50 p-3">
+              <label className="block text-xs font-semibold text-muted">
+                Jersey / gear notes
+                <textarea
+                  rows={2}
+                  className="input mt-1 text-sm font-normal"
+                  placeholder="e.g. Custom burgundy & white reversible jerseys included once 20 players pay"
+                  value={jerseyNotes}
+                  onChange={(e) => setJerseyNotes(e.target.value)}
+                />
+              </label>
+              <label className="block text-xs font-semibold text-muted">
+                Manual transfer details (fallback before Paystack)
+                <input
+                  className="input mt-1 min-h-10 text-sm font-normal"
+                  placeholder="e.g. GTBank · 0123456789 · Geosan NexGen"
+                  value={bankInfo}
+                  onChange={(e) => setBankInfo(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+
+          {err && <p className="text-xs font-semibold text-live">{err}</p>}
+
+          <button type="submit" disabled={creating} className="btn min-h-12 w-full text-sm">
+            {creating ? 'Creating…' : 'Create Event & Open Registration'}
+          </button>
+        </form>
+      )}
+
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter events">
+        {([
+          ['all', 'All'],
+          ['open', 'Open'],
+          ['hosting', 'Hosting'],
+          ['registered', 'Registered'],
+        ] as [EventFilter, string][]).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            role="tab"
+            aria-selected={filter === val}
+            onClick={() => setFilter(val)}
+            className={
+              'min-h-9 rounded-full px-3.5 text-xs font-bold transition-colors ' +
+              (filter === val
+                ? 'bg-[#6e0d25] text-white'
+                : 'border border-line bg-surface text-muted hover:text-fg')
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {filteredEvents.length === 0 ? (
+        <div className="card space-y-2 py-8 text-center">
+          <p className="text-sm font-bold text-fg">No events here yet</p>
+          <p className="text-xs text-muted">
+            Tap <span className="font-semibold text-fg">+ Launch Event</span> to open registration, issue player numbers, and invite co-organizers.
+          </p>
+        </div>
+      ) : (
+        <ul className="space-y-3.5">
+          {filteredEvents.map((ev) => {
+            const evRegs = registrations.filter((r) => r.event_id === ev.id)
+            const evOrgs = organizers.filter((o) => o.event_id === ev.id)
+            const evChk = checklist.filter((c) => c.event_id === ev.id)
+            const pool = computeEventPool(ev, evRegs, evOrgs, evChk)
+            const ownReg = evRegs.find((r) => !r.deleted_at && r.payment_status !== 'refunded' && r.user_id === uid)
+            const isHost = ev.host_user_id === uid
+            const isCoOrg = evOrgs.some((o) => !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity))
+
+            return (
+              <li key={ev.id}>
+                <Link
+                  to={'/events/' + ev.id}
+                  data-testid={'event-card-' + ev.id}
+                  className="card block space-y-3 transition-colors hover:bg-surface-2/40"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={
+                          'inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ' +
+                          (ev.status === 'open' && !pool.isFull
+                            ? 'bg-ok/15 text-ok'
+                            : 'bg-surface-2 text-muted')
+                        }>
+                          {pool.isFull && ev.status === 'open' ? 'Full' : ev.status}
+                        </span>
+                        {isHost && (
+                          <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">
+                            Host
+                          </span>
+                        )}
+                        {!isHost && isCoOrg && (
+                          <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">
+                            Co-Organizer
+                          </span>
+                        )}
+                        {ownReg && (
+                          <span className="inline-flex items-center rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-fg tabular-nums">
+                            {ownReg.registration_number}
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-base font-extrabold leading-snug tracking-tight text-fg truncate">
+                        {ev.title}
+                      </p>
+                      <p className="mt-0.5 text-xs text-muted truncate">
+                        {ev.court_name} · {new Date(ev.event_date).toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="text-sm font-extrabold text-fg tabular-nums">
+                        {ev.registration_fee_ngn > 0 ? formatNaira(ev.registration_fee_ngn) : 'Free'}
+                      </p>
+                      <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                        {pool.totalRegistered}/{ev.max_players} spots
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <div className="flex items-center justify-between text-[11px] font-semibold text-muted tabular-nums">
+                      <span>
+                        {ev.registration_fee_ngn > 0
+                          ? formatNaira(pool.collectedNgn) + ' / ' + formatNaira(pool.targetPoolNgn) + ' pool'
+                          : pool.totalRegistered + ' registered'}
+                      </span>
+                      <span>
+                        {pool.paidCount} paid · {pool.checklistCompletedCount}/{pool.checklistTotalCount} prep
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+                      <div
+                        className="h-full rounded-full bg-[#6e0d25] transition-all"
+                        style={{ width: pool.collectionPct + '%' }}
+                      />
+                    </div>
+                  </div>
+                </Link>
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}

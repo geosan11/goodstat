@@ -10,6 +10,7 @@ import { UpgradeCard } from '../components/UpgradeCard'
 import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
+import { EventsShortcut } from '../components/EventsShortcut'
 import { focusStartGame } from '../lib/startGame'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { FollowButton } from '../components/FollowButton'
@@ -98,7 +99,8 @@ export function HomePage() {
 
       <div className="flex items-baseline justify-between">
         <h1 className="page-title">Games</h1>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2">
+          <EventsShortcut />
           <StandingsShortcut />
           {configured && !user && <Link to="/auth" className="link-quiet text-sm">Sign in</Link>}
         </div>

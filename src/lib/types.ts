@@ -198,7 +198,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts' | 'events' | 'event_registrations' | 'event_organizers' | 'event_checklist_items'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -287,6 +287,90 @@ export interface CompetitionAlert {
   player_ids: string[]
   participant_user_ids: string[]
   started_at: string
+  created_at: string
+  updated_at: string
+}
+
+export type EventStatus = 'open' | 'closed' | 'completed' | 'cancelled'
+export type RegistrationPaymentStatus = 'pending' | 'paid' | 'refunded'
+export type JerseySize = 'S' | 'M' | 'L' | 'XL' | 'XXL'
+export type OrganizerInviteStatus = 'pending' | 'accepted' | 'declined'
+export type OrganizerPayoutStatus = 'unpaid' | 'processing' | 'paid'
+export type OrganizerPayoutMethod = 'manual' | 'paystack'
+
+/** Competition / launch event with registration fees, jersey/court logistics, and co-organizers (migration 0012). */
+export interface GoodstatEvent {
+  id: string
+  host_user_id: string
+  host_name: string | null
+  title: string
+  event_code: string
+  court_name: string
+  event_date: string
+  registration_fee_ngn: number
+  max_players: number
+  jersey_notes: string | null
+  bank_account_info: string | null
+  status: EventStatus
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** A player registration for an event, carrying a unique human-readable registration number. */
+export interface EventRegistration {
+  id: string
+  event_id: string
+  user_id: string | null
+  player_name: string
+  phone: string | null
+  jersey_size: JerseySize
+  preferred_position: 1 | 2 | 3 | 4 | 5
+  registration_number: string
+  payment_status: RegistrationPaymentStatus
+  amount_ngn: number
+  payment_method: 'manual' | 'paystack' | 'free'
+  payment_reference: string | null
+  paid_at: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** A co-organizer invite & payout ledger row for an event. */
+export interface EventOrganizer {
+  id: string
+  event_id: string
+  host_user_id: string
+  invitee_user_id: string | null
+  invitee_name: string
+  invitee_contact: string
+  role: string
+  invite_status: OrganizerInviteStatus
+  decline_note: string | null
+  responded_at: string | null
+  agreed_payout_ngn: number
+  payout_status: OrganizerPayoutStatus
+  payout_method: OrganizerPayoutMethod
+  payout_reference: string | null
+  bank_name: string | null
+  bank_account_number: string | null
+  bank_account_name: string | null
+  paid_at: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** A preparation / logistics checklist item for an event (court, jerseys, refs, water). */
+export interface EventChecklistItem {
+  id: string
+  event_id: string
+  label: string
+  budget_ngn: number
+  completed: boolean
+  sort_order: number
+  deleted_at: string | null
   created_at: string
   updated_at: string
 }

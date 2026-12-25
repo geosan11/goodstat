@@ -1,0 +1,1067 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useParams } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
+import {
+  addChecklistItemLocal,
+  db,
+  getLocalUserId,
+  inviteEventOrganizerLocal,
+  recordOrganizerPayoutLocal,
+  registerForEventLocal,
+  removeEventOrganizerLocal,
+  toggleChecklistItemLocal,
+  updateChecklistItemBudgetLocal,
+  updateEventLocal,
+  updateOrganizerBankDetailsLocal,
+  updateRegistrationPaymentLocal,
+} from '../db/dexie'
+import { useAuth } from '../auth/AuthProvider'
+import { BackButton } from '../components/BackButton'
+import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
+import {
+  computeEventPool,
+  formatNaira,
+  initiateEventPaystackCheckout,
+  initiateOrganizerPaystackTransfer,
+  isPaystackConfigured,
+  JERSEY_SIZES,
+  matchesOrganizerInvite,
+  ORGANIZER_ROLE_SUGGESTIONS,
+} from '../lib/events'
+import type { EventOrganizer, JerseySize } from '../lib/types'
+
+type DetailTab = 'overview' | 'roster' | 'organizers' | 'checklist'
+type RosterFilter = 'all' | 'paid' | 'pending'
+
+const POSITIONS: readonly { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
+  { value: 1, label: '1 · PG' },
+  { value: 2, label: '2 · SG' },
+  { value: 3, label: '3 · SF' },
+  { value: 4, label: '4 · PF' },
+  { value: 5, label: '5 · C' },
+]
+
+export function EventDetailPage() {
+  const { eventId } = useParams<{ eventId: string }>()
+  const { user } = useAuth()
+  const [uid, setUid] = useState<string | null>(null)
+  useEffect(() => { let alive = true; void getLocalUserId(user?.id ?? null).then((id) => { if (alive) setUid(id) }); return () => { alive = false } }, [user?.id])
+
+  const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
+  const event = useLiveQuery(() => (eventId ? db.events.get(eventId) : undefined), [eventId])
+  const registrations = useLiveQuery(
+    () => (eventId ? db.event_registrations.where('event_id').equals(eventId).toArray() : []),
+    [eventId],
+    [],
+  )
+  const organizers = useLiveQuery(
+    () => (eventId ? db.event_organizers.where('event_id').equals(eventId).toArray() : []),
+    [eventId],
+    [],
+  )
+  const checklist = useLiveQuery(
+    () => (eventId ? db.event_checklist_items.where('event_id').equals(eventId).sortBy('sort_order') : []),
+    [eventId],
+    [],
+  )
+
+  const [tab, setTab] = useState<DetailTab>('overview')
+  const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all')
+
+  // Player registration form state
+  const [playerName, setPlayerName] = useState('')
+  const [playerNameTouched, setPlayerNameTouched] = useState(false)
+  const [phone, setPhone] = useState('')
+  const [jerseySize, setJerseySize] = useState<JerseySize>('L')
+  const [position, setPosition] = useState<1 | 2 | 3 | 4 | 5>(1)
+  const [regErr, setRegErr] = useState<string | null>(null)
+  const [regBusy, setRegBusy] = useState(false)
+  const [paystackNote, setPaystackNote] = useState<string | null>(null)
+
+  // Roster mark-paid reference drawer
+  const [payingRegId, setPayingRegId] = useState<string | null>(null)
+  const [payRegRef, setPayRegRef] = useState('')
+
+  // Invite co-organizer form state
+  const [inviteOpen, setInviteOpen] = useState(false)
+  const [invName, setInvName] = useState('')
+  const [invContact, setInvContact] = useState('')
+  const [invRole, setInvRole] = useState<string>(ORGANIZER_ROLE_SUGGESTIONS[0])
+  const [invPayout, setInvPayout] = useState('15000')
+  const [invErr, setInvErr] = useState<string | null>(null)
+  const [invBusy, setInvBusy] = useState(false)
+
+  // Organizer payout / bank drawer
+  const [expandedOrgId, setExpandedOrgId] = useState<string | null>(null)
+  const [bankName, setBankName] = useState('')
+  const [bankAcct, setBankAcct] = useState('')
+  const [bankAcctName, setBankAcctName] = useState('')
+  const [payoutRef, setPayoutRef] = useState('')
+  const [transferNotice, setTransferNotice] = useState<string | null>(null)
+
+  // Checklist add item
+  const [newCheckLabel, setNewCheckLabel] = useState('')
+  const [newCheckBudget, setNewCheckBudget] = useState('')
+  const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null)
+  const [editingBudgetVal, setEditingBudgetVal] = useState('')
+
+  const suggestedPlayerName = profile?.display_name?.trim() || (profile?.handle ? '@' + profile.handle : '') || user?.email?.split('@')[0] || ''
+  const effectivePlayerName = playerNameTouched ? playerName : (playerName || suggestedPlayerName)
+
+  const identity = useMemo(() => ({
+    userId: uid,
+    email: user?.email ?? null,
+    handle: profile?.handle ?? null,
+  }), [uid, user?.email, profile?.handle])
+
+  const activeRegs = useMemo(() => registrations.filter((r) => !r.deleted_at), [registrations])
+  const activeOrgs = useMemo(() => organizers.filter((o) => !o.deleted_at), [organizers])
+  const activeChecklist = useMemo(() => checklist.filter((c) => !c.deleted_at), [checklist])
+
+  const isHost = Boolean(event && uid && event.host_user_id === uid)
+  const ownInvite = useMemo(
+    () => activeOrgs.find((o) => matchesOrganizerInvite(o, identity)) ?? null,
+    [activeOrgs, identity],
+  )
+  const isAcceptedCoOrg = Boolean(ownInvite && ownInvite.invite_status === 'accepted')
+  const canManageRoster = isHost || isAcceptedCoOrg
+  const pendingOwnInvites = useMemo(
+    () => (ownInvite && ownInvite.invite_status === 'pending' ? [ownInvite] : []),
+    [ownInvite],
+  )
+
+  const ownReg = useMemo(
+    () => activeRegs.find((r) => r.payment_status !== 'refunded' && r.user_id === uid) ?? null,
+    [activeRegs, uid],
+  )
+
+  const pool = useMemo(
+    () => event ? computeEventPool(event, activeRegs, activeOrgs, activeChecklist) : null,
+    [event, activeRegs, activeOrgs, activeChecklist],
+  )
+
+  const visibleRoster = useMemo(() => {
+    const base = canManageRoster ? activeRegs : (ownReg ? [ownReg] : [])
+    return base
+      .filter((r) => (rosterFilter === 'all' ? true : r.payment_status === rosterFilter))
+      .sort((a, b) => a.registration_number.localeCompare(b.registration_number))
+  }, [activeRegs, canManageRoster, ownReg, rosterFilter])
+
+  if (!event || event.deleted_at || !pool) {
+    return (
+      <section className="space-y-4">
+        <BackButton to="/events" />
+        <div className="card py-8 text-center">
+          <p className="text-sm font-bold text-fg">Event not found</p>
+          <p className="mt-1 text-xs text-muted">It may have been removed or not synced to this device yet.</p>
+        </div>
+      </section>
+    )
+  }
+
+  const eventsById = new Map([[event.id, event]])
+
+  async function handleRegister(e: FormEvent) {
+    e.preventDefault()
+    if (!event) return
+    setRegErr(null)
+    setRegBusy(true)
+    try {
+      const actor = await getLocalUserId(user?.id ?? null)
+      await registerForEventLocal({
+        event_id: event.id,
+        user_id: actor,
+        player_name: effectivePlayerName,
+        phone,
+        jersey_size: jerseySize,
+        preferred_position: position,
+      })
+      setPhone('')
+    } catch (ex) {
+      setRegErr(ex instanceof Error ? ex.message : 'Could not complete registration.')
+    } finally {
+      setRegBusy(false)
+    }
+  }
+
+  async function handleInvite(e: FormEvent) {
+    e.preventDefault()
+    if (!event) return
+    setInvErr(null)
+    setInvBusy(true)
+    try {
+      const actor = await getLocalUserId(user?.id ?? null)
+      await inviteEventOrganizerLocal({
+        event_id: event.id,
+        host_user_id: actor,
+        invitee_name: invName,
+        invitee_contact: invContact,
+        role: invRole,
+        agreed_payout_ngn: Number(invPayout || '0'),
+      })
+      setInvName('')
+      setInvContact('')
+      setInvPayout('15000')
+      setInviteOpen(false)
+    } catch (ex) {
+      setInvErr(ex instanceof Error ? ex.message : 'Could not send invite.')
+    } finally {
+      setInvBusy(false)
+    }
+  }
+
+  function openOrgDrawer(org: EventOrganizer) {
+    if (expandedOrgId === org.id) {
+      setExpandedOrgId(null)
+      setTransferNotice(null)
+      return
+    }
+    setExpandedOrgId(org.id)
+    setBankName(org.bank_name ?? '')
+    setBankAcct(org.bank_account_number ?? '')
+    setBankAcctName(org.bank_account_name ?? '')
+    setPayoutRef(org.payout_reference ?? '')
+    setTransferNotice(null)
+  }
+
+  async function saveOrgBank(orgId: string) {
+    await updateOrganizerBankDetailsLocal({
+      organizer_id: orgId,
+      bank_name: bankName,
+      bank_account_number: bankAcct,
+      bank_account_name: bankAcctName,
+    })
+    setTransferNotice('Bank details saved.')
+  }
+
+  async function markOrgPaidManual(org: EventOrganizer) {
+    await recordOrganizerPayoutLocal({
+      organizer_id: org.id,
+      payout_status: 'paid',
+      payout_method: 'manual',
+      payout_reference: payoutRef || ('MAN-' + Date.now().toString(36).toUpperCase().slice(-5)),
+    })
+    setTransferNotice('Recorded as paid (manual ref).')
+  }
+
+  async function handleAddChecklist(e: FormEvent) {
+    e.preventDefault()
+    if (!event || !newCheckLabel.trim()) return
+    await addChecklistItemLocal({
+      event_id: event.id,
+      label: newCheckLabel,
+      budget_ngn: Number(newCheckBudget || '0'),
+    })
+    setNewCheckLabel('')
+    setNewCheckBudget('')
+  }
+
+  return (
+    <section className="space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <BackButton to="/events" />
+        <div className="flex items-center gap-2">
+          <span className={
+            'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ' +
+            (event.status === 'open' && !pool.isFull ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')
+          }>
+            {pool.isFull && event.status === 'open' ? 'Full' : event.status}
+          </span>
+          {isHost && (
+            <button
+              type="button"
+              onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
+              className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-muted hover:text-fg"
+            >
+              {event.status === 'open' ? 'Close reg' : 'Reopen'}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Compact Event Hero */}
+      <div className="card space-y-3">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <span className="overline">Event · {event.event_code}</span>
+            <h1 className="mt-0.5 text-xl font-extrabold leading-tight tracking-tight text-fg">
+              {event.title}
+            </h1>
+            <p className="mt-1 text-xs text-muted">
+              {event.court_name} · {new Date(event.event_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </p>
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="text-base font-extrabold text-brand tabular-nums">
+              {event.registration_fee_ngn > 0 ? formatNaira(event.registration_fee_ngn) : 'Free'}
+            </p>
+            <p className="text-[11px] font-semibold text-muted tabular-nums">
+              {pool.totalRegistered}/{event.max_players} spots
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+            <span className="text-fg">
+              {event.registration_fee_ngn > 0
+                ? formatNaira(pool.collectedNgn) + ' collected'
+                : pool.totalRegistered + ' registered'}
+            </span>
+            <span className="text-muted">
+              {event.registration_fee_ngn > 0
+                ? 'Target ' + formatNaira(pool.targetPoolNgn) + ' (' + pool.paidCount + '/' + pool.totalRegistered + ' paid)'
+                : pool.spotsRemaining + ' spots left'}
+            </span>
+          </div>
+          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+            <div
+              className="h-full rounded-full bg-[#6e0d25] transition-all"
+              style={{ width: pool.collectionPct + '%' }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Inline Pending Co-Organizer Invite for this event */}
+      <PendingEventInvitesBanner
+        invites={pendingOwnInvites}
+        eventsById={eventsById}
+        responderUserId={uid}
+        compact
+      />
+
+      {/* 4-Tab Segmented Control (fits 360px cleanly) */}
+      <div
+        role="tablist"
+        aria-label="Event sections"
+        className="grid grid-cols-4 gap-1 rounded-2xl border border-line bg-surface-2 p-1"
+      >
+        {([
+          ['overview', 'Overview'],
+          ['roster', 'Roster (' + pool.totalRegistered + ')'],
+          ['organizers', 'Payouts'],
+          ['checklist', 'Prep (' + pool.checklistCompletedCount + '/' + pool.checklistTotalCount + ')'],
+        ] as [DetailTab, string][]).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            data-testid={'event-tab-' + key}
+            aria-selected={tab === key}
+            onClick={() => setTab(key)}
+            className={
+              'min-h-9 rounded-xl px-1 text-[11px] font-extrabold transition-colors truncate ' +
+              (tab === key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')
+            }
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {/* TAB 1: OVERVIEW & REGISTER */}
+      {tab === 'overview' && (
+        <div className="space-y-4">
+          {ownReg ? (
+            <div
+              data-testid="registration-pass-card"
+              className="overflow-hidden rounded-2xl border border-brand/35 bg-surface shadow-sm"
+            >
+              <div className="flex items-center justify-between bg-[#6e0d25] px-4 py-2.5 text-white">
+                <span className="text-[11px] font-extrabold uppercase tracking-wider">
+                  Player Registration Pass
+                </span>
+                <span className={
+                  'rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ' +
+                  (ownReg.payment_status === 'paid' ? 'bg-white text-[#6e0d25]' : 'bg-white/20 text-white')
+                }>
+                  {ownReg.payment_status === 'paid' ? 'Paid ✓' : 'Pending Payment'}
+                </span>
+              </div>
+              <div className="space-y-3 p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Registration Number</p>
+                    <p data-testid="registration-number" className="mt-0.5 font-mono text-2xl font-extrabold tracking-tight text-fg tabular-nums">
+                      {ownReg.registration_number}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Jersey · Pos</p>
+                    <p className="mt-0.5 text-sm font-extrabold text-fg">
+                      Size {ownReg.jersey_size} · #{ownReg.preferred_position}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between border-t border-line pt-2.5 text-xs">
+                  <span className="font-bold text-fg">{ownReg.player_name}</span>
+                  <span className="text-muted tabular-nums">
+                    {ownReg.amount_ngn > 0 ? formatNaira(ownReg.amount_ngn) : 'Free entry'}
+                    {ownReg.payment_reference ? ' · Ref ' + ownReg.payment_reference : ''}
+                  </span>
+                </div>
+
+                {ownReg.payment_status === 'pending' && ownReg.amount_ngn > 0 && (
+                  <div className="space-y-2 rounded-xl border border-line bg-surface-2/60 p-3">
+                    {event.bank_account_info && (
+                      <p className="text-xs text-fg">
+                        <span className="font-bold">Transfer to:</span> {event.bank_account_info}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const intent = initiateEventPaystackCheckout({
+                          registrationNumber: ownReg.registration_number,
+                          amountNgn: ownReg.amount_ngn,
+                          email: user?.email ?? null,
+                        })
+                        setPaystackNote(intent.message)
+                      }}
+                      className="btn min-h-10 w-full text-xs"
+                    >
+                      {isPaystackConfigured() ? 'Pay ' + formatNaira(ownReg.amount_ngn) + ' with Paystack' : 'Pay / Transfer Instructions'}
+                    </button>
+                    {paystackNote && (
+                      <p className="text-[11px] leading-relaxed text-muted">{paystackNote}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : event.status === 'open' && !pool.isFull ? (
+            <form onSubmit={handleRegister} data-testid="player-register-form" className="card space-y-3.5">
+              <div>
+                <h2 className="section-title">Register for this Event</h2>
+                <p className="mt-0.5 text-xs text-muted">
+                  Get your official registration number instantly and lock your jersey size.
+                </p>
+              </div>
+
+              <label className="block text-xs font-semibold text-muted">
+                Player name
+                <input
+                  className="input mt-1 min-h-11 text-sm font-normal"
+                  placeholder="Your full name or court name"
+                  value={effectivePlayerName}
+                  onChange={(e) => { setPlayerNameTouched(true); setPlayerName(e.target.value) }}
+                  required
+                />
+              </label>
+
+              <label className="block text-xs font-semibold text-muted">
+                Phone / WhatsApp (optional)
+                <input
+                  className="input mt-1 min-h-11 text-sm font-normal"
+                  placeholder="e.g. 0803 123 4567"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                />
+              </label>
+
+              <div>
+                <span className="block text-xs font-semibold text-muted">Jersey size</span>
+                <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+                  {JERSEY_SIZES.map((sz) => (
+                    <button
+                      key={sz}
+                      type="button"
+                      onClick={() => setJerseySize(sz)}
+                      className={
+                        'min-h-10 rounded-xl text-xs font-extrabold transition-colors ' +
+                        (jerseySize === sz
+                          ? 'bg-[#6e0d25] text-white'
+                          : 'border border-line bg-surface-2 text-fg')
+                      }
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <span className="block text-xs font-semibold text-muted">Preferred position</span>
+                <div className="mt-1.5 grid grid-cols-5 gap-1">
+                  {POSITIONS.map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      onClick={() => setPosition(p.value)}
+                      className={
+                        'min-h-10 rounded-xl px-1 text-[11px] font-bold transition-colors ' +
+                        (position === p.value
+                          ? 'bg-[#6e0d25] text-white'
+                          : 'border border-line bg-surface-2 text-fg')
+                      }
+                    >
+                      {p.value}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {regErr && <p className="text-xs font-semibold text-live">{regErr}</p>}
+
+              <button type="submit" disabled={regBusy} className="btn min-h-12 w-full text-sm">
+                {regBusy
+                  ? 'Registering…'
+                  : event.registration_fee_ngn > 0
+                    ? 'Register & Get Pass (' + formatNaira(event.registration_fee_ngn) + ')'
+                    : 'Register Free & Get Pass'}
+              </button>
+            </form>
+          ) : (
+            <div className="card py-5 text-center">
+              <p className="text-sm font-bold text-fg">
+                {pool.isFull ? 'All ' + event.max_players + ' spots are filled' : 'Registration is currently closed'}
+              </p>
+            </div>
+          )}
+
+          {/* Logistics & Pool Snapshot */}
+          <div className="card space-y-3">
+            <h2 className="section-title">Pool &amp; Logistics Snapshot</h2>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-surface-2 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Collected</p>
+                <p className="mt-0.5 text-base font-extrabold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</p>
+                <p className="text-[11px] text-muted tabular-nums">{pool.paidCount} paid · {pool.pendingCount} pending</p>
+              </div>
+              <div className="rounded-xl bg-surface-2 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Prep Checklist</p>
+                <p className="mt-0.5 text-base font-extrabold text-fg tabular-nums">
+                  {pool.checklistCompletedCount}/{pool.checklistTotalCount} ready
+                </p>
+                <p className="text-[11px] text-muted tabular-nums">
+                  Budget {formatNaira(pool.checklistBudgetNgn)}
+                </p>
+              </div>
+            </div>
+            {event.jersey_notes && (
+              <div className="rounded-xl border border-line bg-surface-2/50 p-3">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Jerseys &amp; Gear</p>
+                <p className="mt-1 text-xs leading-relaxed text-fg">{event.jersey_notes}</p>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 2: ROSTER */}
+      {tab === 'roster' && (
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {([
+                ['all', 'All (' + activeRegs.length + ')'],
+                ['paid', 'Paid (' + pool.paidCount + ')'],
+                ['pending', 'Pending (' + pool.pendingCount + ')'],
+              ] as [RosterFilter, string][]).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setRosterFilter(val)}
+                  className={
+                    'min-h-8 rounded-full px-2.5 text-[11px] font-bold transition-colors ' +
+                    (rosterFilter === val ? 'bg-[#6e0d25] text-white' : 'border border-line bg-surface text-muted')
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!canManageRoster && (
+            <p className="text-xs text-muted">
+              Full player roster is visible to the event host and accepted co-organizers.
+            </p>
+          )}
+
+          {visibleRoster.length === 0 ? (
+            <div className="card py-6 text-center text-xs text-muted">No registrations match this filter.</div>
+          ) : (
+            <ul className="space-y-2.5">
+              {visibleRoster.map((reg) => {
+                const isPaying = payingRegId === reg.id
+                return (
+                  <li key={reg.id} className="card space-y-2.5 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-extrabold text-brand tabular-nums">
+                            {reg.registration_number}
+                          </span>
+                          <span className={
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
+                            (reg.payment_status === 'paid'
+                              ? 'bg-ok/15 text-ok'
+                              : reg.payment_status === 'refunded'
+                                ? 'bg-surface-2 text-muted'
+                                : 'bg-warn/15 text-warn')
+                          }>
+                            {reg.payment_status}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-fg truncate">{reg.player_name}</p>
+                        <p className="text-[11px] text-muted">
+                          Size {reg.jersey_size} · Pos {reg.preferred_position}
+                          {reg.phone ? ' · ' + reg.phone : ''}
+                          {reg.payment_reference ? ' · Ref ' + reg.payment_reference : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs font-extrabold text-fg tabular-nums">
+                        {reg.amount_ngn > 0 ? formatNaira(reg.amount_ngn) : 'Free'}
+                      </span>
+                    </div>
+
+                    {canManageRoster && reg.payment_status === 'pending' && (
+                      isPaying ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            className="input min-h-9 flex-1 text-xs"
+                            placeholder="Optional payment ref (e.g. GTB-042)"
+                            value={payRegRef}
+                            onChange={(e) => setPayRegRef(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateRegistrationPaymentLocal({
+                                registration_id: reg.id,
+                                payment_status: 'paid',
+                                payment_method: 'manual',
+                                payment_reference: payRegRef,
+                              })
+                              setPayingRegId(null)
+                              setPayRegRef('')
+                            }}
+                            className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-bold text-white"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => { setPayingRegId(reg.id); setPayRegRef('') }}
+                          className="btn-secondary min-h-9 w-full text-xs"
+                        >
+                          Mark Paid
+                        </button>
+                      )
+                    )}
+
+                    {canManageRoster && reg.payment_status === 'paid' && reg.amount_ngn > 0 && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded' })}
+                          className="text-[11px] font-semibold text-muted hover:text-live"
+                        >
+                          Mark refunded
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: CO-ORGANIZERS & PAYOUT LEDGER */}
+      {tab === 'organizers' && (
+        <div className="space-y-4">
+          {/* Net Pool & Payout Summary */}
+          <div className="card space-y-2.5" data-testid="payout-summary-card">
+            <div className="flex items-center justify-between">
+              <h2 className="section-title">Payout Ledger</h2>
+              <span className="text-[11px] font-bold text-muted tabular-nums">
+                {activeOrgs.filter((o) => o.invite_status === 'accepted').length} accepted
+              </span>
+            </div>
+            <div className="grid grid-cols-3 gap-2 text-center">
+              <div className="rounded-xl bg-surface-2 p-2.5">
+                <p className="text-[10px] font-bold uppercase text-muted">Collected</p>
+                <p className="mt-0.5 text-xs font-extrabold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</p>
+              </div>
+              <div className="rounded-xl bg-surface-2 p-2.5">
+                <p className="text-[10px] font-bold uppercase text-muted">Org Payouts</p>
+                <p className="mt-0.5 text-xs font-extrabold text-fg tabular-nums">{formatNaira(pool.agreedPayoutsNgn)}</p>
+                <p className="text-[10px] text-muted tabular-nums">{formatNaira(pool.paidPayoutsNgn)} paid</p>
+              </div>
+              <div className="rounded-xl bg-surface-2 p-2.5">
+                <p className="text-[10px] font-bold uppercase text-muted">Net Pool</p>
+                <p className={'mt-0.5 text-xs font-extrabold tabular-nums ' + (pool.netPoolNgn >= 0 ? 'text-ok' : 'text-live')}>
+                  {formatNaira(pool.netPoolNgn)}
+                </p>
+                <p className="text-[10px] text-muted">after prep</p>
+              </div>
+            </div>
+          </div>
+
+          {isHost && (
+            <div className="space-y-3">
+              <button
+                type="button"
+                data-testid="toggle-invite-organizer"
+                onClick={() => setInviteOpen((v) => !v)}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[#6e0d25] px-4 text-xs font-extrabold text-white transition-colors hover:bg-[#57091d]"
+              >
+                {inviteOpen ? 'Close Invite Form' : '+ Invite Co-Organizer'}
+              </button>
+
+              {inviteOpen && (
+                <form onSubmit={handleInvite} data-testid="invite-organizer-form" className="card space-y-3">
+                  <h3 className="text-sm font-extrabold text-fg">Invite a Co-Organizer</h3>
+                  <label className="block text-xs font-semibold text-muted">
+                    Name
+                    <input
+                      className="input mt-1 min-h-10 text-sm font-normal"
+                      placeholder="e.g. Tunde Balogun"
+                      value={invName}
+                      onChange={(e) => setInvName(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <label className="block text-xs font-semibold text-muted">
+                    Email or @handle
+                    <input
+                      className="input mt-1 min-h-10 text-sm font-normal"
+                      placeholder="e.g. tunde@court.ng or @tunde"
+                      value={invContact}
+                      onChange={(e) => setInvContact(e.target.value)}
+                      required
+                    />
+                  </label>
+                  <div>
+                    <span className="block text-xs font-semibold text-muted">Role</span>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {ORGANIZER_ROLE_SUGGESTIONS.map((r) => (
+                        <button
+                          key={r}
+                          type="button"
+                          onClick={() => setInvRole(r)}
+                          className={
+                            'rounded-full px-2.5 py-1 text-[11px] font-bold ' +
+                            (invRole === r ? 'bg-[#6e0d25] text-white' : 'border border-line bg-surface-2 text-muted')
+                          }
+                        >
+                          {r}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      className="input mt-2 min-h-10 text-sm font-normal"
+                      value={invRole}
+                      onChange={(e) => setInvRole(e.target.value)}
+                      aria-label="Co-organizer role"
+                      required
+                    />
+                  </div>
+                  <label className="block text-xs font-semibold text-muted">
+                    Agreed payout (₦ NGN)
+                    <input
+                      type="number"
+                      min={0}
+                      step={500}
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                      value={invPayout}
+                      onChange={(e) => setInvPayout(e.target.value)}
+                    />
+                  </label>
+                  {invErr && <p className="text-xs font-semibold text-live">{invErr}</p>}
+                  <button type="submit" disabled={invBusy} className="btn min-h-11 w-full text-xs">
+                    {invBusy ? 'Sending Invite…' : 'Send Co-Organizer Invite'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
+
+          {activeOrgs.length === 0 ? (
+            <div className="card py-6 text-center text-xs text-muted">
+              No co-organizers invited yet. Invite court coordinators, stat keepers, or refs so they can accept and get paid in-app.
+            </div>
+          ) : (
+            <ul className="space-y-3">
+              {activeOrgs.map((org) => {
+                const isOwnOrg = matchesOrganizerInvite(org, identity)
+                const isExpanded = expandedOrgId === org.id
+                const canEditBank = isHost || (isOwnOrg && org.invite_status === 'accepted')
+                return (
+                  <li key={org.id} data-testid={'organizer-row-' + org.id} className="card space-y-2.5 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-sm font-extrabold text-fg truncate">{org.invitee_name}</span>
+                          <span className={
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
+                            (org.invite_status === 'accepted'
+                              ? 'bg-ok/15 text-ok'
+                              : org.invite_status === 'declined'
+                                ? 'bg-live/15 text-live'
+                                : 'bg-warn/15 text-warn')
+                          }>
+                            {org.invite_status}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 text-xs text-muted truncate">
+                          {org.role} · {org.invitee_contact}
+                        </p>
+                        {org.invite_status === 'declined' && org.decline_note && (
+                          <p className="mt-1 text-[11px] italic text-muted">“{org.decline_note}”</p>
+                        )}
+                      </div>
+
+                      <div className="shrink-0 text-right">
+                        <p className="text-sm font-extrabold text-fg tabular-nums">
+                          {formatNaira(org.agreed_payout_ngn)}
+                        </p>
+                        {org.invite_status === 'accepted' && (
+                          <span className={
+                            'mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
+                            (org.payout_status === 'paid'
+                              ? 'bg-ok/15 text-ok'
+                              : org.payout_status === 'processing'
+                                ? 'bg-warn/15 text-warn'
+                                : 'bg-surface-2 text-muted')
+                          }>
+                            {org.payout_status}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {org.payout_status === 'paid' && (
+                      <p className="text-[11px] font-semibold text-ok">
+                        {org.payout_method === 'paystack'
+                          ? 'Paid via Paystack transfer'
+                          : 'Marked paid (manual ref' + (org.payout_reference ? ': ' + org.payout_reference : '') + ')'}
+                      </p>
+                    )}
+
+                    {org.bank_name && org.bank_account_number && (
+                      <p className="text-[11px] text-muted">
+                        Bank: {org.bank_name} · {org.bank_account_number}
+                        {org.bank_account_name ? ' (' + org.bank_account_name + ')' : ''}
+                      </p>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      {canEditBank && org.invite_status === 'accepted' && (
+                        <button
+                          type="button"
+                          onClick={() => openOrgDrawer(org)}
+                          className="inline-flex min-h-9 flex-1 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-bold text-fg transition-colors hover:bg-surface"
+                        >
+                          {isExpanded ? 'Hide Payout / Bank' : (isHost ? 'Pay Organizer / Bank' : 'Edit Bank Details')}
+                        </button>
+                      )}
+                      {isHost && (
+                        <button
+                          type="button"
+                          onClick={() => removeEventOrganizerLocal(org.id)}
+                          className="min-h-9 rounded-xl px-2.5 text-[11px] font-semibold text-muted hover:text-live"
+                        >
+                          Remove
+                        </button>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div className="space-y-2.5 rounded-xl border border-line bg-surface-2/60 p-3">
+                        <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">
+                          Bank Details
+                        </p>
+                        <input
+                          className="input min-h-9 text-xs"
+                          placeholder="Bank name (e.g. GTBank, OPay, Kuda)"
+                          value={bankName}
+                          onChange={(e) => setBankName(e.target.value)}
+                        />
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            className="input min-h-9 text-xs tabular-nums"
+                            placeholder="Account number"
+                            value={bankAcct}
+                            onChange={(e) => setBankAcct(e.target.value)}
+                          />
+                          <input
+                            className="input min-h-9 text-xs"
+                            placeholder="Account name"
+                            value={bankAcctName}
+                            onChange={(e) => setBankAcctName(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => saveOrgBank(org.id)}
+                          className="btn-secondary min-h-9 w-full text-xs"
+                        >
+                          Save Bank Details
+                        </button>
+
+                        {isHost && org.payout_status !== 'paid' && (
+                          <div className="space-y-2 border-t border-line pt-2.5">
+                            <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">
+                              Send Payout ({formatNaira(org.agreed_payout_ngn)})
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const intent = initiateOrganizerPaystackTransfer({
+                                  organizerName: org.invitee_name,
+                                  amountNgn: org.agreed_payout_ngn,
+                                  bankName: bankName || org.bank_name,
+                                  bankAccountNumber: bankAcct || org.bank_account_number,
+                                })
+                                setTransferNotice(intent.message)
+                                if (!payoutRef) setPayoutRef(intent.reference)
+                              }}
+                              className="btn-secondary min-h-9 w-full text-xs"
+                            >
+                              {isPaystackConfigured() ? 'Pay via Paystack Transfer' : 'Paystack Transfer (Setup Info)'}
+                            </button>
+                            <div className="flex items-center gap-2">
+                              <input
+                                className="input min-h-9 flex-1 text-xs"
+                                placeholder="Transfer ref (e.g. TRF-8841)"
+                                value={payoutRef}
+                                onChange={(e) => setPayoutRef(e.target.value)}
+                              />
+                              <button
+                                type="button"
+                                onClick={() => markOrgPaidManual(org)}
+                                className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-extrabold text-white"
+                              >
+                                Mark Paid
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {transferNotice && (
+                          <p className="text-[11px] leading-relaxed text-muted">{transferNotice}</p>
+                        )}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* TAB 4: PREPARATION CHECKLIST */}
+      {tab === 'checklist' && (
+        <div className="space-y-3.5">
+          <div className="card space-y-2">
+            <div className="flex items-center justify-between">
+              <h2 className="section-title">Preparation Checklist</h2>
+              <span className="text-xs font-extrabold text-brand tabular-nums">
+                {pool.checklistCompletedCount}/{pool.checklistTotalCount} done
+              </span>
+            </div>
+            <p className="text-xs text-muted tabular-nums">
+              Planned logistics: <span className="font-bold text-fg">{formatNaira(pool.checklistBudgetNgn)}</span>
+              {' · '}Collected: <span className="font-bold text-fg">{formatNaira(pool.collectedNgn)}</span>
+            </p>
+            {pool.checklistBudgetNgn > 0 && pool.collectedNgn >= pool.checklistBudgetNgn && (
+              <p className="rounded-lg bg-ok/15 px-2.5 py-1.5 text-xs font-bold text-ok">
+                Collected fees cover the planned jersey &amp; court budget!
+              </p>
+            )}
+          </div>
+
+          <ul className="space-y-2">
+            {activeChecklist.map((item) => {
+              const isEditing = editingBudgetId === item.id
+              return (
+                <li key={item.id} className="card flex items-center justify-between gap-2 p-3">
+                  <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                    <input
+                      type="checkbox"
+                      checked={item.completed}
+                      disabled={!isHost}
+                      onChange={() => toggleChecklistItemLocal(item.id)}
+                      className="h-5 w-5 shrink-0 accent-[#6e0d25]"
+                    />
+                    <span className={'truncate text-sm font-semibold ' + (item.completed ? 'text-muted line-through' : 'text-fg')}>
+                      {item.label}
+                    </span>
+                  </label>
+
+                  {isEditing && isHost ? (
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={0}
+                        step={500}
+                        className="input h-8 w-20 px-2 text-xs tabular-nums"
+                        value={editingBudgetVal}
+                        onChange={(e) => setEditingBudgetVal(e.target.value)}
+                        aria-label={'Budget for ' + item.label}
+                      />
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          await updateChecklistItemBudgetLocal(item.id, Number(editingBudgetVal || '0'))
+                          setEditingBudgetId(null)
+                        }}
+                        className="rounded-lg bg-[#6e0d25] px-2 py-1 text-[11px] font-bold text-white"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={!isHost}
+                      onClick={() => { setEditingBudgetId(item.id); setEditingBudgetVal(String(item.budget_ngn)) }}
+                      className="shrink-0 rounded-lg bg-surface-2 px-2 py-1 text-xs font-bold text-muted hover:text-fg tabular-nums"
+                    >
+                      {item.budget_ngn > 0 ? formatNaira(item.budget_ngn) : (isHost ? '+ ₦ budget' : '—')}
+                    </button>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+
+          {isHost && (
+            <form onSubmit={handleAddChecklist} className="card flex items-center gap-2 p-3">
+              <input
+                className="input min-h-10 flex-1 text-xs"
+                placeholder="Add item (e.g. Photographer, Trophy)"
+                value={newCheckLabel}
+                onChange={(e) => setNewCheckLabel(e.target.value)}
+              />
+              <input
+                type="number"
+                min={0}
+                step={500}
+                className="input min-h-10 w-20 text-xs tabular-nums"
+                placeholder="₦"
+                value={newCheckBudget}
+                onChange={(e) => setNewCheckBudget(e.target.value)}
+              />
+              <button
+                type="submit"
+                className="inline-flex min-h-10 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-extrabold text-white"
+              >
+                Add
+              </button>
+            </form>
+          )}
+        </div>
+      )}
+    </section>
+  )
+}
