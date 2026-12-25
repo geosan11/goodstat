@@ -883,5 +883,50 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   }
 }
 
+
+// 0013 15-second Feed video posts
+{
+  for (let i = 0; i < 2; i++) await db.exec(readFileSync('supabase/migrations/0013_feed_video_posts.sql', 'utf8'))
+  ok(true, 'migration 0013 applies twice (idempotent)')
+
+  const cols = await db.query(`
+    select column_name from information_schema.columns
+    where table_schema = 'public' and table_name = 'feed_posts'
+      and column_name in ('video_url', 'video_poster_url', 'video_duration_sec')
+    order by column_name
+  `)
+  ok(cols.rows.length === 3, 'feed_posts has video_url, video_poster_url and video_duration_sec')
+
+  const okClip = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, video_duration_sec, video_url) values ($1, 'Highlight', 15.0, 'https://example.test/clip.mp4') returning video_duration_sec",
+    [ids.alice]))
+  ok(!okClip.error && Number(rows(okClip)[0]?.video_duration_sec) === 15, 'valid 15s clip is accepted ' + (okClip.error || ''))
+
+  const edge = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, video_duration_sec) values ($1, 'Edge', 15.5) returning video_duration_sec",
+    [ids.alice]))
+  ok(!edge.error && Number(rows(edge)[0]?.video_duration_sec) === 15.5, '15.5s clip is accepted (codec rounding) ' + (edge.error || ''))
+
+  const tooLong = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, video_duration_sec) values ($1, 'Too long', 15.6)",
+    [ids.alice]))
+  ok(!!tooLong.error, 'clip longer than 15.5s is rejected by the DB check constraint')
+
+  const zero = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, video_duration_sec) values ($1, 'Zero', 0)",
+    [ids.alice]))
+  ok(!!zero.error, 'zero-length video duration is rejected')
+
+  const captionless = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body, video_duration_sec) values ($1, '', 12) returning id",
+    [ids.alice]))
+  ok(!captionless.error && rows(captionless).length === 1, 'video post with an empty caption is accepted ' + (captionless.error || ''))
+
+  const emptyText = await as('authenticated', ids.alice, () => db.query(
+    "insert into public.feed_posts (author_id, body) values ($1, '')",
+    [ids.alice]))
+  ok(!!emptyText.error, 'text post with an empty body and no video is still rejected')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

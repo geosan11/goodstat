@@ -233,6 +233,11 @@ export interface FeedPost {
   game_home_score: number | null
   game_away_score: number | null
   game_status: GameStatus | null
+  /** Public Storage URL once uploaded. Null while the clip is only on this device. */
+  video_url?: string | null
+  /** JPEG poster (data URL locally, public URL after upload). */
+  video_poster_url?: string | null
+  video_duration_sec?: number | null
   deleted_at: string | null
   created_at: string
   updated_at: string

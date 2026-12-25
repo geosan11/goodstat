@@ -40,6 +40,18 @@ export type LocalGamePlayer = GamePlayer & LocalFlags
 export type LocalGameEvent = GameEvent & LocalFlags
 export type LocalFeedback = FeedbackEntry & LocalFlags
 export type LocalFeedPost = FeedPost & LocalFlags
+
+/** Local binary for a 15s Feed video. Never synced as a row; uploaded to Storage separately. */
+export interface FeedVideoBlob {
+  post_id: string
+  blob: Blob
+  mime: string
+  poster_data_url: string | null
+  duration_sec: number
+  /** 1 once the bytes are in Supabase Storage (or there is nothing left to upload). */
+  uploaded: 0 | 1
+  created_at: string
+}
 export type LocalMarketplaceListing = MarketplaceListing & LocalFlags
 export type LocalCompetitionCheckin = CompetitionCheckin & LocalFlags
 export type LocalUserFollow = UserFollow & LocalFlags
@@ -73,6 +85,7 @@ export class GoodstatDB extends Dexie {
   event_registrations!: EntityTable<LocalEventRegistration, 'id'>
   event_organizers!: EntityTable<LocalEventOrganizer, 'id'>
   event_checklist_items!: EntityTable<LocalEventChecklistItem, 'id'>
+  feed_video_blobs!: EntityTable<FeedVideoBlob, 'post_id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -139,6 +152,11 @@ export class GoodstatDB extends Dexie {
       event_registrations: 'id, event_id, user_id, [event_id+registration_number], payment_status, updated_at, _dirty',
       event_organizers: 'id, event_id, host_user_id, invitee_user_id, invitee_contact, invite_status, updated_at, _dirty',
       event_checklist_items: 'id, event_id, sort_order, updated_at, _dirty',
+    })
+    // 15-second Feed video posts. Local binary blobs live in their own store so
+    // feed_posts rows stay small and sync payloads never carry the video bytes.
+    this.version(11).stores({
+      feed_video_blobs: 'post_id, uploaded, created_at',
     })
   }
 }
@@ -551,7 +569,7 @@ export async function correctPlayerStatLocal(input: {
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.competition_checkins, db.user_follows, db.competition_alerts, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.feed_video_blobs, db.marketplace_listings, db.competition_checkins, db.user_follows, db.competition_alerts, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -563,6 +581,7 @@ export async function clearLocalUserData() {
         db.game_events.clear(),
         db.feedback_entries.clear(),
         db.feed_posts.clear(),
+        db.feed_video_blobs.clear(),
         db.marketplace_listings.clear(),
         db.competition_checkins.clear(),
         db.user_follows.clear(),
@@ -735,9 +754,20 @@ export async function createFeedPostLocal(input: {
   category: FeedPost['category']
   court_name?: string | null
   game?: Pick<Game, 'id' | 'title' | 'home_score' | 'away_score' | 'status'> | null
+  video?: {
+    blob: Blob
+    mime?: string
+    poster_data_url?: string | null
+    duration_sec: number
+  } | null
 }): Promise<LocalFeedPost> {
   const body = input.body.trim().slice(0, FEED_POST_MAX_LENGTH)
-  if (!body) throw new Error('Post is empty')
+  const video = input.video ?? null
+  if (!body && !video) throw new Error('Post is empty')
+  if (video) {
+    const d = video.duration_sec
+    if (!Number.isFinite(d) || d <= 0 || d > 15.5) throw new Error('Clips must be 15 seconds or shorter.')
+  }
   const ts = nowIso()
   const row: LocalFeedPost = {
     id: newId(),
@@ -751,28 +781,82 @@ export async function createFeedPostLocal(input: {
     game_home_score: input.game?.home_score ?? null,
     game_away_score: input.game?.away_score ?? null,
     game_status: input.game?.status ?? null,
+    video_url: null,
+    video_poster_url: video?.poster_data_url ?? null,
+    video_duration_sec: video ? Math.round(video.duration_sec * 10) / 10 : null,
     deleted_at: null,
     created_at: ts,
     updated_at: ts,
     _dirty: 1,
   }
-  await db.transaction('rw', db.feed_posts, db.sync_queue, async () => {
+  await db.transaction('rw', db.feed_posts, db.feed_video_blobs, db.sync_queue, async () => {
     await db.feed_posts.add(row)
-    await enqueue('feed_posts', 'upsert', row.id, stripLocal(row))
+    if (video) {
+      await db.feed_video_blobs.put({
+        post_id: row.id,
+        blob: video.blob,
+        mime: video.mime || video.blob.type || 'video/mp4',
+        poster_data_url: video.poster_data_url ?? null,
+        duration_sec: row.video_duration_sec ?? video.duration_sec,
+        uploaded: 0,
+        created_at: ts,
+      })
+    }
+    await enqueue('feed_posts', 'upsert', row.id, feedPostSyncPayload(row))
   })
   return row
+}
+
+/** Sync payload for a feed post. Local-only blob URLs are never sent. */
+export function feedPostSyncPayload(row: LocalFeedPost): Record<string, unknown> {
+  const payload = stripLocal(row)
+  const url = payload.video_url
+  if (typeof url === 'string' && url.startsWith('blob:')) payload.video_url = null
+  return payload
+}
+
+const objectUrls = new Map<string, string>()
+
+/** Stable object URL for a locally stored Feed video. Revoked when the blob is deleted. */
+export async function getFeedVideoObjectUrl(postId: string): Promise<string | null> {
+  const cached = objectUrls.get(postId)
+  if (cached) return cached
+  const rec = await db.feed_video_blobs.get(postId)
+  if (!rec) return null
+  const url = URL.createObjectURL(rec.blob)
+  objectUrls.set(postId, url)
+  return url
+}
+
+export function revokeFeedVideoObjectUrl(postId: string) {
+  const url = objectUrls.get(postId)
+  if (!url) return
+  URL.revokeObjectURL(url)
+  objectUrls.delete(postId)
+}
+
+export async function getFeedVideoBlob(postId: string): Promise<FeedVideoBlob | undefined> {
+  return db.feed_video_blobs.get(postId)
+}
+
+/** Remove the local video bytes for a post and revoke its object URL. */
+export async function deleteFeedVideoBlob(postId: string): Promise<void> {
+  revokeFeedVideoObjectUrl(postId)
+  await db.feed_video_blobs.delete(postId)
 }
 
 /** Soft-delete one of your own posts locally and queue the change for sync. */
 export async function deleteFeedPostLocal(postId: string, actorId: string): Promise<boolean> {
   let ok = false
-  await db.transaction('rw', db.feed_posts, db.sync_queue, async () => {
+  await db.transaction('rw', db.feed_posts, db.feed_video_blobs, db.sync_queue, async () => {
     const post = await db.feed_posts.get(postId)
     if (!post || post.author_id !== actorId) return
     const ts = nowIso()
     const next: LocalFeedPost = { ...post, deleted_at: ts, updated_at: ts, _dirty: 1 }
     await db.feed_posts.put(next)
-    await enqueue('feed_posts', 'upsert', postId, stripLocal(next))
+    await db.feed_video_blobs.delete(postId)
+    revokeFeedVideoObjectUrl(postId)
+    await enqueue('feed_posts', 'upsert', postId, feedPostSyncPayload(next))
     ok = true
   })
   return ok

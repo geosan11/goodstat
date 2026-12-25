@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createFeedPostLocal, db, deleteFeedPostLocal, FEED_POST_MAX_LENGTH, getLocalUserId } from '../db/dexie'
@@ -8,7 +8,24 @@ import { StandingsShortcut } from '../components/StandingsShortcut'
 import { EventsShortcut } from '../components/EventsShortcut'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
+import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
 import type { FeedCategory } from '../lib/types'
+import {
+  captureVideoPoster,
+  FEED_VIDEO_ACCEPT,
+  formatFeedVideoDuration,
+  readVideoDuration,
+  roundVideoDuration,
+  validateFeedVideoDuration,
+  validateFeedVideoSize,
+} from '../lib/feedVideo'
+
+type PendingVideo = {
+  file: File
+  duration: number
+  poster: string | null
+  previewUrl: string
+}
 
 const FEED_CATEGORIES: { value: FeedCategory; label: string }[] = [
   { value: 'general', label: 'General' },
@@ -51,6 +68,13 @@ export function FeedPage() {
   const [gameId, setGameId] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [video, setVideo] = useState<PendingVideo | null>(null)
+  const [videoBusy, setVideoBusy] = useState(false)
+  const videoInput = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => () => {
+    if (video?.previewUrl) URL.revokeObjectURL(video.previewUrl)
+  }, [video?.previewUrl])
 
   const visible = posts.filter((p) => !p.deleted_at)
   const profileById = new Map(profiles.map((p) => [p.id, p]))
@@ -59,7 +83,7 @@ export function FeedPage() {
 
   async function submit(e: FormEvent) {
     e.preventDefault()
-    if (!body.trim()) { setErr('Write something before posting.'); return }
+    if (!body.trim() && !video) { setErr('Write something before posting.'); return }
     const actor = await getLocalUserId(user?.id ?? null)
     setErr(null)
     await createFeedPostLocal({
@@ -69,11 +93,50 @@ export function FeedPage() {
       category,
       court_name: court,
       game: gameId ? (gameById.get(gameId) ?? null) : null,
+      video: video ? {
+        blob: video.file,
+        mime: video.file.type || 'video/mp4',
+        poster_data_url: video.poster,
+        duration_sec: video.duration,
+      } : null,
     })
+    if (video) URL.revokeObjectURL(video.previewUrl)
+    setVideo(null)
+    if (videoInput.current) videoInput.current.value = ''
     setBody('')
     setCourt('')
     setGameId('')
     setCategory('general')
+  }
+
+
+  function clearVideo() {
+    if (video) URL.revokeObjectURL(video.previewUrl)
+    setVideo(null)
+    if (videoInput.current) videoInput.current.value = ''
+  }
+
+  async function onPickVideo(file: File | undefined) {
+    if (!file) return
+    setErr(null)
+    const sizeErr = validateFeedVideoSize(file.size)
+    if (sizeErr) { setErr(sizeErr); if (videoInput.current) videoInput.current.value = ''; return }
+    setVideoBusy(true)
+    try {
+      const duration = await readVideoDuration(file)
+      const durErr = validateFeedVideoDuration(duration)
+      if (durErr) { setErr(durErr); if (videoInput.current) videoInput.current.value = ''; return }
+      const poster = await captureVideoPoster(file)
+      const previewUrl = URL.createObjectURL(file)
+      setVideo((prev) => {
+        if (prev) URL.revokeObjectURL(prev.previewUrl)
+        return { file, duration: roundVideoDuration(duration), poster, previewUrl }
+      })
+    } catch {
+      setErr('Could not read this video. Try an MP4 clip of 15 seconds or shorter.')
+    } finally {
+      setVideoBusy(false)
+    }
   }
 
   async function remove(id: string) {
@@ -131,6 +194,49 @@ export function FeedPage() {
             </button>
           ))}
         </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={videoInput}
+            type="file"
+            accept={FEED_VIDEO_ACCEPT}
+            className="sr-only"
+            aria-label="Choose a video up to 15 seconds"
+            data-testid="feed-video-input"
+            onChange={(e) => void onPickVideo(e.target.files?.[0])}
+          />
+          <button
+            type="button"
+            className="btn-ghost min-h-11 px-3 text-xs"
+            onClick={() => videoInput.current?.click()}
+            disabled={videoBusy}
+          >
+            {videoBusy ? 'Checking video…' : 'Video (15s)'}
+          </button>
+          <span className="text-xs text-muted">Up to 15 seconds · 15 MB</span>
+        </div>
+        {video && (
+          <div className="relative overflow-hidden rounded-2xl bg-black" data-testid="feed-video-preview">
+            <video
+              className="aspect-[4/5] max-h-72 w-full object-cover"
+              src={video.previewUrl}
+              poster={video.poster ?? undefined}
+              playsInline
+              muted
+              preload="metadata"
+            />
+            <span className="absolute bottom-2.5 right-2.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold tabular-nums text-white">
+              {formatFeedVideoDuration(video.duration)}
+            </span>
+            <button
+              type="button"
+              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-lg font-bold text-white"
+              aria-label="Remove video"
+              onClick={clearVideo}
+            >
+              ×
+            </button>
+          </div>
+        )}
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <input className="input mt-0" placeholder="Court (optional)" aria-label="Post court" maxLength={80}
             value={court} onChange={(e) => setCourt(e.target.value)} />
@@ -187,7 +293,8 @@ export function FeedPage() {
                     {categoryLabel(p.category)}
                   </span>
                 </div>
-                <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{p.body}</p>
+                {p.body ? <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{p.body}</p> : null}
+                {(p.video_duration_sec != null || p.video_url) && <FeedVideoPlayer post={p} />}
                 {p.game_id && (
                   linked ? (
                     <Link to={'/games/' + p.game_id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5">

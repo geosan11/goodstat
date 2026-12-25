@@ -1,5 +1,6 @@
 import { trackEvent } from './analytics'
-import { db, newId, getMeta, memberKey, setMeta } from '../db/dexie'
+import { db, newId, getMeta, memberKey, setMeta, feedPostSyncPayload, type LocalFeedPost } from '../db/dexie'
+import { dataUrlToBlob, FEED_VIDEO_BUCKET, videoExtension } from './feedVideo'
 import { getSupabase } from './supabase'
 import type { AnalyticsEventEntry, ErrorLogEntry, SyncQueueItem, SyncTable } from './types'
 
@@ -140,7 +141,85 @@ export function chunk<T>(arr: T[], size: number): T[][] {
   return out
 }
 
+
+function isMissingVideoColumnError(reason: string): boolean {
+  const m = reason.toLowerCase()
+  return m.includes('video_url') || m.includes('video_poster_url') || m.includes('video_duration_sec') || m.includes('pgrst204')
+}
+
+function stripVideoFields(row: Record<string, unknown>): Record<string, unknown> {
+  const { video_url: _u, video_poster_url: _p, video_duration_sec: _d, ...rest } = row
+  void _u; void _p; void _d
+  return rest
+}
+
+/**
+ * Upload locally stored Feed videos to Supabase Storage when signed in and online.
+ * A missing bucket or a failed upload never drops the post: the clip keeps playing
+ * from the local blob and the upload is retried on the next normal sync trigger.
+ */
+export async function uploadPendingFeedVideos(userId: string | null): Promise<number> {
+  const sb = getSupabase()
+  if (!sb || !userId) return 0
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return 0
+  const pending = await db.feed_video_blobs.filter((b) => b.uploaded === 0).toArray()
+  let uploaded = 0
+  for (const rec of pending) {
+    const post = await db.feed_posts.get(rec.post_id)
+    if (!post || post.deleted_at) {
+      await db.feed_video_blobs.delete(rec.post_id)
+      continue
+    }
+    try {
+      const ext = videoExtension(rec.mime || rec.blob.type || 'video/mp4')
+      const path = userId + '/' + rec.post_id + '.' + ext
+      const up = await sb.storage.from(FEED_VIDEO_BUCKET).upload(path, rec.blob, {
+        contentType: rec.mime || rec.blob.type || 'video/mp4',
+        upsert: true,
+      })
+      if (up.error) continue
+      const publicUrl = sb.storage.from(FEED_VIDEO_BUCKET).getPublicUrl(path).data.publicUrl
+      let posterUrl = post.video_poster_url ?? rec.poster_data_url ?? null
+      if (rec.poster_data_url?.startsWith('data:')) {
+        const poster = dataUrlToBlob(rec.poster_data_url)
+        if (poster) {
+          const ppath = userId + '/' + rec.post_id + '.jpg'
+          const pup = await sb.storage.from(FEED_VIDEO_BUCKET).upload(ppath, poster, {
+            contentType: 'image/jpeg',
+            upsert: true,
+          })
+          if (!pup.error) posterUrl = sb.storage.from(FEED_VIDEO_BUCKET).getPublicUrl(ppath).data.publicUrl
+        }
+      }
+      const next: LocalFeedPost = {
+        ...post,
+        video_url: publicUrl,
+        video_poster_url: posterUrl,
+        updated_at: new Date().toISOString(),
+        _dirty: 1,
+      }
+      await db.feed_posts.put(next)
+      await db.feed_video_blobs.update(rec.post_id, { uploaded: 1 })
+      await db.sync_queue.add({
+        table: 'feed_posts',
+        op: 'upsert',
+        record_id: rec.post_id,
+        payload: feedPostSyncPayload(next),
+        created_at: next.updated_at,
+        attempts: 0,
+        last_error: null,
+        next_retry_at: null,
+      })
+      uploaded++
+    } catch {
+      // Keep the local blob. The post is already saved on this device.
+    }
+  }
+  return uploaded
+}
+
 export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = false, pushUserId: string | null = null): Promise<PushResult> {
+  await uploadPendingFeedVideos(pushUserId)
   const items = await db.sync_queue.orderBy('seq').toArray()
   const result: PushResult = { pushed: 0, failed: 0, skippedBackoff: 0, requests: 0 }
   if (items.length === 0) return result
@@ -201,6 +280,24 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
           await drainBatch(batch, seqsByKey)
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e)
+          if (table === 'feed_posts' && op === 'upsert' && isMissingVideoColumnError(reason)) {
+            try {
+              const rows = batch.map((b) => stripVideoFields(b.payload))
+              await remote.upsert(table, pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId })) : rows, conflictKey(table))
+              const plain = batch.filter((b) => b.payload.video_duration_sec == null && b.payload.video_url == null)
+              const held = batch.filter((b) => !plain.includes(b))
+              result.pushed += plain.length
+              if (plain.length) await drainBatch(plain, seqsByKey)
+              // Video columns are not on the server yet: keep those posts queued so the
+              // video metadata syncs after migration 0013, without marking sync failed.
+              void held
+              continue
+            } catch (retryErr) {
+              result.failed += batch.length
+              for (const it of batch) await markFailed(table, it, retryErr)
+              continue
+            }
+          }
           if (isDeferredOptional(table, reason)) continue
           result.failed += batch.length
           for (const it of batch) await markFailed(table, it, e)
@@ -320,6 +417,15 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
       for (const r of rows) {
         const local = await tbl.get(String(r.id))
         if (local && (local as { _dirty?: number })._dirty) continue
+        if (table === 'feed_posts' && local) {
+          const prev = local as LocalFeedPost
+          const incoming = { ...r } as Record<string, unknown>
+          if (!incoming.video_url && prev.video_url) incoming.video_url = prev.video_url
+          if (!incoming.video_poster_url && prev.video_poster_url) incoming.video_poster_url = prev.video_poster_url
+          if (incoming.video_duration_sec == null && prev.video_duration_sec != null) incoming.video_duration_sec = prev.video_duration_sec
+          await tbl.put(incoming as never)
+          continue
+        }
         if (table === 'marketplace_listings') {
           await tbl.put({ photos: [], status: 'active', deleted_at: null, quantity: 1, ...r, sync_status: 'synced', _dirty: 0 } as never)
           continue
