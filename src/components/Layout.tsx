@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { ThemeToggle } from './ThemeToggle'
 import { BrandLockup } from './BrandMark'
 import { focusStartGame } from '../lib/startGame'
+import { LiveAlertBanner } from './LiveAlerts'
 
 type IconProps = { className?: string }
 const svgProps = {
@@ -123,6 +124,7 @@ export function Layout() {
         </div>
       </header>
       {!configured && <SetupBanner />}
+      <LiveAlertBanner />
       <PwaInstallPrompt />
       <main className={"flex-1 px-4 pt-4 " + (onQuickLog ? "pb-12" : "pb-40")}>
         <Outlet />

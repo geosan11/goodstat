@@ -6,6 +6,7 @@ import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
 import { BackButton } from '../components/BackButton'
+import { FollowButton } from '../components/FollowButton'
 import { computePlayerProfileStats, type PlayerProfileStats } from '../lib/playerProfileStats'
 
 type Tab = 'matches' | 'career' | 'courts'
@@ -322,6 +323,9 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
           {/* Name + action pill right beside the name */}
           <div className="mt-4 flex items-center justify-between gap-3">
             <h1 className="page-title min-w-0 flex-1 truncate text-fg">{h.displayName}</h1>
+            {!isSelf && key && (
+              <FollowButton compact targetType="player" targetId={key} label={h.displayName} />
+            )}
             {isSelf ? (
               <Link
                 to="/profile"

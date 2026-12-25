@@ -654,5 +654,98 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!bobUpdateAlice.error && rows(bobUpdateAlice).length === 0, 'player cannot update another player check-in')
 }
 
+
+// 0011 follows & competition start alerts
+{
+  for (let i = 0; i < 2; i++) await db.exec(readFileSync('supabase/migrations/0011_follows_and_alerts.sql', 'utf8'))
+  ok(true, 'migration 0011 applies twice (idempotent)')
+  const rls = await db.query("select relname, relrowsecurity r from pg_class where relname in ('user_follows','competition_alerts') and relnamespace = 'public'::regnamespace order by relname")
+  ok(rls.rows.length === 2 && rls.rows.every((x) => x.r === true), 'user_follows and competition_alerts exist with RLS enabled')
+
+  const fanRes = await db.query("insert into auth.users (email) values ('fan@example.test') returning id")
+  const fan = fanRes.rows[0].id
+  const fan2Res = await db.query("insert into auth.users (email) values ('fan2@example.test') returning id")
+  const fan2 = fan2Res.rows[0].id
+
+  // Organizer creates a competition; alice plays, fan follows the court, fan2 follows nothing.
+  const g = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.games (created_by, title, court_name, status, is_competition, venue_name, home_label, away_label) values ($1, 'Alert Cup', 'Rowe Park', 'live', true, 'Rowe Park Sports Centre', 'Lagos Lions', 'Abuja Hawks') returning id",
+    [ids.owner]))
+  ok(!g.error && rows(g)[0]?.id, 'organizer creates competition for alerts ' + (g.error || ''))
+  const gid = rows(g)[0].id
+  await db.query("insert into public.game_players (game_id, user_id, guest_name, side) values ($1, $2, 'Alice', 'home')", [gid, ids.alice])
+  await db.query("insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type) select gen_random_uuid(), $1, gp.id, $2, 'fg2_made' from public.game_players gp where gp.game_id = $1", [gid, ids.owner])
+
+  // user_follows: own rows only
+  const f1 = await as('authenticated', fan, () => db.query(
+    "insert into public.user_follows (follower_user_id, target_type, target_id, target_label) values ($1, 'court', 'rowe park sports centre', 'Rowe Park Sports Centre') returning id", [fan]))
+  ok(!f1.error && rows(f1).length === 1, 'user can follow a court as themselves ' + (f1.error || ''))
+  const spoof = await as('authenticated', fan2, () => db.query(
+    "insert into public.user_follows (follower_user_id, target_type, target_id) values ($1, 'court', 'rowe park')", [fan]))
+  ok(!!spoof.error, 'cannot create a follow as another user')
+  const badType = await as('authenticated', fan, () => db.query(
+    "insert into public.user_follows (follower_user_id, target_type, target_id) values ($1, 'referee', 'x')", [fan]))
+  ok(!!badType.error, 'invalid follow target_type rejected')
+  await as('authenticated', fan, () => db.query(
+    "insert into public.user_follows (follower_user_id, target_type, target_id) values ($1, 'player', 'u:' || $2), ($1, 'team', 'l:abuja hawks'), ($1, 'organizer', $3)", [fan, ids.alice, ids.owner]))
+  const peek = await as('authenticated', fan2, () => db.query("select id from public.user_follows"))
+  ok(!peek.error && rows(peek).length === 0, 'users cannot read other users follows')
+  const anonF = await as('anon', null, () => db.query("select id from public.user_follows"))
+  ok(!!anonF.error, 'anon has zero access to user_follows')
+
+  // competition_alerts: only organizer inserts
+  const alertIns = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.competition_alerts (game_id, title, court_name, court_key, court_keys, organizer_user_id, organizer_name, team_names, team_ids, player_ids, participant_user_ids) values ($1, 'Alert Cup', 'Rowe Park Sports Centre', 'rowe park sports centre', array['rowe park sports centre','rowe park'], $2, 'Owner', array['Lagos Lions','Abuja Hawks'], array['l:lagos lions','l:abuja hawks'], array['u:' || $3], array[$3::text]) returning id",
+    [gid, ids.owner, ids.alice]))
+  ok(!alertIns.error && rows(alertIns).length === 1, 'organizer can insert competition start alert ' + (alertIns.error || ''))
+  const g2 = await as('authenticated', ids.owner, () => db.query(
+    "insert into public.games (created_by, title, court_name, status) values ($1, 'Other', 'Yaba', 'live') returning id", [ids.owner]))
+  const notOrg = await as('authenticated', ids.bob, () => db.query(
+    "insert into public.competition_alerts (game_id, organizer_user_id) values ($1, $2)", [rows(g2)[0].id, ids.bob]))
+  ok(!!notOrg.error, 'non-organizer cannot insert a competition alert')
+  const spoofOrg = await as('authenticated', ids.bob, () => db.query(
+    "insert into public.competition_alerts (game_id, organizer_user_id) values ($1, $2)", [rows(g2)[0].id, ids.owner]))
+  ok(!!spoofOrg.error, 'cannot insert an alert claiming another organizer')
+
+  const count = async (uid, sql, params = []) => {
+    const r = await as('authenticated', uid, () => db.query(sql, params))
+    return r.error ? 'ERR:' + r.error : rows(r).length
+  }
+  ok(await count(ids.owner, "select id from public.competition_alerts where game_id = $1", [gid]) === 1, 'organizer reads own alert')
+  ok(await count(ids.alice, "select id from public.competition_alerts where game_id = $1", [gid]) === 1, 'participating player reads the alert')
+  ok(await count(fan, "select id from public.competition_alerts where game_id = $1", [gid]) === 1, 'active follower (court/player/team/organizer) reads the alert')
+  ok(await count(fan2, "select id from public.competition_alerts where game_id = $1", [gid]) === 0, 'non-follower non-participant cannot read the alert')
+  ok(await count(fan, "select id from public.games where id = $1", [gid]) === 1, 'active follower can read the live game (spectator view)')
+  ok(await count(fan, "select id from public.game_players where game_id = $1", [gid]) === 1, 'active follower can read game players')
+  ok(await count(fan, "select id from public.game_events where game_id = $1", [gid]) === 1, 'active follower can read game events (live stats)')
+  ok(await count(fan2, "select id from public.games where id = $1", [gid]) === 0, 'non-follower still cannot read the game')
+  const fanWrite = await as('authenticated', fan, () => db.query("update public.games set status = 'completed' where id = $1 returning id", [gid]))
+  ok(!!fanWrite.error || rows(fanWrite).length === 0, 'follower cannot change the game (read-only spectator)')
+  const fanEvent = await as('authenticated', fan, () => db.query(
+    "insert into public.game_events (client_id, game_id, game_player_id, recorded_by, event_type) select gen_random_uuid(), $1, gp.id, $2, 'fg3_made' from public.game_players gp where gp.game_id = $1", [gid, fan]))
+  ok(!!fanEvent.error, 'follower cannot log stats (read-only spectator)')
+
+  // Unfollow (soft delete) stops alert + spectator access
+  const unf = await as('authenticated', fan, () => db.query(
+    "update public.user_follows set deleted_at = now() where follower_user_id = $1 returning id", [fan]))
+  ok(!unf.error && rows(unf).length === 4, 'user can unfollow own targets (soft delete) ' + (unf.error || ''))
+  ok(await count(fan, "select id from public.competition_alerts where game_id = $1", [gid]) === 0, 'after unfollowing, follower can no longer read alerts from that target')
+  ok(await count(fan, "select id from public.games where id = $1", [gid]) === 0, 'after unfollowing, follower loses spectator read of the game')
+  ok(await count(ids.alice, "select id from public.competition_alerts where game_id = $1", [gid]) === 1, 'participant still reads the alert regardless of follows')
+
+  // Each follow type alone grants access
+  for (const [type, target] of [['court', 'rowe park'], ['organizer', ids.owner], ['player', 'u:' + ids.alice], ['team', 'l:abuja hawks']]) {
+    await db.query("update public.user_follows set deleted_at = now() where follower_user_id = $1", [fan2])
+    await db.query(
+      "insert into public.user_follows (follower_user_id, target_type, target_id, deleted_at) values ($1, $2, $3, null) on conflict (follower_user_id, target_type, target_id) do update set deleted_at = null",
+      [fan2, type, target])
+    ok(await count(fan2, "select id from public.competition_alerts where game_id = $1", [gid]) === 1, 'following ' + type + ' alone grants alert access')
+  }
+  const anonA = await as('anon', null, () => db.query("select id from public.competition_alerts"))
+  ok(!!anonA.error, 'anon has zero access to competition_alerts')
+  const pub = await db.query("select tablename from pg_publication_tables where pubname = 'supabase_realtime' and tablename = 'competition_alerts'")
+  ok(rows(pub).length === 1, 'competition_alerts is in supabase_realtime publication')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

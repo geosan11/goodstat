@@ -1,3 +1,5 @@
+import { FollowButton } from './FollowButton'
+import { courtTargetId } from '../lib/followsAndAlerts'
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, updateGameLocal, upsertCompetitionCheckinLocal } from '../db/dexie'
@@ -293,6 +295,11 @@ export function CompetitionMapPanel({
               </span>
             )}
           </div>
+          {(game.venue_name?.trim() || game.court_name?.trim()) && (
+            <div className="mt-1">
+              <FollowButton compact targetType="court" targetId={courtTargetId(game.venue_name?.trim() || game.court_name)} label={game.venue_name?.trim() || game.court_name} />
+            </div>
+          )}
           <p className="mt-0.5 truncate text-xs font-bold text-fg">
             {game.venue_name?.trim() || game.court_name?.trim() || 'Court location'}
             {game.scheduled_start_at ? ' · Tip-off ' + formatShortClockTime(game.scheduled_start_at) : ''}

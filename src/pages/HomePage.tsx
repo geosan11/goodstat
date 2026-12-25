@@ -11,6 +11,8 @@ import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
 import { focusStartGame } from '../lib/startGame'
+import { LiveNowStrip } from '../components/LiveAlerts'
+import { FollowButton } from '../components/FollowButton'
 import type { Side } from '../lib/types'
 
 export function HomePage() {
@@ -92,6 +94,7 @@ export function HomePage() {
   return (
     <section className="space-y-5">
       <StoriesStrip />
+      <LiveNowStrip />
 
       <div className="flex items-baseline justify-between">
         <h1 className="page-title">Games</h1>
@@ -137,7 +140,7 @@ export function HomePage() {
             const isLive = g.status === 'live'
             const overline = (isLive ? (g.title ?? 'Pickup game') + ' live card' : g.status === 'completed' ? 'Final' : 'Scheduled')
             return (
-            <li key={g.id}>
+            <li key={g.id} className="relative">
               <Link to={'/games/' + g.id} className="card flex min-h-24 items-center justify-between gap-4 transition-colors hover:bg-surface-2/40">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
@@ -170,6 +173,11 @@ export function HomePage() {
                   <span className="sr-only">{g.status}</span>
                 </div>
               </Link>
+              {uid && g.created_by !== uid && g.is_competition && (
+                <div className="mt-1.5 flex justify-end">
+                  <FollowButton compact targetType="organizer" targetId={g.created_by} label="organizer" />
+                </div>
+              )}
             </li>
             )
           })}

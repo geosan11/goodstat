@@ -10,8 +10,8 @@ import {
   normalizePeriodMode, pauseClock, readClock, settle, startClock, toPatch,
 } from '../lib/clock'
 import type {
-  AnalyticsEventEntry, CheckinStatus, CompetitionCheckin, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
-  FeedPost,
+  AnalyticsEventEntry, CheckinStatus, CompetitionAlert, CompetitionCheckin, ErrorLogEntry, FeedbackEntry, Game, GameEvent, GamePlayer, GameStatus,
+  FeedPost, FollowTargetType,
   LocalFlags, Profile, SyncMeta, SyncQueueItem, SyncTable, Team, TeamInvite, TeamMember,
 } from '../lib/types'
 import {
@@ -20,6 +20,8 @@ import {
   type MarketplaceGroup, type MarketplaceListing,
 } from '../lib/marketplace'
 import type { MarketplaceCondition } from '../lib/marketplace'
+import { buildAlertTargets } from '../lib/followsAndAlerts'
+import type { UserFollow } from '../lib/types'
 
 export type LocalProfile = Profile & LocalFlags
 export type LocalTeam = Team & LocalFlags
@@ -32,6 +34,8 @@ export type LocalFeedback = FeedbackEntry & LocalFlags
 export type LocalFeedPost = FeedPost & LocalFlags
 export type LocalMarketplaceListing = MarketplaceListing & LocalFlags
 export type LocalCompetitionCheckin = CompetitionCheckin & LocalFlags
+export type LocalUserFollow = UserFollow & LocalFlags
+export type LocalCompetitionAlert = CompetitionAlert & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -51,6 +55,8 @@ export class GoodstatDB extends Dexie {
   feed_posts!: EntityTable<LocalFeedPost, 'id'>
   marketplace_listings!: EntityTable<LocalMarketplaceListing, 'id'>
   competition_checkins!: EntityTable<LocalCompetitionCheckin, 'id'>
+  user_follows!: EntityTable<LocalUserFollow, 'id'>
+  competition_alerts!: EntityTable<LocalCompetitionAlert, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -103,6 +109,12 @@ export class GoodstatDB extends Dexie {
     // existing store and its rows are kept untouched.
     this.version(8).stores({
       competition_checkins: 'id, game_id, player_id, user_id, team_side, status, updated_at, _dirty',
+    })
+    // Follows & competition start alerts. Adds new stores only; every existing store
+    // and its rows are kept untouched.
+    this.version(9).stores({
+      user_follows: 'id, follower_user_id, [follower_user_id+target_type+target_id], target_type, target_id, updated_at, _dirty',
+      competition_alerts: 'id, &game_id, organizer_user_id, started_at, updated_at, _dirty',
     })
   }
 }
@@ -515,7 +527,7 @@ export async function correctPlayerStatLocal(input: {
 export async function clearLocalUserData() {
   await db.transaction(
     'rw',
-    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.competition_checkins, db.sync_queue, db.sync_meta],
+    [db.profiles, db.teams, db.team_members, db.team_invites, db.games, db.game_players, db.game_events, db.feedback_entries, db.feed_posts, db.marketplace_listings, db.competition_checkins, db.user_follows, db.competition_alerts, db.sync_queue, db.sync_meta],
     async () => {
       await Promise.all([
         db.profiles.clear(),
@@ -529,6 +541,8 @@ export async function clearLocalUserData() {
         db.feed_posts.clear(),
         db.marketplace_listings.clear(),
         db.competition_checkins.clear(),
+        db.user_follows.clear(),
+        db.competition_alerts.clear(),
         db.sync_queue.clear(),
         db.sync_meta.clear(),
       ])
@@ -974,4 +988,108 @@ export async function upsertCompetitionCheckinLocal(input: {
     saved = row
   })
   return saved
+}
+
+
+// ---------------------------------------------------------------------------
+// Follows & competition start alerts (offline-first; queued for incremental sync)
+// ---------------------------------------------------------------------------
+
+/** Follow a court, organizer, player or team. Re-following revives the same row. */
+export async function followTargetLocal(input: {
+  follower_user_id: string
+  target_type: FollowTargetType
+  target_id: string
+  target_label?: string | null
+}): Promise<LocalUserFollow | null> {
+  const targetId = input.target_id.trim()
+  if (!input.follower_user_id || !targetId) return null
+  const ts = nowIso()
+  let saved!: LocalUserFollow
+  await db.transaction('rw', db.user_follows, db.sync_queue, async () => {
+    const existing = await db.user_follows
+      .where('[follower_user_id+target_type+target_id]')
+      .equals([input.follower_user_id, input.target_type, targetId])
+      .first()
+    const row: LocalUserFollow = {
+      id: existing?.id ?? newId(),
+      follower_user_id: input.follower_user_id,
+      target_type: input.target_type,
+      target_id: targetId,
+      target_label: input.target_label?.trim().slice(0, 120) || existing?.target_label || null,
+      deleted_at: null,
+      created_at: existing?.created_at ?? ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.user_follows.put(row)
+    await enqueue('user_follows', 'upsert', row.id, stripLocal(row))
+    saved = row
+  })
+  return saved
+}
+
+/** Unfollow: soft-delete so the unfollow syncs, and notifications from this target stop immediately. */
+export async function unfollowTargetLocal(input: {
+  follower_user_id: string
+  target_type: FollowTargetType
+  target_id: string
+}): Promise<void> {
+  const ts = nowIso()
+  await db.transaction('rw', db.user_follows, db.sync_queue, async () => {
+    const existing = await db.user_follows
+      .where('[follower_user_id+target_type+target_id]')
+      .equals([input.follower_user_id, input.target_type, input.target_id.trim()])
+      .first()
+    if (!existing || existing.deleted_at) return
+    const row: LocalUserFollow = { ...existing, deleted_at: ts, updated_at: ts, _dirty: 1 }
+    await db.user_follows.put(row)
+    await enqueue('user_follows', 'upsert', row.id, stripLocal(row))
+  })
+}
+
+/**
+ * Record that the organizer started a game (one alert per game). Written locally and
+ * queued for sync; followers and participants receive it via sync / Realtime.
+ */
+export async function createCompetitionAlertLocal(gameId: string, organizerName?: string | null): Promise<LocalCompetitionAlert | null> {
+  const game = await db.games.get(gameId)
+  if (!game) return null
+  const existing = await db.competition_alerts.where('game_id').equals(gameId).first()
+  if (existing) return existing
+  const players = await db.game_players.where('game_id').equals(gameId).toArray()
+  const teams = await db.teams.toArray()
+  const targets = buildAlertTargets(game, players, teams)
+  const organizer = await db.profiles.get(game.created_by)
+  const ts = nowIso()
+  const row: LocalCompetitionAlert = {
+    id: newId(),
+    game_id: gameId,
+    title: game.title ?? null,
+    court_name: targets.court_name,
+    court_key: targets.court_key,
+    court_keys: targets.court_keys,
+    organizer_user_id: game.created_by,
+    organizer_name: organizerName?.trim() || organizer?.display_name?.trim() || (organizer?.handle ? '@' + organizer.handle : null),
+    team_names: targets.team_names,
+    team_ids: targets.team_ids,
+    player_ids: targets.player_ids,
+    participant_user_ids: targets.participant_user_ids,
+    started_at: ts,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }
+  try {
+    await db.transaction('rw', db.competition_alerts, db.sync_queue, async () => {
+      const dup = await db.competition_alerts.where('game_id').equals(gameId).first()
+      if (dup) { row.id = dup.id; return }
+      await db.competition_alerts.add(row)
+      await enqueue('competition_alerts', 'upsert', row.id, stripLocal(row))
+    })
+  } catch {
+    // Unique game_id race: another tab already wrote the alert.
+    return (await db.competition_alerts.where('game_id').equals(gameId).first()) ?? null
+  }
+  return row
 }

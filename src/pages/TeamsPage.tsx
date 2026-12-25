@@ -23,6 +23,7 @@ import type { LocalTeamInvite } from '../db/dexie'
 import { SeasonPlayerCompare } from '../components/SeasonPlayerCompare'
 import { StandingsShortcut } from '../components/StandingsShortcut'
 import { PlayerAvatar } from '../components/PlayerAvatar'
+import { FollowButton } from '../components/FollowButton'
 
 export function TeamsPage() {
   const { user } = useAuth()
@@ -162,10 +163,13 @@ export function TeamsPage() {
         const teamMembers = members.filter((m) => m.team_id === t.id)
         return (
           <div key={t.id} className="card space-y-4">
-            <div className="flex items-center justify-between">
-              <p className="font-bold">{t.name}</p>
-              <span className="text-xs font-bold text-muted">
-                {isOwner ? 'Owner' : 'Member'} · {teamMembers.length} on roster
+            <div className="flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate font-bold">{t.name}</p>
+              <span className="flex shrink-0 items-center gap-2">
+                <FollowButton compact targetType="team" targetId={t.id} label={t.name} />
+                <span className="text-xs font-bold text-muted">
+                  {isOwner ? 'Owner' : 'Member'} · {teamMembers.length} on roster
+                </span>
               </span>
             </div>
 

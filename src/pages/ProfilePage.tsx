@@ -12,6 +12,7 @@ import { AvatarPicker } from '../components/AvatarPicker'
 import { FeedbackForm } from '../components/FeedbackForm'
 import { isValidHeightCm } from '../lib/height'
 import { syncNow } from '../lib/sync'
+import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
 export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
@@ -181,6 +182,8 @@ export function ProfilePage() {
           description="Free tier includes 2 test games. Upgrade to Pro (₦2,000/month via Paystack) for unlimited games and full history."
         />
       )}
+
+      <LiveAlertsOptIn />
 
       <FeedbackForm />
 

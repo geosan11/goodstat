@@ -29,6 +29,9 @@ import { PeriodClock } from '../components/PeriodClock'
 import { AddLatecomerSheet } from '../components/AddLatecomerSheet'
 import { CompetitionMapPanel } from '../components/CompetitionMapPanel'
 import { CourtLocationPicker, emptyCompetitionDraft, type CompetitionLocationDraft } from '../components/CourtLocationPicker'
+import { FollowButton } from '../components/FollowButton'
+import { courtTargetId } from '../lib/followsAndAlerts'
+import { createCompetitionAlertLocal } from '../db/dexie'
 import type { EventType, GameEvent, Side } from '../lib/types'
 import {
   allPeriodElapsed, clockPeriod, clockPeriodLabel, formatElapsed, nextTimePeriod, normalizePeriodMode,
@@ -100,6 +103,10 @@ export function GameLogPage() {
     game.created_by === localUid || (team && team.owner_id === localUid)
     || (!user && !game.team_id)
   ))
+  // Read-only spectator: a signed-in viewer who is neither the game creator, the team
+  // owner, nor the person who created this game on this device. Local (no-signup) games
+  // stay editable on the device that keeps them.
+  const isSpectator = Boolean(game && localUid && !isRecordKeeper)
 
   const periodMode = normalizePeriodMode(game?.period_mode)
   const timeMode = periodMode === 'time'
@@ -115,9 +122,9 @@ export function GameLogPage() {
   // timing older live games. Writes only when the stored clock state changes.
   const liveTimePeriod = timeMode ? clockPeriod(clock, nowMs) : 0
   useEffect(() => {
-    if (!gameId || gameStatus !== 'live') return
+    if (!gameId || gameStatus !== 'live' || !isRecordKeeper) return
     void applyClockActionLocal(gameId, 'sync')
-  }, [gameId, gameStatus, liveTimePeriod, clockActive])
+  }, [gameId, gameStatus, liveTimePeriod, clockActive, isRecordKeeper])
 
   const activePlayerId = useMemo(() => {
     const onCourt = players.filter((p) => p.on_court !== false)
@@ -264,6 +271,11 @@ export function GameLogPage() {
     if (!gameId || !game || game.status === 'live') return
     const wasScheduled = game.status === 'scheduled'
     await updateGameLocal(gameId, { status: 'live' })
+    // Competition Started alert: participants + active followers of the court, organizer,
+    // participating teams or players are notified (never anyone who unfollowed).
+    if (wasScheduled) {
+      try { await createCompetitionAlertLocal(gameId) } catch { /* alert is best-effort; the game still starts */ }
+    }
     if (wasScheduled) void trackEvent('game_started', { game_id: gameId, is_team_game: Boolean(game.team_id), explicit_start: true })
   }
 
@@ -299,6 +311,7 @@ export function GameLogPage() {
     <section className="quicklog-page space-y-3.5">
       <div className="flex min-h-11 items-center justify-between gap-3">
         <BackButton to="/" label="Games" aria-label="← Games" />
+        {!isSpectator && (
         <div className="flex shrink-0 items-center gap-2.5" data-testid="game-controls">
           {game.status === 'scheduled' && (
             <button
@@ -352,11 +365,31 @@ export function GameLogPage() {
             </button>
           )}
         </div>
+        )}
+      </div>
+
+      {/* Competition header: spectator badge + 1-tap Follow Court / Follow Organizer */}
+      <div className="flex flex-wrap items-center gap-1.5" data-testid="competition-follow-row">
+        {isSpectator && (
+          <span
+            data-testid="spectator-badge"
+            className="inline-flex items-center gap-1.5 rounded-full bg-[#6e0d25] px-2.5 py-1 text-[10px] font-black tracking-wide text-white"
+          >
+            {game.status === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />}
+            {game.status === 'live' ? 'LIVE SPECTATOR' : 'SPECTATOR'} · View only
+          </span>
+        )}
+        {(game.venue_name?.trim() || game.court_name?.trim()) && (
+          <FollowButton compact targetType="court" targetId={courtTargetId(game.venue_name?.trim() || game.court_name)} label={game.venue_name?.trim() || game.court_name} />
+        )}
+        {localUid && game.created_by !== localUid && (
+          <FollowButton compact targetType="organizer" targetId={game.created_by} label="organizer" />
+        )}
       </div>
 
       {game.status === 'scheduled' && (
         <p className="rounded-xl border border-line bg-surface px-4 py-2.5 text-center text-xs font-semibold text-muted" role="status" data-testid="scheduled-banner">
-          Not started · tap Start to begin
+          {isSpectator ? 'Not started yet · you will see live stats here when it starts' : 'Not started · tap Start to begin'}
         </p>
       )}
 
@@ -482,6 +515,7 @@ export function GameLogPage() {
       </div>
 
       {/* Quick-Log: mini court lineup. Tap a player to slide up their stat sheet. */}
+      {!isSpectator && (
       <div className="card space-y-3 !px-3 !pb-3 !pt-4" aria-label="Quick-Log controls">
         <div className="flex items-center justify-between gap-3 px-1">
           <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -541,8 +575,9 @@ export function GameLogPage() {
 
         )}
       </div>
+      )}
 
-      {sheetPlayer && (
+      {sheetPlayer && !isSpectator && (
         <PlayerStatSheet
           player={sheetPlayer}
           players={players}
@@ -656,6 +691,7 @@ export function GameLogPage() {
       )}
 
       {/* Player selector & quick-add */}
+      {!isSpectator && (
       <div className="card space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="eyebrow">{players.length > 0 ? 'Players' : 'Add players to start logging'}</h2>
@@ -693,6 +729,7 @@ export function GameLogPage() {
           </button>
         </form>
       </div>
+      )}
 
       {/* Stats hub: Team Stats / Compare Players split bars + the Live Box Score */}
       <GameStatsPanel
@@ -706,7 +743,7 @@ export function GameLogPage() {
             players={players}
             events={events}
             activePlayerId={activePlayerId}
-            onSelectPlayer={openSheet}
+            onSelectPlayer={isSpectator ? undefined : openSheet}
             fouls={flow.fouls}
             currentPeriod={flow.currentPeriod}
             teamStats={flow.teamStats}
@@ -784,7 +821,7 @@ export function GameLogPage() {
         </div>
       )}
       <AddLatecomerSheet
-        open={lateOpen && game.status !== 'completed'}
+        open={lateOpen && !isSpectator && game.status !== 'completed'}
         gameId={game.id}
         teamId={game.team_id ?? null}
         homeLabel={homeLabel}

@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { db } from '../db/dexie'
 import { getSupabase } from './supabase'
-import type { CompetitionCheckin, GameEvent, Game } from './types'
+import type { CompetitionAlert, CompetitionCheckin, GameEvent, Game } from './types'
 
 /**
  * Supabase Realtime is used ONLY while an active (live) game screen is mounted.
@@ -67,4 +67,50 @@ export function useCompetitionCheckinsRealtime(gameId: string | null, enabled: b
       if (channel) void sb.removeChannel(channel)
     }
   }, [gameId, enabled])
+}
+
+/**
+ * Competition start alerts: ONE lightweight WebSocket channel for signed-in users while the
+ * app shell is mounted. No polling. Rows are stored in Dexie; the UI filters them against
+ * active follows. Graceful no-op if migration 0011 is not applied yet.
+ */
+export function useCompetitionAlertsRealtime(signedIn: boolean) {
+  useEffect(() => {
+    const sb = getSupabase()
+    if (!sb || !signedIn) return
+    let channel: ReturnType<typeof sb.channel> | null = null
+    try {
+      channel = sb
+        .channel('competition_alerts')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'competition_alerts' }, (payload) => {
+          if (payload.eventType === 'DELETE') {
+            const oldRow = payload.old as { id?: string } | undefined
+            if (oldRow?.id) void db.competition_alerts.delete(oldRow.id)
+            return
+          }
+          const row = payload.new as CompetitionAlert | undefined
+          if (!row?.id) return
+          void db.competition_alerts.where('game_id').equals(row.game_id).first().then(async (local) => {
+            if (local && local.id !== row.id) {
+              if (local._dirty) return
+              await db.competition_alerts.delete(local.id)
+            }
+            const same = local && local.id === row.id ? local : undefined
+            if (same?._dirty && same.updated_at > row.updated_at) return
+            await db.competition_alerts.put({
+              ...row,
+              team_names: row.team_names ?? [], team_ids: row.team_ids ?? [], player_ids: row.player_ids ?? [],
+              participant_user_ids: row.participant_user_ids ?? [], court_keys: row.court_keys ?? [],
+              _dirty: 0,
+            })
+          }).catch(() => { /* local write failure is non-fatal */ })
+        })
+        .subscribe()
+    } catch {
+      // Migration 0011 not applied yet: stay local-only.
+    }
+    return () => {
+      if (channel) void sb.removeChannel(channel)
+    }
+  }, [signedIn])
 }

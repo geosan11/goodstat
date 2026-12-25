@@ -5,6 +5,8 @@ import { createFeedPostLocal, db, deleteFeedPostLocal, FEED_POST_MAX_LENGTH, get
 import { useAuth } from '../auth/AuthProvider'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
+import { LiveNowStrip } from '../components/LiveAlerts'
+import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import type { FeedCategory } from '../lib/types'
 
 const FEED_CATEGORIES: { value: FeedCategory; label: string }[] = [
@@ -82,6 +84,7 @@ export function FeedPage() {
   return (
     <section className="space-y-5">
       <StoriesStrip />
+      <LiveNowStrip />
 
       <div className="flex items-baseline justify-between">
         <h1 className="page-title">Feed</h1>
@@ -141,6 +144,8 @@ export function FeedPage() {
         <button type="submit" className="btn-brand min-h-12 w-full text-sm">Post</button>
         <p className="text-xs text-muted">Saved on this device first, then synced in batches</p>
       </form>
+
+      <LiveAlertsOptIn />
 
       {visible.length === 0 ? (
         <div className="card space-y-2 text-center" data-testid="feed-empty">

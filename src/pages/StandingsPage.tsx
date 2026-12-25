@@ -8,6 +8,8 @@ import {
   ALL_COURTS, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, listCourts,
   sortPlayerStandingsByStat, type PlayerStatKey,
 } from '../lib/standings'
+import { FollowButton } from '../components/FollowButton'
+import { courtTargetId } from '../lib/followsAndAlerts'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
@@ -106,6 +108,12 @@ export function StandingsPage() {
               </button>
             ))}
           </div>
+          {activeCourt !== ALL_COURTS && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="court-filter-follow">
+              <span className="min-w-0 truncate text-xs font-bold">{activeCourt}</span>
+              <FollowButton compact targetType="court" targetId={courtTargetId(activeCourt)} label={activeCourt} />
+            </div>
+          )}
           <StandingsTable
             variant="players"
             rows={playerRows}
@@ -117,8 +125,21 @@ export function StandingsPage() {
           />
         </div>
       ) : tab === 'courts' ? (
-        <div role="tabpanel">
+        <div className="space-y-3" role="tabpanel">
           <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
+          {courtRows.length > 0 && (
+            <details className="card !py-2.5" data-testid="standings-follow-courts">
+              <summary className="cursor-pointer text-xs font-bold">Follow courts for live start alerts</summary>
+              <ul className="mt-2 divide-y divide-line">
+                {courtRows.map((c) => (
+                  <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
+                    <span className="min-w-0 truncate text-xs font-semibold">{c.name}</span>
+                    <FollowButton compact targetType="court" targetId={courtTargetId(c.name)} label={c.name} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       ) : (
         <div className="space-y-2" role="tabpanel">
@@ -130,6 +151,19 @@ export function StandingsPage() {
             onModeChange={setTeamMode}
             emptyText="No named teams in completed games yet. Give the sides names (e.g. “Younger Guys” vs “Veterans”) when starting a game."
           />
+          {teamRows.length > 0 && (
+            <details className="card !py-2.5" data-testid="standings-follow-teams">
+              <summary className="cursor-pointer text-xs font-bold">Follow teams for live start alerts</summary>
+              <ul className="mt-2 divide-y divide-line">
+                {teamRows.map((t) => (
+                  <li key={t.id} className="flex items-center justify-between gap-2 py-1.5">
+                    <span className="min-w-0 truncate text-xs font-semibold">{t.name}</span>
+                    <FollowButton compact targetType="team" targetId={t.id} label={t.name} />
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
         </div>
       )}
     </div>

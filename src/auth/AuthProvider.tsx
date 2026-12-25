@@ -19,6 +19,7 @@ interface AuthState {
 }
 
 const Ctx = createContext<AuthState | null>(null)
+export const AuthContext = Ctx
 
 /**
  * After any sign-in (email, magic link or Google): pull the server profile,
@@ -115,4 +116,10 @@ export function useAuth(): AuthState {
   const v = useContext(Ctx)
   if (!v) throw new Error('useAuth must be used inside AuthProvider')
   return v
+}
+
+/** Like useAuth, but returns null outside AuthProvider (for optional UI such as Follow buttons in isolated renders). */
+export function useOptionalAuthUserId(): string | null {
+  const v = useContext(Ctx)
+  return v?.user?.id ?? null
 }

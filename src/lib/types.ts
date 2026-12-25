@@ -198,7 +198,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -252,6 +252,41 @@ export interface CompetitionCheckin {
   distance_km: number | null
   status: CheckinStatus
   sharing_consented: boolean
+  created_at: string
+  updated_at: string
+}
+
+export type FollowTargetType = 'court' | 'organizer' | 'player' | 'team'
+
+/** A follow edge (migration 0011). Unfollow is a soft delete (deleted_at) so it syncs. */
+export interface UserFollow {
+  id: string
+  follower_user_id: string
+  target_type: FollowTargetType
+  /** court: normalised court name; player: 'u:<id>' | 'n:<name>'; team: team id | 'l:<label>'; organizer: user id */
+  target_id: string
+  target_label: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** "Competition started" alert written by the organizer when they tap Start (migration 0011). */
+export interface CompetitionAlert {
+  id: string
+  game_id: string
+  title: string | null
+  court_name: string | null
+  court_key: string | null
+  /** All normalised court keys for this game (venue name and court name). */
+  court_keys?: string[]
+  organizer_user_id: string
+  organizer_name: string | null
+  team_names: string[]
+  team_ids: string[]
+  player_ids: string[]
+  participant_user_ids: string[]
+  started_at: string
   created_at: string
   updated_at: string
 }
