@@ -23,15 +23,22 @@ export function HomePage() {
   const { user, configured } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
+  const [onboarded, setOnboarded] = useState(() => {
+    try { return localStorage.getItem('goodstat-onboarded') === '1' } catch { return true }
+  })
   useEffect(() => {
     const wantsStart = location.hash === '#start-game' || Boolean((location.state as { startGame?: boolean } | null)?.startGame)
     if (!wantsStart) return
+    if (!onboarded) {
+      setOnboarded(true)
+      try { localStorage.setItem('goodstat-onboarded', '1') } catch { /* ignore */ }
+    }
     const id = window.setTimeout(() => {
       focusStartGame()
       if (location.state) navigate(location.pathname, { replace: true, state: null })
     }, 60)
     return () => window.clearTimeout(id)
-  }, [location.hash, location.state, location.pathname, navigate])
+  }, [location.hash, location.state, location.pathname, navigate, onboarded])
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
 
@@ -45,6 +52,7 @@ export function HomePage() {
   const court = courtChoice?.name ?? ''
   const [selectedTeamId, setSelectedTeamId] = useState('')
   const [setupOpen, setSetupOpen] = useState(false)
+
 
   const allowedToCreate = canCreateGame(games.length, profile)
   const { visible, lockedCount } = partitionGameHistory(games, profile)
@@ -116,18 +124,24 @@ export function HomePage() {
       <StoriesStrip />
       <LiveNowStrip />
 
-      <div className="flex items-baseline justify-between">
-        <h1 className="page-title">Games</h1>
-        <div className="flex items-center gap-2">
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="page-title">Games</h1>
+          {configured && !user && (
+            <Link to="/auth" className="link-quiet inline-flex min-h-11 shrink-0 items-center whitespace-nowrap px-1 text-sm">
+              Sign in
+            </Link>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <EventsShortcut />
           <StandingsShortcut />
-          {configured && !user && <Link to="/auth" className="link-quiet text-sm">Sign in</Link>}
         </div>
       </div>
 
-      <OnboardingFlow />
+      <OnboardingFlow onComplete={() => setOnboarded(true)} />
 
-      {allowedToCreate ? (
+      {!onboarded ? null : allowedToCreate ? (
         <form
             id="start-game"
             noValidate
@@ -191,7 +205,7 @@ export function HomePage() {
                       </span>
                     )}
                     {isLive && (
-                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[#6e0d25] px-2.5 py-0.5 text-xs font-bold text-white">
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-brand-fill px-2.5 py-0.5 text-xs font-bold text-white">
                         <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> Live
                       </span>
                     )}

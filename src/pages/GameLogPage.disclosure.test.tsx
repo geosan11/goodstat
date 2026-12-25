@@ -32,12 +32,16 @@ async function competition(status: 'scheduled' | 'live' | 'completed') {
 }
 
 describe('Organizer live screen: progressive disclosure', () => {
-  it('keeps Court Map & ETA expanded while scheduled (pre-tipoff)', async () => {
+  it('keeps Court Map & ETA collapsed by default while scheduled so scoreboard & court stay above the fold, expandable in 1 tap', async () => {
     const g = await competition('scheduled')
     renderGame(g.id)
+    const user = userEvent.setup()
     const panel = await screen.findByTestId('competition-map-panel')
-    expect(panel).toHaveAttribute('data-collapsed', 'false')
-    expect(screen.queryByTestId('map-summary-bar')).not.toBeInTheDocument()
+    expect(panel).toHaveAttribute('data-collapsed', 'true')
+    const bar = screen.getByTestId('map-summary-bar')
+    expect(screen.queryByTestId('privacy-scope-badge')).not.toBeInTheDocument()
+    await user.click(bar)
+    await waitFor(() => expect(panel).toHaveAttribute('data-collapsed', 'false'))
     expect(screen.getByTestId('privacy-scope-badge')).toBeInTheDocument()
   })
 
@@ -62,12 +66,13 @@ describe('Organizer live screen: progressive disclosure', () => {
     await waitFor(() => expect(panel).toHaveAttribute('data-collapsed', 'true'))
   })
 
-  it('collapses the map when the organizer taps Start', async () => {
+  it('collapses an expanded map when the organizer taps Start', async () => {
     const g = await competition('scheduled')
     renderGame(g.id)
     const user = userEvent.setup()
     const panel = await screen.findByTestId('competition-map-panel')
-    expect(panel).toHaveAttribute('data-collapsed', 'false')
+    await user.click(screen.getByTestId('map-summary-bar'))
+    await waitFor(() => expect(panel).toHaveAttribute('data-collapsed', 'false'))
     await user.click(screen.getByTestId('game-start'))
     await screen.findByTestId('game-pause')
     await waitFor(() => expect(panel).toHaveAttribute('data-collapsed', 'true'))
@@ -80,7 +85,7 @@ describe('Organizer live screen: progressive disclosure', () => {
     await screen.findByTestId('mini-court-lineup')
     expect(screen.queryByTestId('quick-add-card')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Quick-add player name')).not.toBeInTheDocument()
-    await user.click(screen.getByTestId('add-latecomer'))
+    await user.click(await screen.findByTestId('add-latecomer'))
     expect(await screen.findByTestId('latecomer-sheet')).toBeInTheDocument()
     expect(screen.queryByTestId('quick-add-card')).not.toBeInTheDocument()
   })

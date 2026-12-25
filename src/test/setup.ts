@@ -28,6 +28,7 @@ afterEach(() => {
 })
 beforeEach(() => {
   cleanup()
+  try { localStorage.setItem('goodstat-onboarded', '1') } catch { /* ignore */ }
 })
 
 // jsdom replaces globalThis.Event with its own class, but Node's built-in (undici)

@@ -1,6 +1,14 @@
 import { useEffect, useState } from 'react'
 import { applyTheme, readStoredTheme, wipeTheme, type Theme } from '../lib/themeTransition'
 
+function resolveAppearance(t: Theme): 'light' | 'dark' {
+  if (t === 'light' || t === 'dark') return t
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+  }
+  return 'light'
+}
+
 export function ThemeToggle() {
   const [theme, setTheme] = useState<Theme>(readStoredTheme)
   useEffect(() => { applyTheme(theme) }, [theme])
@@ -15,6 +23,11 @@ export function ThemeToggle() {
       type="button"
       onClick={(e) => {
         const target = next
+        if (resolveAppearance(theme) === resolveAppearance(target)) {
+          applyTheme(target)
+          setTheme(target)
+          return
+        }
         wipeTheme(() => { applyTheme(target); setTheme(target) }, e)
       }}
       className="relative flex h-11 w-11 items-center justify-center rounded-full text-fg transition-colors hover:bg-brand-soft"

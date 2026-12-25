@@ -18,6 +18,7 @@ beforeEach(async () => {
   await db.delete()
   await db.open()
   localStorage.clear()
+  localStorage.setItem('goodstat-onboarded', '1')
   window.history.pushState({}, '', '/')
 })
 

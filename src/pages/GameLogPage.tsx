@@ -376,7 +376,7 @@ export function GameLogPage() {
         {isSpectator && (
           <span
             data-testid="spectator-badge"
-            className="inline-flex items-center gap-1.5 rounded-full bg-[#6e0d25] px-2.5 py-1 text-[10px] font-black tracking-wide text-white"
+            className="inline-flex items-center gap-1.5 rounded-full bg-brand-fill px-2.5 py-1 text-[10px] font-black tracking-wide text-white"
           >
             {game.status === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />}
             {game.status === 'live' ? 'LIVE SPECTATOR' : 'SPECTATOR'} · View only
@@ -772,7 +772,7 @@ export function GameLogPage() {
         <span className="text-xs font-black uppercase tracking-wide text-muted">More game details</span>
         <span className="flex items-center gap-2 text-[11px] font-bold text-muted">
           <span className="truncate">Time per period{corrections.length > 0 ? ' · corrections' : ''}{recent.length > 0 ? ' · recent taps' : ''}</span>
-          <span aria-hidden className="text-sm font-black text-[#6E0D25] dark:text-[#f2a3b5]">{moreDetailsOpen ? '▴' : '▾'}</span>
+          <span aria-hidden className="text-sm font-black text-brand">{moreDetailsOpen ? '▴' : '▾'}</span>
         </span>
       </button>
 

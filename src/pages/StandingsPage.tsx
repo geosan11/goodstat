@@ -11,10 +11,11 @@ import {
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
 import { CourtsDirectory } from '../components/CourtsDirectory'
+import { BackButton } from '../components/BackButton'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
-  { key: 'players', label: 'Court Players' },
+  { key: 'players', label: 'Players' },
   { key: 'courts', label: 'Courts' },
   { key: 'teams', label: 'Teams' },
 ]
@@ -64,10 +65,13 @@ export function StandingsPage() {
 
   return (
     <div className="space-y-5" data-testid="standings-page">
-      <header>
-        <h1 className="page-title">Standings &amp; Leaderboards</h1>
-        <p className="mt-1 text-xs text-muted">Ranked from your completed games on this device.</p>
-      </header>
+      <div className="space-y-3">
+        <BackButton to="/" />
+        <header>
+          <h1 className="page-title">Standings &amp; Leaderboards</h1>
+          <p className="mt-1 text-xs text-muted">Ranked from your completed games on this device.</p>
+        </header>
+      </div>
 
       <div className="flex gap-1 rounded-full bg-surface-2 p-1.5" role="tablist" aria-label="Standings sections">
         {TABS.map((t) => (
@@ -78,7 +82,7 @@ export function StandingsPage() {
             aria-selected={tab === t.key}
             onClick={() => setTab(t.key)}
             className={'min-h-11 flex-1 rounded-full px-3.5 text-sm font-bold transition-colors '
-              + (tab === t.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
+              + (tab === t.key ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
           >
             {t.label}
           </button>
@@ -107,7 +111,7 @@ export function StandingsPage() {
                 aria-pressed={activeCourt === c}
                 onClick={() => setCourt(c)}
                 className={'min-h-10 shrink-0 rounded-full border px-4 py-2 text-xs font-bold transition-colors '
-                  + (activeCourt === c ? 'border-[#6e0d25] bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
+                  + (activeCourt === c ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
               >
                 {c}
               </button>

@@ -1,3 +1,4 @@
+import { SheetModal } from './SheetModal'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/dexie'
@@ -193,22 +194,24 @@ export function GameSetupModal({
   const activePreset = SIDE_PRESETS.find(([a, b]) => a === homeLabel && b === awayLabel)
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" data-testid="game-setup-backdrop">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={step === 1 ? 'Game setup: format and players' : 'Game setup: assign sides'}
-        data-testid="game-setup-modal"
-        data-step={step}
-        className="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-bg card sm:rounded-3xl"
-      >
+    <SheetModal
+      open={open}
+      onClose={onCancel}
+      ariaLabel={step === 1 ? 'Game setup: format and players' : 'Game setup: assign sides'}
+      backdropTestId="game-setup-backdrop"
+      backdropLabel="Close game setup"
+      testId="game-setup-modal"
+      dataStep={step}
+      containerClassName="flex items-end justify-center sm:items-center"
+      panelClassName="flex max-h-[92vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-bg card sm:rounded-3xl"
+    >
         <div className="flex items-center justify-between gap-3 border-b border-line px-5 py-4">
           <div className="min-w-0 flex-1">
             <p className="eyebrow">Step {step} of 2{teamName ? ' · ' + teamName : ''}</p>
             <h2 className="mt-1 truncate text-xl font-bold tracking-tight">{step === 1 ? 'Game format & players' : 'Assign sides'}</h2>
           </div>
           <button type="button" aria-label="Close game setup" onClick={onCancel}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line text-lg font-black">×</button>
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line text-lg font-black">×</button>
         </div>
 
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
@@ -416,7 +419,6 @@ export function GameSetupModal({
             </>
           )}
         </div>
-      </div>
-    </div>
+    </SheetModal>
   )
 }

@@ -1,5 +1,5 @@
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { readOAuthCallbackError, takeOAuthCallbackMessage } from '../lib/oauth'
 import { SetupBanner } from './SetupBanner'
 import { PwaInstallPrompt } from './PwaInstallPrompt'
@@ -48,6 +48,12 @@ const TrophyIcon = ({ className = 'h-6 w-6' }: IconProps) => (
     <path d="M12 14v3.5M8.5 20h7M9.5 17.5h5" />
   </svg>
 )
+const CalendarIcon = ({ className = 'h-6 w-6' }: IconProps) => (
+  <svg className={className} {...svgProps}>
+    <rect x="3.5" y="5" width="17" height="15.5" rx="2.5" />
+    <path d="M8 3.5v3M16 3.5v3M3.5 10h17" />
+  </svg>
+)
 const MarketIcon = ({ className = 'h-6 w-6' }: IconProps) => (
   <svg className={className} {...svgProps}>
     <path d="M5 8h14l-1 11.2a1.5 1.5 0 0 1-1.5 1.3h-9A1.5 1.5 0 0 1 6 19.2z" />
@@ -66,7 +72,30 @@ const tabs: { to: string; label: string; end?: boolean; icon: (p: IconProps) => 
   { to: '/profile', label: 'Profile', icon: ProfileIcon },
 ]
 
+const desktopExtras: { to: string; label: string; end?: boolean; icon: (p: IconProps) => ReactNode }[] = [
+  { to: '/events', label: 'Events', icon: CalendarIcon },
+  { to: '/standings', label: 'Standings', icon: TrophyIcon },
+]
+
+function useIsDesktop() {
+  const [desktop, setDesktop] = useState(() =>
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(min-width: 1024px)').matches
+      : false,
+  )
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return
+    const mq = window.matchMedia('(min-width: 1024px)')
+    const update = () => setDesktop(mq.matches)
+    update()
+    mq.addEventListener('change', update)
+    return () => mq.removeEventListener('change', update)
+  }, [])
+  return desktop
+}
+
 export function Layout() {
+  const isDesktop = useIsDesktop()
   const { configured, user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
@@ -91,19 +120,9 @@ export function Layout() {
   }
 
   return (
-    <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg">
-      <header className="app-header sticky top-0 z-20 grid h-14 grid-cols-[1fr_auto_1fr] items-center px-2 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="flex justify-start">
-          <button
-            type="button"
-            aria-label="New game"
-            onClick={newGame}
-            className="flex h-11 w-11 items-center justify-center rounded-full text-fg transition-colors hover:bg-brand-soft"
-          >
-            <PlusIcon className="h-7 w-7" />
-          </button>
-        </div>
-        <NavLink to="/" aria-label="goodStat home" className="flex min-h-11 items-center justify-center px-2">
+    <div className="mx-auto flex min-h-dvh max-w-xl flex-col overflow-x-clip bg-bg text-fg lg:max-w-5xl">
+      <header className="app-header sticky top-0 z-20 flex h-14 items-center justify-between px-3 pt-[env(safe-area-inset-top)] backdrop-blur-md lg:px-6">
+        <NavLink to="/" aria-label="goodStat home" className="flex min-h-11 items-center px-1">
           <BrandLockup className="h-8 w-auto" />
         </NavLink>
         <div className="flex items-center justify-end gap-0.5">
@@ -113,7 +132,7 @@ export function Layout() {
             title="Standings & Leaderboards"
             data-testid="topbar-standings"
             className={({ isActive }) =>
-              'flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-brand-soft ' +
+              'flex h-11 w-11 items-center justify-center rounded-full transition-colors hover:bg-brand-soft lg:hidden ' +
               (isActive ? 'bg-brand-soft text-brand' : 'text-fg')
             }
           >
@@ -126,14 +145,54 @@ export function Layout() {
       {!configured && <SetupBanner />}
       <LiveAlertBanner />
       <PwaInstallPrompt />
-      <main className={"flex-1 px-4 pt-4 " + (onQuickLog ? "pb-12" : "pb-40")}>
-        <Outlet />
-      </main>
 
-      {/* Floating pill dock + detached circular + button (hidden on Quick-Log so it never covers stat buttons) */}
-      {!onQuickLog && (
+      <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[220px_1fr] lg:items-start lg:gap-8 lg:px-6">
+        {isDesktop && (
+        <aside
+          aria-label="Desktop navigation"
+          data-testid="desktop-nav"
+          className="sticky top-16 flex flex-col gap-1.5 py-4"
+        >
+          <nav aria-label="Main" className="flex flex-col gap-1">
+            {[...tabs, ...desktopExtras].map((t) => {
+              const Icon = t.icon
+              return (
+                <NavLink
+                  key={t.to}
+                  to={t.to}
+                  end={t.end}
+                  className={({ isActive }) =>
+                    'flex min-h-11 items-center gap-3 rounded-2xl px-3.5 text-sm font-bold transition-colors ' +
+                    (isActive ? 'dock-active shadow-sm' : 'text-fg/80 hover:bg-brand-soft hover:text-fg')
+                  }
+                >
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span>{t.label}</span>
+                </NavLink>
+              )
+            })}
+          </nav>
+          <button
+            type="button"
+            onClick={newGame}
+            className="btn-brand mt-3 flex min-h-11 w-full items-center justify-center gap-2 text-sm"
+            data-testid="fab-new-game"
+          >
+            <PlusIcon className="h-5 w-5" />
+            <span>Start a game</span>
+          </button>
+        </aside>
+        )}
+
+        <main className={'min-w-0 flex-1 px-4 pt-4 lg:px-0 ' + (onQuickLog ? 'pb-12' : 'pb-40 lg:pb-12')}>
+          <Outlet />
+        </main>
+      </div>
+
+      {/* Floating pill dock + detached circular + button (mobile/tablet only; hidden on Quick-Log) */}
+      {!onQuickLog && !isDesktop && (
         <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-30 mx-auto flex max-w-xl items-center justify-center gap-2 px-2 pb-[calc(1rem+env(safe-area-inset-bottom))] min-[400px]:gap-3 min-[400px]:px-4"
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 mx-auto flex max-w-xl items-center justify-center gap-2 px-2 pb-[calc(1rem+env(safe-area-inset-bottom))] min-[400px]:gap-3 min-[400px]:px-4 lg:hidden"
           data-testid="floating-dock"
         >
           <nav
@@ -149,7 +208,7 @@ export function Layout() {
                   end={t.end}
                   className={({ isActive }) =>
                     'flex h-11 items-center justify-center rounded-full transition-colors ' +
-                    (isActive ? 'dock-active gap-1.5 px-3 text-[13px] font-bold min-[400px]:gap-2 min-[400px]:px-4 min-[400px]:text-sm' : 'w-10 text-fg/80 hover:bg-brand-soft min-[400px]:w-11')
+                    (isActive ? 'dock-active gap-1.5 px-2.5 text-[13px] font-bold min-[400px]:gap-2 min-[400px]:px-4 min-[400px]:text-sm' : 'w-11 text-fg/80 hover:bg-brand-soft')
                   }
                 >
                   {({ isActive }) => (

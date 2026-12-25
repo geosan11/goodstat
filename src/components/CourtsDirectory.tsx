@@ -39,8 +39,8 @@ export function CourtsDirectory() {
             type="button"
             aria-pressed={area === a}
             onClick={() => setArea(a)}
-            className={'min-h-9 shrink-0 rounded-full border px-3 py-1.5 text-[11px] font-bold transition-colors '
-              + (area === a ? 'border-[#6E0D25] bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
+            className={'min-h-11 shrink-0 rounded-full border px-3.5 py-2 text-xs font-bold transition-colors '
+              + (area === a ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
           >
             {a === 'all' ? 'All areas' : a}
           </button>
@@ -56,7 +56,7 @@ export function CourtsDirectory() {
                 <p className="line-clamp-2 text-sm font-bold leading-snug">{c.name}</p>
                 <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted">
                   <span className="truncate">{c.area} · {c.lga}</span>
-                  <span className={'shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ' + (c.indoor ? 'bg-[#6E0D25] text-white' : 'border border-line')}>
+                  <span className={'shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ' + (c.indoor ? 'bg-brand-fill text-white' : 'border border-line')}>
                     {c.indoor ? 'Indoor' : 'Outdoor'}
                   </span>
                 </p>

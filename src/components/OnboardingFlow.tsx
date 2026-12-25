@@ -12,7 +12,7 @@ import { CustomSelect } from './CustomSelect'
 const STORAGE_KEY = 'goodstat-onboarded'
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
 
-export function OnboardingFlow() {
+export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {}) {
   const { user } = useAuth()
   const [done, setDone] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) === '1' } catch { return false }
@@ -30,6 +30,7 @@ export function OnboardingFlow() {
   function finish() {
     setDone(true)
     try { localStorage.setItem(STORAGE_KEY, '1') } catch { /* ignore */ }
+    onComplete?.()
   }
 
   async function saveQuickProfile(e: FormEvent) {
@@ -88,7 +89,7 @@ export function OnboardingFlow() {
         <span className="overline">
           Quick setup · Step {step} of 3
         </span>
-        <button type="button" className="link-quiet min-h-11 px-1 text-sm text-fg" onClick={finish}>
+        <button type="button" className="link-quiet inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm text-fg" onClick={finish}>
           Skip
         </button>
       </div>

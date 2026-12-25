@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { SheetModal } from './SheetModal'
 import {
   CONDITIONS, MARKETPLACE_CATEGORIES, MAX_LISTING_PHOTOS, LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX, LISTING_LOCATION_MAX,
   BULK_QUANTITY_CHIPS, MAX_LISTING_QUANTITY, compressListingPhoto, groupForCategory, isUsablePhone, listingQuantity, parsePriceInput,
@@ -119,22 +120,23 @@ export function MarketplacePostModal({
   const field = 'input !mt-1 !min-h-10 !rounded-xl !px-3 !py-2 !text-sm'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center" onClick={onClose} data-testid="marketplace-post-backdrop">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={editing ? 'Edit listing' : 'Post an item'}
-        data-testid="marketplace-post-modal"
-        className="sheet-panel max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-bg px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:rounded-3xl"
-        onClick={(e) => e.stopPropagation()}
-      >
+    <SheetModal
+      open={open}
+      onClose={onClose}
+      ariaLabel={editing ? 'Edit listing' : 'Post an item'}
+      backdropTestId="marketplace-post-backdrop"
+      backdropLabel="Close post modal"
+      testId="marketplace-post-modal"
+      containerClassName="flex items-end justify-center sm:items-center"
+      panelClassName="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-bg px-4 pt-4 pb-[calc(1rem+env(safe-area-inset-bottom))] shadow-2xl sm:rounded-3xl"
+    >
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-lg font-bold tracking-tight">{editing ? 'Edit listing' : 'Sell an item'}</h2>
             <p className="mt-0.5 text-[11px] text-muted">Basketball gear & gym equipment only</p>
           </div>
           <button type="button" aria-label="Close listing form" onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-base font-black">×</button>
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-base font-black">×</button>
         </div>
 
         <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3" noValidate aria-label={editing ? 'Edit listing form' : 'New listing form'}>
@@ -184,7 +186,7 @@ export function MarketplacePostModal({
             <div className="no-scrollbar mt-1.5 flex items-center gap-1.5 overflow-x-auto" role="group" aria-label="Quick quantity" data-testid="quantity-chips">
               {BULK_QUANTITY_CHIPS.map((q) => (
                 <button key={q} type="button" aria-pressed={Number(quantity) === q} onClick={() => setQuantity(String(q))}
-                  className={'min-h-7 shrink-0 rounded-full border px-2.5 text-[11px] font-bold ' + (Number(quantity) === q ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                  className={'min-h-10 shrink-0 rounded-full border px-3 text-xs font-bold ' + (Number(quantity) === q ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
                   {q}
                 </button>
               ))}
@@ -198,7 +200,7 @@ export function MarketplacePostModal({
               {(['basketball', 'gym'] as const).map((g) => (
                 <button key={g} type="button" role="radio" aria-checked={group === g}
                   onClick={() => { if (g !== group) { setGroup(g); setCategory('') } }}
-                  className={'min-h-10 rounded-xl border px-3 text-xs font-bold ' + (group === g ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
+                  className={'min-h-10 rounded-xl border px-3 text-xs font-bold ' + (group === g ? 'border-brand bg-brand-fill text-white' : 'border-line bg-surface')}>
                   {g === 'gym' ? 'Gym' : 'Basketball'}
                 </button>
               ))}
@@ -279,7 +281,6 @@ export function MarketplacePostModal({
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </SheetModal>
   )
 }

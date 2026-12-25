@@ -127,14 +127,14 @@ export function MarketplacePage() {
       role="radio"
       aria-checked={group === value}
       onClick={() => { setGroup(value); setCategory(null) }}
-      className={'min-h-8 flex-1 rounded-full px-3 text-xs font-bold transition-colors ' + (group === value ? 'bg-brand text-white shadow-sm' : 'text-fg/80')}
+      className={'min-h-11 flex-1 rounded-full px-3 text-xs font-bold transition-colors ' + (group === value ? 'bg-brand-fill text-white shadow-sm' : 'text-fg/80')}
     >
       {label}
     </button>
   )
 
   const chipCls = (active: boolean) =>
-    'min-h-8 shrink-0 whitespace-nowrap rounded-full border px-3 text-[11px] font-bold ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')
+    'min-h-10 shrink-0 whitespace-nowrap rounded-full border px-3 text-xs font-bold ' + (active ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')
 
   return (
     <section className="space-y-3" data-testid="marketplace-page">
@@ -144,13 +144,13 @@ export function MarketplacePage() {
           <p className="text-xs text-muted">Basketball gear & gym equipment</p>
         </div>
         <button type="button" onClick={openPost} data-testid="marketplace-sell"
-          className="btn flex min-h-10 shrink-0 items-center gap-1 rounded-full px-3.5 py-2 text-xs">
+          className="btn-brand flex min-h-11 shrink-0 items-center gap-1 !rounded-full px-4 py-2 text-xs">
           <span aria-hidden className="text-base leading-none">+</span> Sell
         </button>
       </div>
 
       <div className="flex items-center gap-2">
-        <label className="flex min-h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-3 shadow-sm focus-within:outline-2 focus-within:outline-brand">
+        <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-3.5 shadow-sm focus-within:outline-2 focus-within:outline-brand">
           <SearchIcon />
           <input
             type="search"
@@ -158,7 +158,7 @@ export function MarketplacePage() {
             placeholder="Search gear or location..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="min-w-0 flex-1 bg-transparent py-2 text-xs outline-none placeholder:text-xs placeholder:text-muted"
+            className="min-w-0 flex-1 bg-transparent py-2.5 text-sm outline-none placeholder:text-xs placeholder:text-muted"
           />
         </label>
         <button
@@ -167,7 +167,7 @@ export function MarketplacePage() {
           aria-controls="marketplace-filters"
           onClick={() => setFiltersOpen((v) => !v)}
           data-testid="marketplace-filters-toggle"
-          className={'flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-bold ' + (filtersOpen || drawerCount ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface')}
+          className={'flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold ' + (filtersOpen || drawerCount ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface')}
         >
           <FilterIcon />
           <span>Filters{drawerCount ? ' · ' + drawerCount : ''}</span>
@@ -214,8 +214,10 @@ export function MarketplacePage() {
           <div className="flex items-center justify-between gap-3 border-t border-line pt-3">
             <span className="text-xs font-semibold">Hide sold items</span>
             <button type="button" role="switch" aria-checked={hideSold} aria-label="Hide sold" onClick={() => setHideSold((v) => !v)}
-              className={'relative h-7 w-12 shrink-0 rounded-full transition-colors ' + (hideSold ? 'bg-brand' : 'bg-surface-2 border border-line')}>
-              <span aria-hidden className={'absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-[left] ' + (hideSold ? 'left-[22px]' : 'left-0.5')} />
+              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1">
+              <span className={'relative inline-flex h-7 w-12 items-center rounded-full border transition-colors ' + (hideSold ? 'border-brand-fill bg-brand-fill' : 'border-line bg-surface-2')}>
+                <span aria-hidden className={'h-5 w-5 rounded-full bg-white shadow transition-transform duration-150 ease-out ' + (hideSold ? 'translate-x-5' : 'translate-x-0.5')} />
+              </span>
             </button>
           </div>
         </div>

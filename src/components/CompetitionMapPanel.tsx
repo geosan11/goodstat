@@ -1,5 +1,3 @@
-import { FollowButton } from './FollowButton'
-import { courtTargetId } from '../lib/followsAndAlerts'
 import { useEffect, useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, updateGameLocal, upsertCompetitionCheckinLocal } from '../db/dexie'
@@ -43,16 +41,14 @@ export function CompetitionMapPanel({
   viewerOverride,
   defaultOpen,
 }: CompetitionMapPanelProps) {
-  // Progressive disclosure: expanded while scheduled (arrival tracking is most active),
-  // collapsed to a compact 1-row summary once the game is live or final.
-  const autoOpen = game.status === 'scheduled'
-  const [open, setOpen] = useState<boolean>(defaultOpen ?? autoOpen)
-  // Reset to the status default when the game moves scheduled -> live -> completed
-  // (adjusting state during render, no effect needed).
+  // Progressive disclosure: collapsed to a 1-row summary by default so the scoreboard
+  // and FIBA court stay above the fold on mobile; 1 tap expands full map & ETAs.
+  const [open, setOpen] = useState<boolean>(defaultOpen ?? false)
+  // Collapse again when the game transitions to live/completed so stat-keeping stays clear.
   const [statusSeen, setStatusSeen] = useState(game.status)
   if (statusSeen !== game.status) {
     setStatusSeen(game.status)
-    if (defaultOpen === undefined) setOpen(game.status === 'scheduled')
+    if (defaultOpen === undefined && game.status !== 'scheduled') setOpen(false)
   }
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<CompetitionLocationDraft>(() => ({
@@ -311,7 +307,7 @@ export function CompetitionMapPanel({
           <span className="shrink-0 whitespace-nowrap text-[11px] font-bold text-muted" data-testid="checkin-summary-counts">
             {arrivedCount} arrived · {enRouteCount} en route
           </span>
-          <span aria-hidden className="shrink-0 text-sm font-black text-[#6E0D25] dark:text-[#f2a3b5]">▾</span>
+          <span aria-hidden className="shrink-0 text-sm font-black text-brand">▾</span>
         </button>
       ) : (
       <>
@@ -321,16 +317,11 @@ export function CompetitionMapPanel({
           <div className="flex flex-wrap items-center gap-1.5">
             <h2 className="eyebrow">Court Map &amp; ETA</h2>
             {game.is_competition && (
-              <span className="rounded-full bg-[#6E0D25] px-2 py-0.5 text-[10px] font-bold text-white">
+              <span className="rounded-full bg-brand-fill px-2 py-0.5 text-[10px] font-bold text-white">
                 Competition
               </span>
             )}
           </div>
-          {(game.venue_name?.trim() || game.court_name?.trim()) && (
-            <div className="mt-1">
-              <FollowButton compact targetType="court" targetId={courtTargetId(game.venue_name?.trim() || game.court_name)} label={game.venue_name?.trim() || game.court_name} />
-            </div>
-          )}
           <p className="mt-0.5 truncate text-xs font-bold text-fg">
             {game.venue_name?.trim() || game.court_name?.trim() || 'Court location'}
             {game.scheduled_start_at ? ' · Tip-off ' + formatShortClockTime(game.scheduled_start_at) : ''}
@@ -422,7 +413,7 @@ export function CompetitionMapPanel({
             <label className="flex cursor-pointer items-start gap-2">
               <input
                 type="checkbox"
-                className="mt-0.5 h-4 w-4 accent-[#6E0D25]"
+                className="mt-0.5 h-4 w-4 accent-[var(--brand-fill)]"
                 checked={consented || Boolean(myCheckin?.sharing_consented)}
                 onChange={(e) => setConsented(e.target.checked)}
                 aria-label="Consent to share competition location"
@@ -499,7 +490,7 @@ export function CompetitionMapPanel({
                     c.status === 'arrived'
                       ? 'bg-emerald-500'
                       : c.status === 'en_route'
-                        ? 'bg-[#6E0D25]'
+                        ? 'bg-brand-fill'
                         : 'bg-muted'
                   return (
                     <li

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { SheetModal } from './SheetModal'
 import { BackButton } from './BackButton'
 import { PlayerAvatar } from './PlayerAvatar'
 import {
@@ -43,12 +44,7 @@ export function MarketplaceDetailSheet({
 
   useEffect(() => { setPhotoIdx(0); setConfirmDelete(false); setBusy(false); setManageOpen(false) }, [id])
 
-  useEffect(() => {
-    if (!id) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [id, onClose])
+
 
   if (!listing) return null
   const photos = listing.photos ?? []
@@ -80,15 +76,16 @@ export function MarketplaceDetailSheet({
   }
 
   return (
-    <div className="fixed inset-0 z-50" data-testid="marketplace-detail-root">
-      <button type="button" aria-label="Close listing" className="sheet-backdrop absolute inset-0 h-full w-full bg-black/55" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={listing.title}
-        data-testid="marketplace-detail"
-        className="sheet-panel absolute inset-x-0 bottom-0 mx-auto max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-bg px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
-      >
+    <SheetModal
+      open
+      onClose={onClose}
+      ariaLabel={listing.title}
+      rootTestId="marketplace-detail-root"
+      backdropLabel="Close listing"
+      testId="marketplace-detail"
+      containerClassName="flex items-end justify-center"
+      panelClassName="max-h-[92dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-bg px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
+    >
         <div aria-hidden className="mx-auto mb-2.5 h-1.5 w-10 rounded-full bg-line" />
         <div className="mb-2.5 flex items-center justify-between gap-3">
           <BackButton onClick={onClose} label="Marketplace" aria-label="Back to marketplace" data-testid="marketplace-detail-back" />
@@ -228,7 +225,6 @@ export function MarketplaceDetailSheet({
             )}
           </div>
         )}
-      </div>
-    </div>
+    </SheetModal>
   )
 }

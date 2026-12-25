@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { SheetModal } from './SheetModal'
 import { isOnCourt } from '../lib/roster'
 import { boxScores } from '../lib/stats'
 import { PlayerAvatar } from './LineupBar'
@@ -42,20 +43,8 @@ export function PlayerStatSheet({
   useEffect(() => { setSubOpen(false); setShowAll(false); setNewName(''); setSwitching(false) }, [player.id])
 
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      if (subOpen) setSubOpen(false)
-      else onClose()
-    }
-    document.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
     closeRef.current?.focus({ preventScroll: true })
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [onClose, subOpen])
+  }, [player.id])
 
   const box = boxScores(events, [player.id]).get(player.id)
   const summary: [string, number][] = [
@@ -85,16 +74,18 @@ export function PlayerStatSheet({
   }
 
   return (
-    <div className="fixed inset-0 z-50" data-testid="player-sheet-root">
-      <button type="button" aria-label="Close player sheet" data-testid="player-sheet-backdrop"
-        className="sheet-backdrop absolute inset-0 h-full w-full bg-black/45" onClick={onClose} />
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={'Adjust stats for ' + name}
-        data-testid="player-sheet"
-        className="sheet-panel absolute inset-x-0 bottom-0 mx-auto max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
-      >
+    <SheetModal
+      open
+      onClose={onClose}
+      onEscape={() => { if (subOpen) { setSubOpen(false); return true } }}
+      ariaLabel={'Adjust stats for ' + name}
+      rootTestId="player-sheet-root"
+      backdropTestId="player-sheet-backdrop"
+      backdropLabel="Close player sheet"
+      testId="player-sheet"
+      containerClassName="flex items-end justify-center"
+      panelClassName="max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
+    >
         <div aria-hidden className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-line" />
         <div className="flex items-center gap-3">
           <PlayerAvatar player={player} size="h-12 w-12" />
@@ -186,7 +177,6 @@ export function PlayerStatSheet({
           {undo}
           <button type="button" onClick={onClose} className="btn min-h-12 w-full text-sm font-black">Done</button>
         </div>
-      </div>
-    </div>
+    </SheetModal>
   )
 }

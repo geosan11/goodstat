@@ -271,7 +271,7 @@ export function EventDetailPage() {
             <button
               type="button"
               onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
-              className="rounded-full border border-line bg-surface px-2.5 py-1 text-[11px] font-bold text-muted hover:text-fg"
+              className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3.5 text-xs font-bold text-muted hover:text-fg"
             >
               {event.status === 'open' ? 'Close reg' : 'Reopen'}
             </button>
@@ -316,7 +316,7 @@ export function EventDetailPage() {
           </div>
           <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
             <div
-              className="h-full rounded-full bg-[#6e0d25] transition-all"
+              className="h-full rounded-full bg-brand-fill transition-all"
               style={{ width: pool.collectionPct + '%' }}
             />
           </div>
@@ -351,8 +351,8 @@ export function EventDetailPage() {
             aria-selected={tab === key}
             onClick={() => setTab(key)}
             className={
-              'min-h-9 rounded-xl px-1 text-[11px] font-extrabold transition-colors truncate ' +
-              (tab === key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')
+              'min-h-11 rounded-xl px-1.5 text-xs font-extrabold transition-colors truncate ' +
+              (tab === key ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
             }
           >
             {label}
@@ -368,7 +368,7 @@ export function EventDetailPage() {
               data-testid="registration-pass-card"
               className="overflow-hidden rounded-2xl border border-brand/35 bg-surface shadow-sm"
             >
-              <div className="flex items-center justify-between bg-[#6e0d25] px-4 py-2.5 text-white">
+              <div className="flex items-center justify-between bg-brand-fill px-4 py-2.5 text-white">
                 <span className="text-[11px] font-extrabold uppercase tracking-wider">
                   Player Registration Pass
                 </span>
@@ -472,7 +472,7 @@ export function EventDetailPage() {
                       className={
                         'min-h-10 rounded-xl text-xs font-extrabold transition-colors ' +
                         (jerseySize === sz
-                          ? 'bg-[#6e0d25] text-white'
+                          ? 'bg-brand-fill text-white'
                           : 'border border-line bg-surface-2 text-fg')
                       }
                     >
@@ -493,7 +493,7 @@ export function EventDetailPage() {
                       className={
                         'min-h-10 rounded-xl px-1 text-[11px] font-bold transition-colors ' +
                         (position === p.value
-                          ? 'bg-[#6e0d25] text-white'
+                          ? 'bg-brand-fill text-white'
                           : 'border border-line bg-surface-2 text-fg')
                       }
                     >
@@ -566,7 +566,7 @@ export function EventDetailPage() {
                   onClick={() => setRosterFilter(val)}
                   className={
                     'min-h-8 rounded-full px-2.5 text-[11px] font-bold transition-colors ' +
-                    (rosterFilter === val ? 'bg-[#6e0d25] text-white' : 'border border-line bg-surface text-muted')
+                    (rosterFilter === val ? 'bg-brand-fill text-white' : 'border border-line bg-surface text-muted')
                   }
                 >
                   {label}
@@ -639,7 +639,7 @@ export function EventDetailPage() {
                               setPayingRegId(null)
                               setPayRegRef('')
                             }}
-                            className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-bold text-white"
+                            className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-brand-fill px-3 text-xs font-bold text-white"
                           >
                             Confirm
                           </button>
@@ -711,7 +711,7 @@ export function EventDetailPage() {
                 type="button"
                 data-testid="toggle-invite-organizer"
                 onClick={() => setInviteOpen((v) => !v)}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-[#6e0d25] px-4 text-xs font-extrabold text-white transition-colors hover:bg-[#57091d]"
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-brand-fill px-4 text-xs font-extrabold text-white transition-colors hover:bg-brand-hover"
               >
                 {inviteOpen ? 'Close Invite Form' : '+ Invite Co-Organizer'}
               </button>
@@ -749,7 +749,7 @@ export function EventDetailPage() {
                           onClick={() => setInvRole(r)}
                           className={
                             'rounded-full px-2.5 py-1 text-[11px] font-bold ' +
-                            (invRole === r ? 'bg-[#6e0d25] text-white' : 'border border-line bg-surface-2 text-muted')
+                            (invRole === r ? 'bg-brand-fill text-white' : 'border border-line bg-surface-2 text-muted')
                           }
                         >
                           {r}
@@ -938,7 +938,7 @@ export function EventDetailPage() {
                               <button
                                 type="button"
                                 onClick={() => markOrgPaidManual(org)}
-                                className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-extrabold text-white"
+                                className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-brand-fill px-3 text-xs font-extrabold text-white"
                               >
                                 Mark Paid
                               </button>
@@ -991,7 +991,7 @@ export function EventDetailPage() {
                       checked={item.completed}
                       disabled={!isHost}
                       onChange={() => toggleChecklistItemLocal(item.id)}
-                      className="h-5 w-5 shrink-0 accent-[#6e0d25]"
+                      className="h-5 w-5 shrink-0 accent-[var(--brand-fill)]"
                     />
                     <span className={'truncate text-sm font-semibold ' + (item.completed ? 'text-muted line-through' : 'text-fg')}>
                       {item.label}
@@ -1015,7 +1015,7 @@ export function EventDetailPage() {
                           await updateChecklistItemBudgetLocal(item.id, Number(editingBudgetVal || '0'))
                           setEditingBudgetId(null)
                         }}
-                        className="rounded-lg bg-[#6e0d25] px-2 py-1 text-[11px] font-bold text-white"
+                        className="rounded-lg bg-brand-fill px-2 py-1 text-[11px] font-bold text-white"
                       >
                         Save
                       </button>
@@ -1054,7 +1054,7 @@ export function EventDetailPage() {
               />
               <button
                 type="submit"
-                className="inline-flex min-h-10 shrink-0 items-center rounded-xl bg-[#6e0d25] px-3 text-xs font-extrabold text-white"
+                className="inline-flex min-h-10 shrink-0 items-center rounded-xl bg-brand-fill px-3 text-xs font-extrabold text-white"
               >
                 Add
               </button>

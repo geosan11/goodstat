@@ -32,9 +32,11 @@ export function LiveAlertsOptIn() {
         aria-checked={on}
         aria-label="Enable live alerts"
         onClick={() => void toggle()}
-        className={'relative h-7 w-12 shrink-0 rounded-full border transition-colors ' + (on ? 'border-[#6e0d25] bg-[#6e0d25]' : 'border-line bg-surface-2')}
+        className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1"
       >
-        <span className={'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ' + (on ? 'left-[22px]' : 'left-0.5')} />
+        <span className={'relative inline-flex h-7 w-12 items-center rounded-full border transition-colors ' + (on ? 'border-brand-fill bg-brand-fill' : 'border-line bg-surface-2')}>
+          <span className={'h-5 w-5 rounded-full bg-white shadow transition-transform duration-150 ease-out ' + (on ? 'translate-x-5' : 'translate-x-0.5')} />
+        </span>
       </button>
     </div>
   )

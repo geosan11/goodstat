@@ -11,9 +11,13 @@ export function FeedVideoPlayer({ post }: { post: LocalFeedPost }) {
   const [src, setSrc] = useState<string | null>(post.video_url ?? null)
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(true)
+  const [progress, setProgress] = useState(0)
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let cancelled = false
+    setFailed(false)
+    setProgress(0)
     void getFeedVideoObjectUrl(post.id).then((url) => {
       if (cancelled) return
       if (url) setSrc(url)
@@ -27,7 +31,7 @@ export function FeedVideoPlayer({ post }: { post: LocalFeedPost }) {
 
   async function togglePlay() {
     const el = videoRef.current
-    if (!el) return
+    if (!el || failed) return
     if (el.paused) {
       try { await el.play() } catch { /* autoplay policies: stay paused */ }
     } else {
@@ -46,48 +50,71 @@ export function FeedVideoPlayer({ post }: { post: LocalFeedPost }) {
 
   return (
     <div className="relative overflow-hidden rounded-2xl bg-black" data-testid="feed-video">
-      <video
-        ref={videoRef}
-        className="aspect-[4/5] max-h-[480px] w-full bg-black object-cover"
-        src={src ?? undefined}
-        poster={poster}
-        playsInline
-        muted={muted}
-        loop
-        preload="metadata"
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onClick={() => void togglePlay()}
-      />
-      {!playing && (
-        <button
-          type="button"
-          className="absolute inset-0 flex items-center justify-center"
-          aria-label="Play video"
-          onClick={() => void togglePlay()}
+      {failed ? (
+        <div
+          className="flex aspect-[4/5] max-h-[320px] w-full flex-col items-center justify-center gap-2 bg-surface-2 px-4 text-center"
+          role="status"
+          data-testid="feed-video-error"
         >
-          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/55 text-white shadow-lg">
-            <svg className="ml-0.5 h-7 w-7" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
-              <path d="M8 5.5v13l11-6.5-11-6.5z" />
-            </svg>
-          </span>
-        </button>
-      )}
-      <button
-        type="button"
-        className="absolute bottom-2.5 left-2.5 min-h-9 rounded-full bg-black/65 px-3 text-[11px] font-bold text-white"
-        aria-label={muted ? 'Unmute video' : 'Mute video'}
-        onClick={(e) => { e.stopPropagation(); toggleMute() }}
-      >
-        {muted ? 'Unmute' : 'Mute'}
-      </button>
-      {duration != null && (
-        <span
-          className="absolute bottom-2.5 right-2.5 rounded-full bg-black/65 px-2.5 py-1 text-[11px] font-bold tabular-nums text-white"
-          data-testid="feed-video-duration"
-        >
-          {formatFeedVideoDuration(duration)}
-        </span>
+          <p className="text-sm font-bold text-fg">Video unavailable</p>
+          <p className="text-xs text-muted">This 15s clip could not be loaded on this device.</p>
+        </div>
+      ) : (
+        <>
+          <video
+            ref={videoRef}
+            className="aspect-[4/5] max-h-[480px] w-full bg-black object-cover"
+            src={src ?? undefined}
+            poster={poster}
+            playsInline
+            muted={muted}
+            loop
+            preload="metadata"
+            onPlay={() => setPlaying(true)}
+            onPause={() => setPlaying(false)}
+            onTimeUpdate={(e) => {
+              const el = e.currentTarget
+              if (el.duration && Number.isFinite(el.duration) && el.duration > 0) {
+                setProgress(Math.min(100, Math.max(0, (el.currentTime / el.duration) * 100)))
+              }
+            }}
+            onError={() => { setPlaying(false); setFailed(true) }}
+            onClick={() => void togglePlay()}
+          />
+          {!playing && (
+            <button
+              type="button"
+              className="absolute inset-0 flex items-center justify-center"
+              aria-label="Play video"
+              onClick={() => void togglePlay()}
+            >
+              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/55 text-white shadow-lg">
+                <svg className="ml-0.5 h-7 w-7" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+                  <path d="M8 5.5v13l11-6.5-11-6.5z" />
+                </svg>
+              </span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="absolute bottom-3 left-2.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/65 px-3.5 text-xs font-bold text-white"
+            aria-label={muted ? 'Unmute video' : 'Mute video'}
+            onClick={(e) => { e.stopPropagation(); toggleMute() }}
+          >
+            {muted ? 'Unmute' : 'Mute'}
+          </button>
+          {duration != null && (
+            <span
+              className="absolute bottom-3 right-2.5 rounded-full bg-black/65 px-2.5 py-1 text-xs font-bold tabular-nums text-white"
+              data-testid="feed-video-duration"
+            >
+              {formatFeedVideoDuration(duration)}
+            </span>
+          )}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20" aria-hidden>
+            <div className="h-full bg-white transition-[width] duration-150" style={{ width: progress + '%' }} />
+          </div>
+        </>
       )}
     </div>
   )

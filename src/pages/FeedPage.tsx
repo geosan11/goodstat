@@ -68,6 +68,7 @@ export function FeedPage() {
   const [court, setCourt] = useState('')
   const [gameId, setGameId] = useState('')
   const [err, setErr] = useState<string | null>(null)
+  const [composerOpen, setComposerOpen] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [video, setVideo] = useState<PendingVideo | null>(null)
   const [videoBusy, setVideoBusy] = useState(false)
@@ -151,35 +152,50 @@ export function FeedPage() {
       <StoriesStrip />
       <LiveNowStrip />
 
-      <div className="flex items-baseline justify-between">
-        <h1 className="page-title">Feed</h1>
-        <div className="flex items-center gap-3">
-          <div className="flex items-center gap-2"><EventsShortcut /><StandingsShortcut /></div>
-          <Link to="/" className="link-quiet text-sm">Games</Link>
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="page-title">Feed</h1>
+          <Link to="/" className="link-quiet inline-flex min-h-11 shrink-0 items-center whitespace-nowrap px-1 text-sm">Games</Link>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <EventsShortcut />
+          <StandingsShortcut />
         </div>
       </div>
 
-      <form onSubmit={(e) => void submit(e)} className="card space-y-4" aria-label="New post" data-testid="feed-composer">
-        <div className="flex items-center gap-3">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-xs font-black">
+      <form
+        onSubmit={(e) => void submit(e)}
+        className={'card ' + (composerOpen || body || video || err ? 'space-y-4' : '!p-3.5 space-y-2')}
+        aria-label="New post"
+        data-testid="feed-composer"
+      >
+        <div className="flex items-start gap-2.5">
+          <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-xs font-black">
             {profile?.avatar_url
               ? <img src={profile.avatar_url} alt="" className="h-full w-full object-cover" />
               : initials(ownName ?? '')}
           </span>
-          <div className="min-w-0">
-            <p className="overline">Share with players</p>
-            <p className="truncate text-sm font-bold">{ownName ?? 'Your post'}</p>
+          <div className="min-w-0 flex-1">
+            <textarea
+              className={'input !mt-0 w-full resize-none ' + (composerOpen || body || video ? 'min-h-24 resize-y' : 'min-h-11 py-2.5 text-sm')}
+              rows={composerOpen || body || video ? 3 : 1}
+              maxLength={FEED_POST_MAX_LENGTH}
+              placeholder="Drop a 15s highlight or court update…"
+              aria-label="Post text"
+              value={body}
+              onFocus={() => setComposerOpen(true)}
+              onClick={() => setComposerOpen(true)}
+              onChange={(e) => { setComposerOpen(true); setBody(e.target.value) }}
+            />
           </div>
+          {!(composerOpen || body || video) && (
+            <button type="submit" className="btn-brand min-h-11 shrink-0 px-4 text-xs" disabled={videoBusy}>
+              Post
+            </button>
+          )}
         </div>
-        <textarea
-          className="input min-h-24 resize-y"
-          rows={3}
-          maxLength={FEED_POST_MAX_LENGTH}
-          placeholder="Drop a court update, run time, or game recap…"
-          aria-label="Post text"
-          value={body}
-          onChange={(e) => setBody(e.target.value)}
-        />
+        {(composerOpen || body || video) && (
+          <>
         <div role="radiogroup" aria-label="Post category" className="flex flex-wrap gap-2">
           {FEED_CATEGORIES.map((c) => (
             <button
@@ -189,7 +205,7 @@ export function FeedPage() {
               aria-checked={category === c.value}
               onClick={() => setCategory(c.value)}
               className={'min-h-11 shrink-0 rounded-full border px-3.5 text-xs font-bold ' +
-                (category === c.value ? 'border-[#6e0d25] bg-[#6e0d25] text-white' : 'border-line bg-surface-2 text-fg')}
+                (category === c.value ? 'border-brand bg-brand-fill text-white' : 'border-line bg-surface-2 text-fg')}
             >
               {c.label}
             </button>
@@ -230,7 +246,7 @@ export function FeedPage() {
             </span>
             <button
               type="button"
-              className="absolute right-2 top-2 flex h-9 w-9 items-center justify-center rounded-full bg-black/65 text-lg font-bold text-white"
+              className="absolute right-2 top-2 flex h-11 w-11 items-center justify-center rounded-full bg-black/65 text-lg font-bold text-white"
               aria-label="Remove video"
               onClick={clearVideo}
             >
@@ -252,9 +268,11 @@ export function FeedPage() {
             ]}
           />
         </div>
-        {err && <p role="alert" className="text-xs text-live">{err}</p>}
-        <button type="submit" className="btn-brand min-h-12 w-full text-sm">Post</button>
+        <button type="submit" className="btn-brand min-h-12 w-full text-sm" disabled={videoBusy}>Post</button>
         <p className="text-xs text-muted">Saved on this device first, then synced in batches</p>
+          </>
+        )}
+        {err && <p role="alert" className="text-xs text-live">{err}</p>}
       </form>
 
       <LiveAlertsOptIn />

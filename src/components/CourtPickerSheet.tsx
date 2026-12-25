@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
+import { SheetModal } from './SheetModal'
 import {
   LAGOS_COURTS, findLagosCourtByName, hasVerifiedPin, searchLagosCourts, type LagosCourt,
 } from '../data/lagosCourts'
@@ -49,15 +49,7 @@ export function CourtPickerSheet({
     setQuery('')
     setAdding(false)
     setCustomName('')
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    const prev = document.body.style.overflow
-    document.body.style.overflow = 'hidden'
-    return () => {
-      window.removeEventListener('keydown', onKey)
-      document.body.style.overflow = prev
-    }
-  }, [open, onClose])
+  }, [open])
 
   const results = useMemo(() => searchLagosCourts(query), [query])
   if (!open) return null
@@ -75,20 +67,19 @@ export function CourtPickerSheet({
     onClose()
   }
 
-  return createPortal(
-    <div
-      className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 sm:items-center"
-      onClick={onClose}
-      data-testid="court-picker-backdrop"
+  return (
+    <SheetModal
+      open={open}
+      onClose={onClose}
+      ariaLabel={title}
+      portal
+      zIndexClass="z-[70]"
+      backdropTestId="court-picker-backdrop"
+      backdropLabel="Close court picker"
+      testId="court-picker-sheet"
+      containerClassName="flex items-end justify-center sm:items-center"
+      panelClassName="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-bg shadow-2xl sm:rounded-3xl"
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-label={title}
-        data-testid="court-picker-sheet"
-        onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-t-3xl border border-line bg-bg shadow-2xl sm:rounded-3xl"
-      >
         <div className="shrink-0 px-4 pt-2.5">
           <div className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-line" aria-hidden data-testid="court-picker-handle" />
           <div className="flex items-center justify-between gap-3">
@@ -100,7 +91,7 @@ export function CourtPickerSheet({
               type="button"
               aria-label="Close court picker"
               onClick={onClose}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-line text-lg font-black"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-line text-lg font-black"
             >
               ×
             </button>
@@ -111,7 +102,7 @@ export function CourtPickerSheet({
               ref={searchRef}
               type="search"
               className="input min-h-11 w-full !pl-8 text-sm"
-              placeholder="Search courts, e.g. Rowe, Surulere, Lekki"
+              placeholder="Search court or area..."
               aria-label="Search basketball courts"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -141,14 +132,14 @@ export function CourtPickerSheet({
                       data-testid="court-picker-option"
                       data-slug={c.slug}
                       className={'flex min-h-14 w-full items-center gap-3 rounded-2xl border px-3 py-2 text-left transition-colors '
-                        + (active ? 'border-[#6E0D25] bg-brand-soft' : 'border-line bg-surface hover:bg-surface-2')}
+                        + (active ? 'border-brand bg-brand-soft' : 'border-line bg-surface hover:bg-surface-2')}
                     >
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-bold">{c.name}</span>
                         <span className="mt-0.5 block truncate text-[11px] text-muted">{c.area} · {c.address}</span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end gap-1">
-                        <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (c.indoor ? 'bg-[#6E0D25] text-white' : 'border border-line text-muted')}>
+                        <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (c.indoor ? 'bg-brand-fill text-white' : 'border border-line text-muted')}>
                           {c.indoor ? 'Indoor' : 'Outdoor'}
                         </span>
                         {hasVerifiedPin(c) && (
@@ -169,7 +160,7 @@ export function CourtPickerSheet({
                 type="button"
                 onClick={() => { setAdding(true); setCustomName(query.trim()) }}
                 data-testid="court-picker-add-unlisted"
-                className="flex min-h-12 w-full items-center justify-center rounded-2xl border border-dashed border-[#6E0D25] px-3 text-sm font-bold text-brand"
+                className="flex min-h-12 w-full items-center justify-center rounded-2xl border border-dashed border-brand px-3 text-sm font-bold text-brand"
               >
                 + Add a court not listed
               </button>
@@ -204,9 +195,7 @@ export function CourtPickerSheet({
             )}
           </div>
         </div>
-      </div>
-    </div>,
-    document.body,
+    </SheetModal>
   )
 }
 
@@ -241,7 +230,7 @@ export function CourtPickerField({
         data-testid={testId}
         data-selected={value ? 'true' : 'false'}
         className={'flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border bg-surface px-3.5 py-2 text-left transition-colors '
-          + (invalid ? 'border-red-500' : value ? 'border-[#6E0D25]' : 'border-line')}
+          + (invalid ? 'border-red-500' : value ? 'border-brand' : 'border-line')}
       >
         <span className="min-w-0 flex-1">
           {value ? (

@@ -131,7 +131,7 @@ export function EventsPage() {
           type="button"
           onClick={() => setCreateOpen((v) => !v)}
           data-testid="toggle-create-event"
-          className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full bg-[#6e0d25] px-3.5 text-xs font-extrabold text-white transition-colors hover:bg-[#57091d]"
+          className="btn-brand inline-flex min-h-11 shrink-0 items-center gap-1.5 !rounded-full px-4 py-2 text-xs"
         >
           {createOpen ? 'Close' : '+ Launch Event'}
         </button>
@@ -211,7 +211,7 @@ export function EventsPage() {
           <button
             type="button"
             onClick={() => setShowOptional((v) => !v)}
-            className="text-xs font-bold text-brand hover:underline"
+            className="flex min-h-11 items-center py-2.5 text-xs font-bold text-brand hover:underline"
           >
             {showOptional ? '− Hide jersey & payment details' : '+ Jersey, gear & transfer details (optional)'}
           </button>
@@ -262,9 +262,9 @@ export function EventsPage() {
             aria-selected={filter === val}
             onClick={() => setFilter(val)}
             className={
-              'min-h-9 rounded-full px-3.5 text-xs font-bold transition-colors ' +
+              'min-h-11 rounded-full px-3.5 text-xs font-bold transition-colors ' +
               (filter === val
-                ? 'bg-[#6e0d25] text-white'
+                ? 'bg-brand-fill text-white'
                 : 'border border-line bg-surface text-muted hover:text-fg')
             }
           >
@@ -355,7 +355,7 @@ export function EventsPage() {
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
                       <div
-                        className="h-full rounded-full bg-[#6e0d25] transition-all"
+                        className="h-full rounded-full bg-brand-fill transition-all"
                         style={{ width: pool.collectionPct + '%' }}
                       />
                     </div>
