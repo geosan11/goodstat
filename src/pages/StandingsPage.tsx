@@ -110,7 +110,7 @@ export function StandingsPage() {
                 type="button"
                 aria-pressed={activeCourt === c}
                 onClick={() => setCourt(c)}
-                className={'h-8 shrink-0 rounded-full border px-3 text-xs font-bold transition-colors '
+                className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold transition-colors '
                   + (activeCourt === c ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
               >
                 {c}
@@ -138,8 +138,8 @@ export function StandingsPage() {
           <CourtsDirectory />
           <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
           {courtRows.length > 0 && (
-            <details className="card !py-2.5" data-testid="standings-follow-courts">
-              <summary className="cursor-pointer text-xs font-bold">Follow courts for live start alerts</summary>
+            <details className="card group !py-2.5" data-testid="standings-follow-courts">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow courts for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
               <ul className="mt-2 divide-y divide-line">
                 {courtRows.map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
@@ -162,8 +162,8 @@ export function StandingsPage() {
             emptyText="No named teams in completed games yet. Give the sides names (e.g. “Younger Guys” vs “Veterans”) when starting a game."
           />
           {teamRows.length > 0 && (
-            <details className="card !py-2.5" data-testid="standings-follow-teams">
-              <summary className="cursor-pointer text-xs font-bold">Follow teams for live start alerts</summary>
+            <details className="card group !py-2.5" data-testid="standings-follow-teams">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow teams for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
               <ul className="mt-2 divide-y divide-line">
                 {teamRows.map((t) => (
                   <li key={t.id} className="flex items-center justify-between gap-2 py-1.5">

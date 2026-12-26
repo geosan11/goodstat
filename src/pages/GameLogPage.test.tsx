@@ -69,7 +69,7 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     const cells = within(totalRow).getAllByRole('cell').map((c) => c.textContent)
     // Columns: Player, PTS, FG, FG%, 3PT, 3P%, FT, FT%, OR, DF, REB, AST, STL, BLK, PF, TOV
     expect(cells.slice(0, 16)).toEqual([
-      'TOTAL', '6', '2/4', '50%', '1/2', '50%', '1/2', '50%', '1', '1', '2', '1', '1', '1', '1', '1',
+      'TOTAL', '6', '2/4', '50.0%', '1/2', '50.0%', '1/2', '50.0%', '1', '1', '2', '1', '1', '1', '1', '1',
     ])
 
     // Tap Undo (reverts TOV), then tap 2-point miss and Undo (2PT Miss), then tap +3 and Undo (+3)

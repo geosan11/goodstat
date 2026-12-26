@@ -14,6 +14,7 @@ import { isValidHeightCm } from '../lib/height'
 import { syncNow } from '../lib/sync'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
+import { BackButton } from '../components/BackButton'
 import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
@@ -21,6 +22,12 @@ export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync fail
 export const PROFILE_LOCAL_MSG = 'Profile saved on this device.'
 
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
+
+function profileInitials(name: string): string {
+  const parts = name.replace(/^@/, '').trim().split(/\s+/).filter(Boolean)
+  if (parts.length === 0) return 'Y'
+  return ((parts[0]?.[0] ?? '') + (parts.length > 1 ? parts[parts.length - 1]?.[0] ?? '' : '')).toUpperCase()
+}
 
 export function ProfilePage() {
   const { user, configured, signOut } = useAuth()
@@ -138,7 +145,10 @@ export function ProfilePage() {
 
   return (
     <section className="space-y-3.5">
-      <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
+      <div className="flex items-center justify-between gap-2">
+        <BackButton to="/players" label="Back to Profile" />
+      </div>
+      <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Edit profile & settings'}</h1>
 
       {/* Upgraded Identity Card with Playstyle Tag & compact PPG · RPG · APG · FG% mini-strip */}
       <div className="card !p-0 overflow-hidden" data-testid="profile-identity-card">
@@ -151,33 +161,34 @@ export function ProfilePage() {
             <img src={avatar} alt="" className="h-12 w-12 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
           ) : (
             <span aria-hidden className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-base font-black text-white shadow-sm">
-              {((displayName || handle || 'You').replace(/^@/, '').trim()[0] ?? 'Y').toUpperCase()}
+              {profileInitials(displayName || handle || 'You')}
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <p className="min-w-0 truncate text-base font-black tracking-tight text-fg">{displayName || (handle ? '@' + handle : 'You')}</p>
-                {showcase && (
-                  <span
-                    data-testid="profile-playstyle-tag"
-                    className="inline-flex shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
-                  >
-                    {showcase.playstyle.label}
-                  </span>
-                )}
-              </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <p className="min-w-0 truncate text-base font-black tracking-tight text-fg">{displayName || (handle ? '@' + handle : 'You')}</p>
+              {showcase && (
+                <span
+                  data-testid="profile-playstyle-tag"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
+                >
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+                  {showcase.playstyle.label}
+                </span>
+              )}
+            </div>
+            <div className="mt-1 flex items-center justify-between gap-2">
+              <p className="min-w-0 truncate text-xs text-muted">
+                {[handle ? '@' + handle : null, position || null, jersey ? '#' + jersey : null].filter(Boolean).join(' · ') || 'Player profile'}
+              </p>
               <Link
                 to="/players"
                 data-testid="profile-player-stats-link"
-                className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
+                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-xs font-bold text-fg transition-colors hover:bg-surface-2"
               >
                 Match Log →
               </Link>
             </div>
-            <p className="mt-0.5 truncate text-xs text-muted">
-              {[handle ? '@' + handle : null, position || null, jersey ? '#' + jersey : null].filter(Boolean).join(' · ') || 'Player profile'}
-            </p>
           </div>
         </div>
 
@@ -188,21 +199,21 @@ export function ProfilePage() {
         >
           <div className="px-1.5 py-2">
             <p className="text-sm font-black leading-none text-fg">{c ? c.averages.pts.toFixed(1) : '0.0'}</p>
-            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">PPG</p>
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">PPG</p>
           </div>
           <div className="px-1.5 py-2">
             <p className="text-sm font-black leading-none text-fg">{c ? c.averages.reb.toFixed(1) : '0.0'}</p>
-            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">RPG</p>
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">RPG</p>
           </div>
           <div className="px-1.5 py-2">
             <p className="text-sm font-black leading-none text-fg">{c ? c.averages.ast.toFixed(1) : '0.0'}</p>
-            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">APG</p>
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">APG</p>
           </div>
           <div className="px-1.5 py-2">
             <p className="text-sm font-black leading-none text-fg">
               {c && c.shooting.fgPct !== null ? c.shooting.fgPct.toFixed(1) + '%' : '–'}
             </p>
-            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">FG%</p>
+            <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">FG%</p>
           </div>
         </div>
       </div>

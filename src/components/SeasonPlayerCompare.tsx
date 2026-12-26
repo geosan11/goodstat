@@ -8,9 +8,16 @@ import { seasonCompareSections, seasonPlayers, type SeasonMode } from '../lib/co
 
 /** Season / multi-game player comparison from every game saved on this device. */
 export function SeasonPlayerCompare() {
+  const games = useLiveQuery(() => db.games.toArray(), [], [])
   const players = useLiveQuery(() => db.game_players.toArray(), [], [])
   const events = useLiveQuery(() => db.game_events.toArray(), [], [])
-  const all = useMemo(() => seasonPlayers(players, events), [players, events])
+  const all = useMemo(() => {
+    const completedIds = new Set(games.filter((g) => g.status === 'completed').map((g) => g.id))
+    return seasonPlayers(
+      players.filter((p) => completedIds.has(p.game_id)),
+      events.filter((e) => completedIds.has(e.game_id)),
+    )
+  }, [games, players, events])
   const avatars = useProfileAvatars()
   const [mode, setMode] = useState<SeasonMode>('averages')
   const [leftKey, setLeftKey] = useState<string | null>(null)
@@ -48,7 +55,7 @@ export function SeasonPlayerCompare() {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h2 className="section-title">Compare Players</h2>
-          <p className="text-xs text-muted">Across every game saved on this device</p>
+          <p className="text-xs text-muted">Across completed games on this device</p>
         </div>
         {all.length >= 2 && (
           <div className="flex shrink-0 gap-1" role="group" aria-label="Totals or averages">

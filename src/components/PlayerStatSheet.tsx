@@ -106,14 +106,22 @@ export function PlayerStatSheet({
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-sm font-black">✕</button>
         </div>
 
-        <dl className="mt-2 grid grid-cols-8 gap-1 rounded-xl bg-surface-2 px-1 py-1.5 text-center" data-testid="sheet-summary">
-          {summary.map(([k, v]) => (
-            <div key={k}>
-              <dt className="text-[9px] font-bold uppercase text-muted">{k}</dt>
-              <dd className={'text-sm font-black tabular-nums ' + (k === 'PTS' && v > 0 ? 'text-brand' : '')} data-testid={'sheet-' + k.toLowerCase()}>{v}</dd>
-            </div>
-          ))}
-        </dl>
+        <div className="mt-2 overflow-hidden rounded-xl bg-surface-2" data-testid="sheet-summary">
+          <dl className="grid grid-cols-8 gap-1 px-1 py-1.5 text-center">
+            {summary.map(([k, v]) => (
+              <div key={k}>
+                <dt className="text-[10px] font-bold uppercase text-muted">{k}</dt>
+                <dd className={'text-sm font-black tabular-nums ' + (k === 'PTS' && v > 0 ? 'text-brand' : '')} data-testid={'sheet-' + k.toLowerCase()}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+          <div className="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-0.5 border-t border-line/70 px-2 py-1 text-[10px] font-bold tabular-nums text-muted" data-testid="sheet-splits-bar">
+            <span>FG <strong className="text-fg">{box?.fgm ?? 0}/{box?.fga ?? 0}</strong></span>
+            <span>3PT <strong className="text-fg">{box?.tpm ?? 0}/{box?.tpa ?? 0}</strong></span>
+            <span>FT <strong className="text-fg">{box?.ftm ?? 0}/{box?.fta ?? 0}</strong></span>
+            <span>OR <strong className="text-fg">{box?.reb_off ?? 0}</strong> · DF <strong className="text-fg">{box?.reb_def ?? 0}</strong></span>
+          </div>
+        </div>
 
         {subOpen && (
           <div role="dialog" aria-label={'Sub out ' + name} data-testid="sub-dropdown" className="mt-3 rounded-xl border border-fg/30 bg-bg">

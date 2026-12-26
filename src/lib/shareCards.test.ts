@@ -255,7 +255,7 @@ describe('shareCards canvas renderer & helpers', () => {
 
     renderPlayerShareCard(canvas, input)
     expect(texts.some((t) => t.includes('2 OR · 1 DF'))).toBe(true)
-    expect(texts.some((t) => t.includes('FG 3/5 (60%)'))).toBe(true)
+    expect(texts.some((t) => t.includes('FG 3/5 (60.0%)'))).toBe(true)
     expect(texts.some((t) => t.includes('3PT 2/3'))).toBe(true)
     expect(texts.some((t) => t.includes('FT 0/1'))).toBe(true)
   })

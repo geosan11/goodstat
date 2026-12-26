@@ -488,6 +488,7 @@ export interface PlayerShowcase {
   playstyle: PlaystyleTag
   recentWindow: number
   hasTrend: boolean
+  trendLabel: string | null
   trends: {
     ppg: StatTrend
     fgPct: StatTrend
@@ -530,9 +531,13 @@ export function computePlayerShowcase(data: PlayerProfileStats): PlayerShowcase 
     playstyle = { label: 'All-Around', detail: averages.pts.toFixed(1) + ' PPG · ' + averages.reb.toFixed(1) + ' RPG' }
   }
 
-  const recent = matches.slice(0, 5)
+  // Only compare when there is a real baseline outside the recent window:
+  // >5 games: Last 5 vs career; 4-5 games: Last 3 vs prior games; <=3 games: no trend pill.
+  const useLast5 = gamesPlayed > 5 && matches.length > 5
+  const useLast3 = !useLast5 && gamesPlayed >= 4 && matches.length >= 4
+  const hasTrend = useLast5 || useLast3
+  const recent = useLast5 ? matches.slice(0, 5) : useLast3 ? matches.slice(0, 3) : matches.slice(0, 5)
   const recentWindow = recent.length
-  const hasTrend = gamesPlayed >= 2 && recentWindow >= 2
 
   if (!hasTrend) {
     const empty: StatTrend = { delta: null, direction: 'flat', recent: null }
@@ -540,35 +545,45 @@ export function computePlayerShowcase(data: PlayerProfileStats): PlayerShowcase 
       playstyle,
       recentWindow,
       hasTrend: false,
+      trendLabel: null,
       trends: { ppg: empty, fgPct: empty, threePct: empty, ftPct: empty },
     }
   }
 
-  let rPts = 0, rFgm = 0, rFga = 0, rTpm = 0, rTpa = 0, rFtm = 0, rFta = 0
-  for (const m of recent) {
-    rPts += m.stats.pts
-    rFgm += m.shooting.fgm
-    rFga += m.shooting.fga
-    rTpm += m.shooting.tpm
-    rTpa += m.shooting.tpa
-    rFtm += m.shooting.ftm
-    rFta += m.shooting.fta
+  const sumWindow = (list: PlayerMatchLogEntry[]) => {
+    let pts = 0, fgm = 0, fga = 0, tpm = 0, tpa = 0, ftm = 0, fta = 0
+    for (const m of list) {
+      pts += m.stats.pts
+      fgm += m.shooting.fgm
+      fga += m.shooting.fga
+      tpm += m.shooting.tpm
+      tpa += m.shooting.tpa
+      ftm += m.shooting.ftm
+      fta += m.shooting.fta
+    }
+    return {
+      ppg: avgOf(pts, list.length),
+      fgPct: pctOf(fgm, fga),
+      threePct: pctOf(tpm, tpa),
+      ftPct: pctOf(ftm, fta),
+    }
   }
 
-  const recentPpg = avgOf(rPts, recentWindow)
-  const recentFgPct = pctOf(rFgm, rFga)
-  const recentThreePct = pctOf(rTpm, rTpa)
-  const recentFtPct = pctOf(rFtm, rFta)
+  const rec = sumWindow(recent)
+  const base = useLast5
+    ? { ppg: averages.pts, fgPct: shooting.fgPct, threePct: shooting.tpPct, ftPct: shooting.ftPct }
+    : sumWindow(matches.slice(3))
 
   return {
     playstyle,
     recentWindow,
     hasTrend: true,
+    trendLabel: useLast5 ? 'Last 5 vs career' : 'Last 3 vs prior',
     trends: {
-      ppg: makeTrend(recentPpg, averages.pts, 0.5),
-      fgPct: makeTrend(recentFgPct, shooting.fgPct, 1.0),
-      threePct: makeTrend(recentThreePct, shooting.tpPct, 1.0),
-      ftPct: makeTrend(recentFtPct, shooting.ftPct, 1.0),
+      ppg: makeTrend(rec.ppg, base.ppg, 0.5),
+      fgPct: makeTrend(rec.fgPct, base.fgPct, 1.0),
+      threePct: makeTrend(rec.threePct, base.threePct, 1.0),
+      ftPct: makeTrend(rec.ftPct, base.ftPct, 1.0),
     },
   }
 }

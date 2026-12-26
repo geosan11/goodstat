@@ -201,6 +201,8 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 
 :focus-visible { outline-color: var(--brand); }
 
+summary::-webkit-details-marker { display: none; }
+
 /* Court-side: no 300ms double-tap zoom delay on controls. */
 button, a, [role="button"], select, label { touch-action: manipulation; }
 

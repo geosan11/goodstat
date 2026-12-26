@@ -1,4 +1,4 @@
-import { boxScores, sumBoxScores } from '../lib/stats'
+import { boxScores, formatPct, sumBoxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer } from '../lib/types'
 import type { PeriodFouls, PeriodTeamStats, TeamStatLine } from '../lib/periods'
 import { TeamStatsByPeriod } from './TeamPeriodStats'
@@ -22,7 +22,7 @@ interface LiveBoxScoreProps {
   onSendClaimLink?: (player: GamePlayer) => void
 }
 
-const fmtPct = (v: number | null) => (v === null ? '–' : Math.round(v) + '%')
+const fmtPct = (v: number | null) => formatPct(v)
 
 export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations, onSharePlayerCard, onSendClaimLink }: LiveBoxScoreProps) {
   const hasShareActions = Boolean(onSharePlayerCard || onSendClaimLink)

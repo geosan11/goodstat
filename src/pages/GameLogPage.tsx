@@ -23,6 +23,8 @@ import { LiveBoxScore } from '../components/LiveBoxScore'
 import { GAME_POSITIONS, gamePosition } from '../lib/gamePosition'
 import { GameStatsPanel } from '../components/GameStatsPanel'
 import { ShareCardSheet } from '../components/ShareCardSheet'
+import { PostGameSummarySheet } from '../components/PostGameSummarySheet'
+import { computePostGameHighlights, type PostGameHighlights } from '../lib/postGameHighlights'
 import { buildWhatsAppShareUrl, type ShareCardVariant } from '../lib/shareCards'
 import { buildClaimUrl, buildClaimWhatsAppMessage, createGameStatClaim } from '../lib/statClaims'
 import { CustomSelect } from '../components/CustomSelect'
@@ -114,6 +116,7 @@ export function GameLogPage() {
   const [subMsg, setSubMsg] = useState<string | null>(null)
   const [lateOpen, setLateOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  const [celebrationHighlights, setCelebrationHighlights] = useState<PostGameHighlights | null>(null)
   const [shareVariant, setShareVariant] = useState<ShareCardVariant>('player')
   const [sharePlayerId, setSharePlayerId] = useState<string | null>(null)
   const [claimBanner, setClaimBanner] = useState<{ playerName: string; url: string; waUrl: string } | null>(null)
@@ -319,6 +322,25 @@ export function GameLogPage() {
     await updateGameLocal(gameId, { status: next, home_score: homeScore, away_score: awayScore })
     if (next === 'completed') {
       void trackEvent('game_completed', { game_id: gameId, home_score: homeScore, away_score: awayScore, events: activeEvents.length })
+      try {
+        const [allGames, allPlayers, allEvents, profiles] = await Promise.all([
+          db.games.toArray(),
+          db.game_players.toArray(),
+          db.game_events.toArray(),
+          db.profiles.toArray(),
+        ])
+        const hl = computePostGameHighlights({
+          game: { ...game, status: 'completed', home_score: homeScore, away_score: awayScore },
+          players,
+          events,
+          allGames,
+          allPlayers,
+          allEvents,
+          profiles,
+          currentUserId: localUid,
+        })
+        if (hl) setCelebrationHighlights(hl)
+      } catch { /* non-blocking celebration */ }
     }
   }
 
@@ -441,9 +463,8 @@ export function GameLogPage() {
         )}
       </div>
 
-      {/* Competition header: spectator badge + 1-tap Follow Court / Follow Organizer */}
-      <div className="flex flex-wrap items-center gap-1.5" data-testid="competition-follow-row">
-        {isSpectator && (
+      {isSpectator && (
+        <div className="flex flex-wrap items-center gap-1.5">
           <span
             data-testid="spectator-badge"
             className="inline-flex items-center gap-1.5 rounded-full bg-brand-fill px-2.5 py-1 text-[10px] font-black tracking-wide text-white"
@@ -451,14 +472,8 @@ export function GameLogPage() {
             {game.status === 'live' && <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden />}
             {game.status === 'live' ? 'LIVE SPECTATOR' : 'SPECTATOR'} · View only
           </span>
-        )}
-        {(game.venue_name?.trim() || game.court_name?.trim()) && (
-          <FollowButton compact targetType="court" targetId={courtTargetId(game.venue_name?.trim() || game.court_name)} label={game.venue_name?.trim() || game.court_name} />
-        )}
-        {localUid && game.created_by !== localUid && (
-          <FollowButton compact targetType="organizer" targetId={game.created_by} label="organizer" />
-        )}
-      </div>
+        </div>
+      )}
 
       {game.status === 'scheduled' && (
         <p className="rounded-xl border border-line bg-surface px-4 py-2.5 text-center text-xs font-semibold text-muted" role="status" data-testid="scheduled-banner">
@@ -529,9 +544,17 @@ export function GameLogPage() {
       <div className="flex items-center justify-between gap-3">
         <div className="min-w-0 flex-1">
           <h1 className="truncate text-xl font-bold leading-tight tracking-tight">{game.title ?? 'Pickup game'}</h1>
-          <p className="mt-1 truncate text-xs text-muted">
-            {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}{(game.home_label || game.away_label) ? ' · ' + homeLabel + ' vs ' + awayLabel : ''}
-          </p>
+          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1" data-testid="competition-follow-row">
+            <p className="min-w-0 truncate text-xs text-muted">
+              {game.court_name ?? 'Court not set'} · {game.team_id ? 'Team game' : 'Pickup'}{(game.home_label || game.away_label) ? ' · ' + homeLabel + ' vs ' + awayLabel : ''}
+            </p>
+            {(game.venue_name?.trim() || game.court_name?.trim()) && (
+              <FollowButton compact targetType="court" targetId={courtTargetId(game.venue_name?.trim() || game.court_name)} label={game.venue_name?.trim() || game.court_name} />
+            )}
+            {localUid && game.created_by !== localUid && (
+              <FollowButton compact targetType="organizer" targetId={game.created_by} label="organizer" />
+            )}
+          </div>
         </div>
         <div className="flex shrink-0 items-baseline gap-2 text-right tabular-nums" aria-label="Scoreboard">
           <div className="flex shrink-0 flex-col items-center gap-1">
@@ -1013,6 +1036,18 @@ export function GameLogPage() {
         onClose={() => setLateOpen(false)}
         onAdded={(name, side, onCourt) => setSubMsg('+ Added ' + name + ' to ' + (side === 'home' ? homeLabel : awayLabel) + (onCourt ? ' · on court' : ' · bench'))}
       />
+      <PostGameSummarySheet
+        open={Boolean(celebrationHighlights)}
+        onClose={() => setCelebrationHighlights(null)}
+        highlights={celebrationHighlights}
+        homeLabel={homeLabel}
+        awayLabel={awayLabel}
+        homeScore={homeScore}
+        awayScore={awayScore}
+        onShareCard={(pid) => openShareCard('player', pid)}
+        onSendClaimLink={(p) => void handleSendClaimLink(p)}
+      />
+
       <ShareCardSheet
         open={shareOpen}
         onClose={() => setShareOpen(false)}

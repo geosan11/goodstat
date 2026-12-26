@@ -25,7 +25,7 @@ export function EventsShortcut({ className = '' }: { className?: string }) {
     <Link
       to="/events"
       data-testid="events-shortcut"
-      className={'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand-soft ' + className}
+      className={'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand-soft ' + className}
     >
       <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <rect x="3" y="4" width="18" height="18" rx="2" />

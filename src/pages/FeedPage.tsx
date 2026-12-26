@@ -9,6 +9,7 @@ import { EventsShortcut } from '../components/EventsShortcut'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
+import { FeedCourtPulse } from '../components/FeedCourtPulse'
 import { CustomSelect } from '../components/CustomSelect'
 import type { FeedCategory } from '../lib/types'
 import {
@@ -155,13 +156,15 @@ export function FeedPage() {
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-3">
           <h1 className="page-title">Feed</h1>
-          <Link to="/" className="link-quiet inline-flex h-8 shrink-0 items-center whitespace-nowrap px-1 text-xs">Games</Link>
+          <Link to="/" className="link-quiet inline-flex min-h-9 shrink-0 items-center whitespace-nowrap px-1 text-xs">Games</Link>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <EventsShortcut />
           <StandingsShortcut />
         </div>
       </div>
+
+      <FeedCourtPulse />
 
       <form
         onSubmit={(e) => void submit(e)}
@@ -176,17 +179,28 @@ export function FeedPage() {
               : initials(ownName ?? '')}
           </span>
           <div className="min-w-0 flex-1">
-            <textarea
-              className={'input !mt-0 w-full resize-none ' + (composerOpen || body || video ? 'min-h-24 resize-y' : 'min-h-10 py-2 text-sm')}
-              rows={composerOpen || body || video ? 3 : 1}
-              maxLength={FEED_POST_MAX_LENGTH}
-              placeholder="Drop a 15s highlight or court update…"
-              aria-label="Post text"
-              value={body}
-              onFocus={() => setComposerOpen(true)}
-              onClick={() => setComposerOpen(true)}
-              onChange={(e) => { setComposerOpen(true); setBody(e.target.value) }}
-            />
+            {composerOpen || body || video ? (
+              <textarea
+                autoFocus
+                className="input !mt-0 min-h-24 w-full resize-y py-2 text-sm"
+                rows={3}
+                maxLength={FEED_POST_MAX_LENGTH}
+                placeholder="Drop a 15s clip or court update…"
+                aria-label="Post text"
+                value={body}
+                onChange={(e) => setBody(e.target.value)}
+              />
+            ) : (
+              <button
+                type="button"
+                aria-label="Post text"
+                data-testid="feed-composer-trigger"
+                onClick={() => setComposerOpen(true)}
+                className="input !mt-0 flex h-10 min-h-0 w-full items-center truncate py-0 text-left text-sm text-muted"
+              >
+                <span className="truncate">Drop a 15s clip or court update…</span>
+              </button>
+            )}
           </div>
           {!(composerOpen || body || video) && (
             <button type="submit" className="btn-brand h-9 min-h-0 shrink-0 px-3.5 text-xs" disabled={videoBusy}>
@@ -204,7 +218,7 @@ export function FeedPage() {
               role="radio"
               aria-checked={category === c.value}
               onClick={() => setCategory(c.value)}
-              className={'h-8 shrink-0 rounded-full border px-3 text-xs font-bold ' +
+              className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold ' +
                 (category === c.value ? 'border-brand bg-brand-fill text-white' : 'border-line bg-surface-2 text-fg')}
             >
               {c.label}
@@ -341,11 +355,11 @@ export function FeedPage() {
                   <div className="flex justify-end">
                     {confirmDelete === p.id ? (
                       <span className="flex items-center gap-2">
-                        <button type="button" className="h-8 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(null)}>Cancel</button>
+                        <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(null)}>Cancel</button>
                         <button type="button" className="btn-ghost h-8 min-h-0 px-2.5 text-xs text-live" onClick={() => void remove(p.id)}>Delete post</button>
                       </span>
                     ) : (
-                      <button type="button" className="h-8 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(p.id)}
+                      <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(p.id)}
                         aria-label={'Delete your post: ' + p.body.slice(0, 40)}>
                         Delete
                       </button>

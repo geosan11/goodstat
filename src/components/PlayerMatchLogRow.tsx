@@ -22,11 +22,11 @@ function resultBadgeClass(result: 'W' | 'L' | 'T'): string {
 
 const RESULT_WORD = { W: 'Win', L: 'Loss', T: 'Tie' } as const
 
-function StatCell({ value, label }: { value: number; label: string }) {
+function StatCell({ value, label }: { value: number | string; label: string }) {
   return (
     <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap px-1 tabular-nums">
       <span className="text-[11px] font-black text-fg">{value}</span>
-      <span className="text-[9px] font-bold tracking-wide text-muted">{label}</span>
+      <span className="text-[10px] font-bold tracking-wide text-muted">{label}</span>
     </span>
   )
 }
@@ -61,7 +61,7 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
           <StatCell value={s.pts} label="PTS" />
           <StatCell value={s.reb} label="REB" />
           <StatCell value={s.ast} label="AST" />
-          <StatCell value={s.ft} label="FT" />
+          <StatCell value={match.shooting.fgPct !== null ? match.shooting.fgPct.toFixed(0) + '%' : '–'} label="FG" />
         </div>
         <span className="inline-flex items-center gap-1.5">
           {match.elapsedLabel && (

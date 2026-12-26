@@ -100,6 +100,9 @@ export interface TeamStatLine {
   ft: number
   fg2: number
   fg3: number
+  ft_miss: number
+  fg2_miss: number
+  fg3_miss: number
   reb: number
   reb_off: number
   reb_def: number
@@ -131,7 +134,7 @@ export const TEAM_STAT_ROWS: { key: keyof TeamStatLine; label: string }[] = [
 ]
 
 export function emptyTeamLine(): TeamStatLine {
-  return { pts: 0, ft: 0, fg2: 0, fg3: 0, reb: 0, reb_off: 0, reb_def: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0 }
+  return { pts: 0, ft: 0, fg2: 0, fg3: 0, ft_miss: 0, fg2_miss: 0, fg3_miss: 0, reb: 0, reb_off: 0, reb_def: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0 }
 }
 
 function applyTeamStat(line: TeamStatLine, t: EventType) {
@@ -139,6 +142,9 @@ function applyTeamStat(line: TeamStatLine, t: EventType) {
     case 'ft_made': line.pts += 1; line.ft++; break
     case 'fg2_made': line.pts += 2; line.fg2++; break
     case 'fg3_made': line.pts += 3; line.fg3++; break
+    case 'ft_miss': line.ft_miss++; break
+    case 'fg2_miss': line.fg2_miss++; break
+    case 'fg3_miss': line.fg3_miss++; break
     case 'reb_off': line.reb_off++; line.reb++; break
     case 'reb_def': line.reb_def++; line.reb++; break
     case 'ast': line.ast++; break

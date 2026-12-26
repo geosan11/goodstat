@@ -262,7 +262,7 @@ export function EventsPage() {
             aria-selected={filter === val}
             onClick={() => setFilter(val)}
             className={
-              'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
+              'min-h-9 rounded-full px-3 text-xs font-bold transition-colors ' +
               (filter === val
                 ? 'bg-brand-fill text-white'
                 : 'border border-line bg-surface text-muted hover:text-fg')

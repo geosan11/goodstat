@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { gamePosition } from '../lib/gamePosition'
 import { db, getLocalUserId } from '../db/dexie'
@@ -38,7 +38,7 @@ const record = (w: number, l: number, t: number) => `${w}-${l}` + (t > 0 ? `-${t
 const pctLabel = (p: number) => (p * 100).toFixed(1) + '%'
 const shootPctLabel = (p: number | null) => (p === null ? '–' : p.toFixed(1) + '%')
 
-function TrendBadge({ trend, suffix = '', testId }: { trend: StatTrend; suffix?: string; testId: string }) {
+function TrendBadge({ trend, prefix = '', suffix = '', testId }: { trend: StatTrend; prefix?: string; suffix?: string; testId: string }) {
   if (trend.delta === null || trend.direction === 'flat') return null
   const up = trend.direction === 'up'
   const sign = trend.delta > 0 ? '+' : ''
@@ -50,6 +50,7 @@ function TrendBadge({ trend, suffix = '', testId }: { trend: StatTrend; suffix?:
       className={'inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums '
         + (up ? 'text-ok' : 'text-live')}
     >
+      {prefix && <span>{prefix}</span>}
       <span aria-hidden>{up ? '▲' : '▼'}</span>
       <span>{sign}{trend.delta.toFixed(1)}{suffix}</span>
     </span>
@@ -374,6 +375,7 @@ export interface PlayerStatsPageProps {
  */
 export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const params = useParams<{ playerId: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
   const { user } = useAuth()
   const [selfId, setSelfId] = useState<string | null>(null)
@@ -388,7 +390,28 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
   const [tab, setTab] = useState<Tab>('matches')
   const [shareOpen, setShareOpen] = useState(false)
-  const [pane, setPane] = useState<Pane>('overview')
+  const pane: Pane = searchParams.get('pane') === 'stats' ? 'stats' : 'overview'
+  const setPane = (next: Pane) => {
+    if (next === pane) return
+    const nextParams = new URLSearchParams(searchParams)
+    if (next === 'stats') nextParams.set('pane', 'stats')
+    else nextParams.delete('pane')
+    setSearchParams(nextParams, { replace: false })
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (e.target as HTMLElement | null)?.isContentEditable) return
+      if (e.key === 'ArrowRight' && pane === 'overview') setPane('stats')
+      else if (e.key === 'ArrowLeft' && pane === 'stats') setPane('overview')
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [pane, searchParams])
   const feedPosts = useLiveQuery(() => db.feed_posts.orderBy('created_at').reverse().toArray(), [], [])
   let routeKey = params.playerId
   if (routeKey) { try { routeKey = decodeURIComponent(routeKey) } catch { /* already decoded / literal % */ } }
@@ -421,7 +444,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   useLayoutEffect(() => {
     const el = pane === 'overview' ? overviewRef.current : statsRef.current
     if (!el) return
-    const update = () => setPaneHeight(el.offsetHeight)
+    const update = () => setPaneHeight(el.offsetHeight + 16)
     update()
     if (typeof ResizeObserver === 'undefined') return
     const ro = new ResizeObserver(update)
@@ -478,7 +501,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const overviewActive = pane === 'overview'
 
   return (
-    <div className="space-y-3" data-testid="player-stats-page">
+    <div className="space-y-3 pb-24 lg:pb-8" data-testid="player-stats-page">
       <div className="flex items-center justify-between gap-2">
         <BackButton onClick={goBack} aria-label="Back" />
         <div className="flex items-center gap-1.5">
@@ -487,7 +510,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               type="button"
               onClick={() => setShareOpen(true)}
               data-testid="player-share-card-btn"
-              className="inline-flex h-8 shrink-0 items-center rounded-full bg-brand-fill px-3 text-[11px] font-black text-white shadow-sm hover:opacity-95"
+              className="inline-flex min-h-9 shrink-0 items-center rounded-full bg-brand-fill px-3 text-[11px] font-black text-white shadow-sm hover:opacity-95"
             >
               Share Card
             </button>
@@ -499,7 +522,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             <Link
               to="/profile"
               data-testid="player-profile-action"
-              className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
+              className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
             >
               Edit Profile
             </Link>
@@ -507,7 +530,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             <Link
               to="/standings"
               data-testid="player-profile-action"
-              className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
+              className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
             >
               Standings
             </Link>
@@ -522,7 +545,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             aria-pressed={overviewActive}
             data-testid="profile-pane-overview"
             onClick={() => setPane('overview')}
-            className={'h-8 rounded-full px-3 text-[11px] font-bold transition-colors ' + (overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+            className={'min-h-9 rounded-full px-3.5 text-xs font-bold transition-colors ' + (overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
           >
             Overview
           </button>
@@ -531,7 +554,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             aria-pressed={!overviewActive}
             data-testid="profile-pane-stats"
             onClick={() => setPane('stats')}
-            className={'h-8 rounded-full px-3 text-[11px] font-bold transition-colors ' + (!overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+            className={'min-h-9 rounded-full px-3.5 text-xs font-bold transition-colors ' + (!overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
           >
             Full Stats
           </button>
@@ -543,7 +566,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
       </div>
 
       <div
-        className="relative overflow-x-hidden transition-[height] duration-300 ease-out"
+        className="relative -mx-2 overflow-x-hidden px-2 transition-[height] duration-300 ease-out"
         style={{ height: paneHeight }}
         data-testid="profile-swipe-viewport"
         data-pane={pane}
@@ -561,7 +584,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             data-testid="profile-overview-pane"
             aria-hidden={!overviewActive}
             inert={!overviewActive ? true : undefined}
-            className="w-1/2 shrink-0 space-y-3"
+            className="w-1/2 shrink-0 space-y-3 px-0.5 pb-4"
           >
             <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
               <div
@@ -619,7 +642,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                     aria-label="View full stats"
                     data-testid="profile-more-stats-btn"
                     onClick={() => setPane('stats')}
-                    className="inline-flex h-8 shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2.5 text-[11px] font-extrabold text-brand"
+                    className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2.5 text-[11px] font-extrabold text-brand"
                   >
                     More →
                   </button>
@@ -661,19 +684,11 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             data-testid="profile-stats-pane"
             aria-hidden={overviewActive}
             inert={overviewActive ? true : undefined}
-            className="w-1/2 shrink-0 space-y-3"
+            className="w-1/2 shrink-0 space-y-3 px-0.5 pb-4"
           >
-            <div className="flex items-center justify-between gap-2">
-              <button
-                type="button"
-                data-testid="profile-back-overview"
-                onClick={() => setPane('overview')}
-                className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-fg"
-              >
-                ← Overview
-              </button>
+            <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="min-w-0 truncate text-sm font-black text-fg">{h.displayName}</p>
-              <span className="shrink-0 rounded-full bg-surface-2 px-2 py-1 text-[10px] font-bold tabular-nums text-muted" data-testid="profile-stats-record">
+              <span className="shrink-0 rounded-full bg-surface-2 px-2.5 py-1 text-[10px] font-bold tabular-nums text-muted" data-testid="profile-stats-record">
                 {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
               </span>
             </div>
@@ -687,18 +702,17 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                   neutral={c.gamesPlayed === 0}
                 />
               </div>
-              <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 pt-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
-                <span className="tabular-nums">
-                  {fmt1(c.averages.pts)} PPG · {fmt1(c.averages.reb)} RPG · {fmt1(c.averages.ast)} APG
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
+                <span className="inline-flex flex-wrap items-center gap-1.5 tabular-nums">
+                  <span>{fmt1(c.averages.pts)} PPG</span>
+                  <TrendBadge trend={showcase.trends.ppg} prefix="PPG" testId="trend-ppg" />
+                  <span>· {fmt1(c.averages.reb)} RPG · {fmt1(c.averages.ast)} APG</span>
                 </span>
-                {showcase.hasTrend && (
-                  <span data-testid="player-trend-window" className="rounded-full bg-surface-2 px-2 py-0.5 text-[9px] font-extrabold text-fg/80">
-                    Last {showcase.recentWindow} vs career
+                {showcase.hasTrend && showcase.trendLabel && (
+                  <span data-testid="player-trend-window" className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-extrabold text-fg/80">
+                    {showcase.trendLabel}
                   </span>
                 )}
-              </div>
-              <div className="flex justify-end px-3.5 pb-1.5">
-                <TrendBadge trend={showcase.trends.ppg} testId="trend-ppg" />
               </div>
               <div
                 className="grid grid-cols-3 divide-x divide-line border-t border-line bg-surface-2/45"

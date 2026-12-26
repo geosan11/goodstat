@@ -36,7 +36,15 @@ export function emptyLine(): CompareLine {
 type Ev = Pick<GameEvent, 'game_player_id' | 'event_type' | 'voided'>
 
 export function lineFromBox(b: BoxScore): CompareLine {
-  return { ...emptyLine(), pts: b.pts, ft: b.ftm, fg2: b.fg2m, fg3: b.tpm, reb: b.reb, reb_off: b.reb_off, reb_def: b.reb_def, ast: b.ast, stl: b.stl, blk: b.blk, tov: b.tov, pf: b.pf }
+  return {
+    ...emptyLine(),
+    pts: b.pts, ft: b.ftm, fg2: b.fg2m, fg3: b.tpm,
+    ft_miss: Math.max(0, b.fta - b.ftm),
+    fg2_miss: Math.max(0, b.fg2a - b.fg2m),
+    fg3_miss: Math.max(0, b.tpa - b.tpm),
+    reb: b.reb, reb_off: b.reb_off, reb_def: b.reb_def,
+    ast: b.ast, stl: b.stl, blk: b.blk, tov: b.tov, pf: b.pf,
+  }
 }
 
 /** Aggregate the non-voided events belonging to any of `ids`. */

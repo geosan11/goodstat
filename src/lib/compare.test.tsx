@@ -218,10 +218,15 @@ describe('Game stats tabs: Team vs Team and Player vs Player', () => {
 describe('Teams page season player comparison', () => {
   it('compares players across local games with averages and totals', async () => {
     const a = await seedGame('Game 1')
+    await db.games.update(a.g.id, { status: 'completed' })
     await log(a.g.id, a.tunde.id, ['fg3_made', 'fg2_made'])
     await log(a.g.id, a.kunle.id, ['fg2_made', 'tov'])
     const b = await seedGame('Game 2')
+    await db.games.update(b.g.id, { status: 'completed' })
     await log(b.g.id, b.tunde.id, ['ft_made', 'reb_def'])
+    // Live game should be ignored by Season Player Compare
+    const live = await seedGame('Live Run')
+    await log(live.g.id, live.tunde.id, ['fg3_made', 'fg3_made', 'fg3_made'])
     render(<AuthProvider><MemoryRouter><TeamsPage /></MemoryRouter></AuthProvider>)
     const card = await screen.findByTestId('season-player-compare')
     await waitFor(() => expect(within(card).getByLabelText('Season player 1')).toBeInTheDocument())

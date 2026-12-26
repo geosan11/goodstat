@@ -232,7 +232,7 @@ describe('Bench Statman Claim Your Stats loop', () => {
     await db.stat_claims.clear()
     renderClaimRoute('/claim/' + claim.token + '?p=' + encoded)
     await waitFor(() => {
-      expect(screen.getByTestId('claim-stat-grid')).toHaveTextContent('2 OR · 1 DF')
+      expect(screen.getByTestId('claim-stat-grid')).toHaveTextContent('2O·1D')
     })
   })
 })

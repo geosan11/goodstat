@@ -88,7 +88,7 @@ describe('PlayerStatsPage', () => {
     expect(stats).toHaveTextContent('14PTS')
     expect(stats).toHaveTextContent('5REB')
     expect(stats).toHaveTextContent('3AST')
-    expect(stats).toHaveTextContent('3FT')
+    expect(stats).toHaveTextContent('100%FG')
     expect(stats).not.toHaveTextContent('1PT')
     expect(within(g1).getByTestId('player-match-rating')).toHaveTextContent('7.0')
     expect(within(g1).getByTestId('player-match-result')).toHaveTextContent('W')
@@ -254,7 +254,7 @@ describe('PlayerStatsPage', () => {
     expect(screen.getByTestId('player-efficiency-bar')).toHaveTextContent('FG%')
     expect(screen.getByRole('tab', { name: 'Matches' })).toBeInTheDocument()
 
-    await userEvent.click(screen.getByTestId('profile-back-overview'))
+    await userEvent.click(screen.getByTestId('profile-pane-overview'))
     expect(screen.getByTestId('profile-swipe-viewport')).toHaveAttribute('data-pane', 'overview')
     expect(screen.getByTestId('profile-swipe-track')).toHaveStyle({ transform: 'translateX(0%)' })
   })

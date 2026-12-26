@@ -6,7 +6,7 @@ export function StandingsShortcut({ className = '' }: { className?: string }) {
     <Link
       to="/standings"
       data-testid="standings-shortcut"
-      className={'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand-soft ' + className}
+      className={'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 text-xs font-bold text-brand transition-colors hover:bg-brand-soft ' + className}
     >
       <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
         <path d="M7 4h10v5a5 5 0 0 1-10 0z" />

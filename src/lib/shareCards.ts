@@ -1,6 +1,6 @@
 import { boxScores, type BoxScore } from './stats'
 import { positionPill } from './gamePosition'
-import type { Game, GameEvent, GamePlayer, Profile, Side } from './types'
+import type { Game, GameEvent, GamePlayer, GameStatus, Profile, Side } from './types'
 
 export const SHARE_CARD_WIDTH = 1080
 export const SHARE_CARD_HEIGHT = 1920
@@ -36,6 +36,7 @@ export interface PlayerShareCardInput {
   courtName: string
   gameDate: string
   gameTitle?: string | null
+  gameStatus?: GameStatus
   homeLabel: string
   awayLabel: string
   homeScore: number
@@ -63,6 +64,7 @@ export interface GameRecapShareCardInput {
   courtName: string
   gameDate: string
   gameTitle?: string | null
+  gameStatus?: GameStatus
   competitionBadge: string
   homeLabel: string
   awayLabel: string
@@ -157,16 +159,17 @@ export function computeGameMvpId(players: GamePlayer[], boxes: Map<string, BoxSc
   return bestId
 }
 
-export function formatShareDate(iso: string): string {
+export function formatShareDate(iso: string | null | undefined): string {
+  if (!iso || typeof iso !== 'string') return ''
   const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return iso
+  if (Number.isNaN(d.getTime())) return ''
   return d.toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
 export function formatFgPct(fgm: number, fga: number, fgPct: number | null): string {
   if (fga <= 0) return '–'
-  const val = fgPct !== null ? fgPct : Math.round((fgm / fga) * 100)
-  return val + '%'
+  const val = fgPct !== null ? fgPct : Math.round((fgm / fga) * 1000) / 10
+  return val.toFixed(1) + '%'
 }
 
 export function buildPlayerCardInput(opts: {
@@ -208,6 +211,7 @@ export function buildPlayerCardInput(opts: {
     courtName,
     gameDate: opts.game.played_at,
     gameTitle: opts.game.title,
+    gameStatus: opts.game.status,
     homeLabel: opts.homeLabel,
     awayLabel: opts.awayLabel,
     homeScore: opts.game.home_score,
@@ -273,6 +277,7 @@ export function buildGameRecapInput(opts: {
     courtName,
     gameDate: opts.game.played_at,
     gameTitle: opts.game.title,
+    gameStatus: opts.game.status,
     competitionBadge: opts.game.is_competition ? 'COMPETITION' : 'PICKUP RUN',
     homeLabel: opts.homeLabel,
     awayLabel: opts.awayLabel,
@@ -639,16 +644,19 @@ export function renderPlayerShareCard(
   ctx.lineWidth = 2
   ctx.stroke()
 
+  const isLive = input.gameStatus === 'live' || input.gameStatus === 'scheduled'
   const playerWon =
     (input.playerSide === 'home' && input.homeScore > input.awayScore) ||
     (input.playerSide === 'away' && input.awayScore > input.homeScore)
   const isTie = input.homeScore === input.awayScore
-  const resultTag = isTie ? 'FINAL · DRAW' : playerWon ? 'FINAL · WIN' : 'FINAL SCORE'
+  const resultTag = isLive
+    ? (input.gameStatus === 'live' ? 'LIVE' : 'UPCOMING')
+    : isTie ? 'FINAL · DRAW' : playerWon ? 'FINAL · WIN' : 'FINAL SCORE'
 
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
   ctx.font = `800 22px ${FONT_STACK}`
-  ctx.fillStyle = playerWon ? p.winFg : p.accentText
+  ctx.fillStyle = !isLive && playerWon ? p.winFg : p.accentText
   ctx.fillText(resultTag, SHARE_CARD_WIDTH / 2, scoreY + 46)
 
   // Left team — Score — Right team
@@ -718,7 +726,7 @@ export function renderGameRecapShareCard(
   ctx.textBaseline = 'middle'
   ctx.font = `800 26px ${FONT_STACK}`
   ctx.fillStyle = p.accentText
-  ctx.fillText('FINAL SCORE', SHARE_CARD_WIDTH / 2, boardY + 62)
+  ctx.fillText(input.gameStatus === 'live' ? 'LIVE SCORE' : 'FINAL SCORE', SHARE_CARD_WIDTH / 2, boardY + 62)
 
   const leftCenter = 88 + innerW * 0.25
   const rightCenter = 88 + innerW * 0.75
@@ -906,5 +914,6 @@ export function buildShareCaption(
   }
   const top = recapInput.topPerformers[0]
   const topLine = top ? ` Top scorer: ${top.name} (${top.pts} PTS, ${top.reb} REB, ${top.ast} AST).` : ''
-  return `FINAL at ${recapInput.courtName}: ${recapInput.homeLabel} ${recapInput.homeScore}–${recapInput.awayScore} ${recapInput.awayLabel}.${topLine} Logged on goodStat: ${GOODSTAT_SHARE_URL}`
+  const prefix = recapInput.gameStatus === 'live' ? 'LIVE' : 'FINAL'
+  return `${prefix} at ${recapInput.courtName}: ${recapInput.homeLabel} ${recapInput.homeScore}–${recapInput.awayScore} ${recapInput.awayLabel}.${topLine} Logged on goodStat: ${GOODSTAT_SHARE_URL}`
 }

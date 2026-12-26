@@ -198,7 +198,7 @@ export function ClaimStatsPage() {
               {
                 label: 'REB',
                 value: s.reb,
-                sub: (s.oreb ?? 0) > 0 || (s.dreb ?? 0) > 0 ? `${s.oreb ?? 0} OR · ${s.dreb ?? 0} DF` : null,
+                sub: (s.oreb ?? 0) > 0 || (s.dreb ?? 0) > 0 ? `${s.oreb ?? 0}O·${s.dreb ?? 0}D` : null,
               },
               { label: 'AST', value: s.ast, sub: null },
               { label: 'STL', value: s.stl, sub: null },
@@ -209,7 +209,7 @@ export function ClaimStatsPage() {
                 <p className="text-lg font-black tabular-nums text-fg">{cell.value}</p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted">{cell.label}</p>
                 {cell.sub && (
-                  <p className="mt-0.5 text-[9px] font-bold tabular-nums text-brand">{cell.sub}</p>
+                  <p className="mt-0.5 whitespace-nowrap text-[10px] font-bold tabular-nums text-brand">{cell.sub}</p>
                 )}
               </div>
             ))}

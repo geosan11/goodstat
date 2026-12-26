@@ -69,7 +69,7 @@ const tabs: { to: string; label: string; end?: boolean; icon: (p: IconProps) => 
   { to: '/', label: 'Games', end: true, icon: GamesIcon },
   { to: '/teams', label: 'Teams', icon: TeamsIcon },
   { to: '/marketplace', label: 'Market', icon: MarketIcon },
-  { to: '/profile', label: 'Profile', icon: ProfileIcon },
+  { to: '/players', label: 'Profile', icon: ProfileIcon },
 ]
 
 const desktopExtras: { to: string; label: string; end?: boolean; icon: (p: IconProps) => ReactNode }[] = [
@@ -161,10 +161,11 @@ export function Layout() {
                   key={t.to}
                   to={t.to}
                   end={t.end}
-                  className={({ isActive }) =>
-                    'flex h-10 items-center gap-2.5 rounded-xl px-3 text-[13px] font-bold transition-colors ' +
-                    (isActive ? 'dock-active shadow-sm' : 'text-fg/80 hover:bg-brand-soft hover:text-fg')
-                  }
+                  className={({ isActive }) => {
+                    const active = isActive || (t.to === '/players' && (location.pathname === '/profile' || location.pathname === '/players'))
+                    return 'flex h-10 items-center gap-2.5 rounded-xl px-3 text-[13px] font-bold transition-colors ' +
+                      (active ? 'dock-active shadow-sm' : 'text-fg/80 hover:bg-brand-soft hover:text-fg')
+                  }}
                 >
                   <Icon className="h-5 w-5 shrink-0" />
                   <span>{t.label}</span>
@@ -206,17 +207,21 @@ export function Layout() {
                   key={t.to}
                   to={t.to}
                   end={t.end}
-                  className={({ isActive }) =>
-                    'flex h-11 items-center justify-center rounded-full transition-colors ' +
-                    (isActive ? 'dock-active gap-1.5 px-2.5 text-[13px] font-bold min-[400px]:gap-2 min-[400px]:px-4 min-[400px]:text-sm' : 'w-11 text-fg/80 hover:bg-brand-soft')
-                  }
+                  className={({ isActive }) => {
+                    const active = isActive || (t.to === '/players' && (location.pathname === '/profile' || location.pathname === '/players'))
+                    return 'flex h-11 items-center justify-center rounded-full transition-colors ' +
+                      (active ? 'dock-active gap-1.5 px-2.5 text-[13px] font-bold min-[400px]:gap-2 min-[400px]:px-4 min-[400px]:text-sm' : 'w-11 text-fg/80 hover:bg-brand-soft')
+                  }}
                 >
-                  {({ isActive }) => (
-                    <>
-                      <Icon className="h-[22px] w-[22px] shrink-0 min-[400px]:h-6 min-[400px]:w-6" />
-                      {isActive ? <span>{t.label}</span> : <span className="sr-only">{t.label}</span>}
-                    </>
-                  )}
+                  {({ isActive }) => {
+                    const active = isActive || (t.to === '/players' && (location.pathname === '/profile' || location.pathname === '/players'))
+                    return (
+                      <>
+                        <Icon className="h-[22px] w-[22px] shrink-0 min-[400px]:h-6 min-[400px]:w-6" />
+                        {active ? <span>{t.label}</span> : <span className="sr-only">{t.label}</span>}
+                      </>
+                    )
+                  }}
                 </NavLink>
               )
             })}

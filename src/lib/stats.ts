@@ -161,3 +161,9 @@ export function seasonAverages(boxes: BoxScore[]): SeasonAverages {
     ft_pct: pct(sum('ftm'), sum('fta')),
   }
 }
+
+/** Consistent percentage formatter across goodStat (1 decimal by default, '–' when null). */
+export function formatPct(pct: number | null | undefined, decimals = 1): string {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return '–'
+  return pct.toFixed(decimals) + '%'
+}

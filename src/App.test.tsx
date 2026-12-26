@@ -33,6 +33,8 @@ describe('app shell & Phase 2 flows (local preview)', () => {
   it('saves an empty player profile locally to Dexie', async () => {
     render(<App />)
     await userEvent.click(screen.getByRole('link', { name: 'Profile' }))
+    // Bottom-nav Profile now opens the 2-screen Player Card (/players); tap Edit Profile to reach /profile
+    await userEvent.click(await screen.findByRole('link', { name: /Edit profile/i }))
     expect(await screen.findByText('Set up your player profile')).toBeInTheDocument()
     await userEvent.type(screen.getByPlaceholderText('e.g. fadeaway_g'), 'CourtKing')
     await userEvent.click(screen.getByRole('button', { name: 'Save profile' }))
