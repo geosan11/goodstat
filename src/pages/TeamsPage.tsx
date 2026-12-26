@@ -37,6 +37,7 @@ export function TeamsPage() {
   const [name, setName] = useState('')
   const [target, setTarget] = useState<Record<string, string>>({})
   const [msg, setMsg] = useState<string | null>(null)
+  const [activeTab, setActiveTab] = useState<'teams' | 'compare'>('teams')
 
   const profileById = new Map(profiles.map((p) => [p.id, p]))
   const teamById = new Map(teams.map((t) => [t.id, t]))
@@ -128,14 +129,44 @@ export function TeamsPage() {
   return (
     <section className="space-y-5">
       <div className="flex items-center justify-between gap-3">
-        <h1 className="page-title">Teams &amp; invites</h1>
+        <h1 className="type-title">Teams &amp; invites</h1>
         <StandingsShortcut />
       </div>
-      <p className="text-sm text-muted">
-        Only the team owner can add or remove members. There are no join codes: the owner invites by handle or email, and the player accepts.
-      </p>
 
-      <SeasonPlayerCompare />
+      <div className="flex gap-1 rounded-full bg-surface-2 p-1" role="tablist" aria-label="Teams sections">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'teams'}
+          data-testid="teams-tab-teams"
+          onClick={() => setActiveTab('teams')}
+          className={'min-h-11 flex-1 rounded-full px-3 text-xs font-bold transition-colors '
+            + (activeTab === 'teams' ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+        >
+          Teams
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'compare'}
+          data-testid="teams-tab-compare"
+          onClick={() => setActiveTab('compare')}
+          className={'min-h-11 flex-1 rounded-full px-3 text-xs font-bold transition-colors '
+            + (activeTab === 'compare' ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+        >
+          Compare
+        </button>
+      </div>
+
+      {activeTab === 'compare' ? (
+        <div role="tabpanel" aria-label="Compare players">
+          <SeasonPlayerCompare />
+        </div>
+      ) : (
+      <div role="tabpanel" aria-label="Your teams and invites" className="space-y-4">
+      <p className="type-meta">
+        Only the team owner can add or remove members. Invite by handle or email, and the player accepts.
+      </p>
 
       <form onSubmit={(e) => void createTeam(e)} className="card flex items-center gap-3">
         <input className="input mt-0" placeholder="New team name" value={name} onChange={(e) => setName(e.target.value)} aria-label="New team name" />
@@ -247,6 +278,8 @@ export function TeamsPage() {
         )
       })}
       {msg && <p role="status" className="text-sm">{msg}</p>}
+      </div>
+      )}
     </section>
   )
 }

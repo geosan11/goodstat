@@ -539,3 +539,179 @@ html.theme-wiping *::after {
     animation: none !important;
   }
 }
+
+/* ── Locked goodStat UI rules (Dec 26, 2026) ─────────────────────────────── */
+:root {
+  --brand-red-dark: #c62a27;
+  --chip-active-bg: rgba(230, 61, 58, 0.14);
+}
+:root[data-theme="dark"] {
+  --brand-red-dark: #c62a27;
+  --chip-active-bg: rgba(230, 61, 58, 0.20);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --brand-red-dark: #c62a27;
+    --chip-active-bg: rgba(230, 61, 58, 0.20);
+  }
+}
+
+/* Five semantic type styles (390px baseline) */
+.type-hero {
+  font-size: clamp(3rem, 13vw, 4rem);
+  font-weight: 900;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  font-variant-numeric: tabular-nums;
+}
+.type-title,
+.page-title {
+  font-size: 1.5rem;
+  font-weight: 800;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.type-section,
+.section-title {
+  font-size: 1.0625rem;
+  font-weight: 800;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+.type-body {
+  font-size: 0.9375rem;
+  font-weight: 400;
+  line-height: 1.5;
+}
+.type-meta {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* Four button levels (min 44px touch targets) */
+.btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  border-radius: 9999px;
+  background: var(--brand-fill);
+  color: #ffffff;
+  padding: 0.625rem 1.25rem;
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1.2;
+  transition: background-color 120ms ease, transform 80ms ease;
+}
+.btn-primary:hover { background: var(--brand-hover); }
+.btn-primary:disabled { opacity: 0.5; }
+
+.btn-strong {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  border-radius: 0.75rem;
+  background: var(--action);
+  color: var(--action-fg);
+  padding: 0.625rem 1.125rem;
+  font-size: 0.875rem;
+  font-weight: 800;
+  line-height: 1.2;
+  transition: background-color 120ms ease, transform 80ms ease;
+}
+.btn-strong:hover { background: var(--action-hover); }
+.btn-strong:disabled { opacity: 0.5; }
+
+.btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 44px;
+  border: 1px solid var(--line);
+  border-radius: 9999px;
+  background: var(--surface);
+  color: var(--fg);
+  padding: 0.5rem 1rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  line-height: 1.2;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.btn-secondary:hover { background: var(--surface-2); }
+
+.btn-quiet {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/* Small white text on red uses darker #C62A27 for contrast */
+.badge-red-sm {
+  background: var(--brand-red-dark);
+  color: #ffffff;
+}
+
+/* Selected filter chips: light red tint so solid red stays for Primary CTA */
+.chip-filter {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  min-height: 36px;
+  border-radius: 9999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  padding: 0.375rem 0.75rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.chip-filter:hover { color: var(--fg); background: var(--surface-2); }
+.chip-filter-active {
+  border-color: rgba(230, 61, 58, 0.38);
+  background: var(--chip-active-bg);
+  color: var(--brand);
+}
+
+/* Three card weights: hero (elevated shadow), standard (border), list row (divider only) */
+.card-hero {
+  border: 1px solid var(--card-line);
+  border-radius: 20px;
+  padding: 1rem;
+  background: var(--surface);
+  box-shadow: 0 14px 32px -6px rgba(15, 15, 20, 0.16), 0 4px 10px rgba(15, 15, 20, 0.06);
+}
+:root[data-theme="dark"] .card-hero {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.55), 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+.list-row {
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+}
+.list-row:last-child { border-bottom: 0; }
+
+/* Mandatory >= 112px bottom clearance so floating mobile nav never covers Save Profile or bottom buttons */
+.page-scroll-pad {
+  padding-bottom: max(112px, calc(112px + env(safe-area-inset-bottom)));
+}
+@media (min-width: 1024px) {
+  .page-scroll-pad {
+    padding-bottom: 3rem;
+  }
+}

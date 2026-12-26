@@ -57,6 +57,7 @@ describe('StandingsPage', () => {
     await seed()
     renderPage()
     await screen.findAllByTestId('standings-row')
+    await userEvent.click(screen.getByTestId('standings-filters-toggle'))
     const courtGroup = screen.getByRole('group', { name: 'Court' })
     expect(within(courtGroup).getAllByRole('button').map((b) => b.textContent)).toEqual(['All Courts', 'Lekki Court', 'Rowe Park'])
     expect(rowNames()).toEqual(['Ann', 'Cy']) // both 1-1, PPG 2.5 each -> name asc
@@ -70,6 +71,7 @@ describe('StandingsPage', () => {
     expect(within(rowe[0]!).getAllByRole('cell').map((c) => c.textContent)).toEqual(expect.arrayContaining(['1', '0', '1.000']))
 
     await userEvent.click(within(courtGroup).getByRole('button', { name: 'All Courts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
     await userEvent.click(screen.getByRole('button', { name: /^ast$/i }))
     expect(screen.getByRole('columnheader', { name: 'Tot' })).toBeInTheDocument()
     expect(screen.getByRole('columnheader', { name: 'Avg' })).toBeInTheDocument()

@@ -110,6 +110,7 @@ describe('Quick-Log mini court + slide-up player sheet', () => {
     await user.click(screen.getByRole('button', { name: /^Seyi, / }))
     const sheet = await screen.findByTestId('player-sheet')
     expect(screen.queryByTestId('sub-dropdown')).not.toBeInTheDocument()
+    await user.click(within(sheet).getByTestId('sheet-more-toggle'))
     await user.click(within(sheet).getByRole('button', { name: 'Substitute Seyi' }))
     const dropdown = await screen.findByTestId('sub-dropdown')
     await user.click(within(dropdown).getByRole('button', { name: /Dapo/ }))

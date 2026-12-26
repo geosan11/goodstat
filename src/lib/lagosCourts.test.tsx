@@ -138,6 +138,7 @@ describe('Pickup game court is compulsory', () => {
   it('shows "Select basketball court *" and blocks starting until a court is picked', async () => {
     const user = userEvent.setup()
     render(<AuthProvider><App /></AuthProvider>)
+    await user.click(await screen.findByTestId('start-game-toggle'))
     const field = await screen.findByTestId('court-picker-field')
     expect(field).toHaveTextContent('Select basketball court *')
     expect(screen.queryByPlaceholderText('Court (optional)')).not.toBeInTheDocument()
@@ -172,6 +173,7 @@ describe('Pickup game court is compulsory', () => {
   it('accepts a custom unlisted court, without inventing coordinates', async () => {
     const user = userEvent.setup()
     render(<AuthProvider><App /></AuthProvider>)
+    await user.click(await screen.findByTestId('start-game-toggle'))
     await user.click(await screen.findByTestId('court-picker-field'))
     await user.click(await screen.findByTestId('court-picker-add-unlisted'))
     await user.type(screen.getByLabelText('Custom court name'), 'Backyard Court')
@@ -190,6 +192,7 @@ describe('Pickup game court is compulsory', () => {
   it('does not pin a listed court that has no verified coordinates', async () => {
     const user = userEvent.setup()
     render(<AuthProvider><App /></AuthProvider>)
+    await user.click(await screen.findByTestId('start-game-toggle'))
     await user.click(await screen.findByTestId('court-picker-field'))
     const sheet = await screen.findByTestId('court-picker-sheet')
     await user.type(within(sheet).getByLabelText('Search basketball courts'), 'YMCA')

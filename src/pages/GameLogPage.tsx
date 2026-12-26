@@ -123,6 +123,8 @@ export function GameLogPage() {
   const allProfiles = useLiveQuery(() => db.profiles.toArray(), [])
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false)
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [teamStatsOpen, setTeamStatsOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
   const [correctMsg, setCorrectMsg] = useState<string | null>(null)
@@ -408,56 +410,88 @@ export function GameLogPage() {
             </button>
           )}
           {game.status === 'live' && (
-            <>
-              {clock.running ? (
-                <button
-                  type="button"
-                  onClick={() => void clockAction('pause')}
-                  className="h-8 rounded-full border border-line bg-surface px-3 text-xs font-bold"
-                  data-testid="game-pause"
-                >
-                  Pause
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void clockAction('start')}
-                  disabled={resumeBlocked}
-                  className="h-8 rounded-full border border-line bg-surface px-3 text-xs font-bold disabled:opacity-40"
-                  data-testid="game-resume"
-                >
-                  Resume
-                </button>
-              )}
+            clock.running ? (
               <button
                 type="button"
-                onClick={() => void endGame()}
-                className="btn h-8 min-h-0 !rounded-full px-3.5 py-0 text-xs font-bold"
-                data-testid="game-end"
+                onClick={() => void clockAction('pause')}
+                className="min-h-11 rounded-full border border-line bg-surface px-4 text-xs font-bold"
+                data-testid="game-pause"
               >
-                End
+                Pause
               </button>
-            </>
-          )}
-          {players.length > 0 && (
-            <button
-              type="button"
-              onClick={() => openShareCard(game.status === 'completed' ? 'recap' : 'player', players[0]?.id ?? null)}
-              data-testid="open-share-card-btn"
-              aria-label="Share Story Card"
-              className="inline-flex h-8 shrink-0 items-center rounded-full bg-brand-fill px-3 text-xs font-bold text-white shadow-sm hover:opacity-95"
-            >
-              Share Card
-            </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void clockAction('start')}
+                disabled={resumeBlocked}
+                className="min-h-11 rounded-full border border-line bg-surface px-4 text-xs font-bold disabled:opacity-40"
+                data-testid="game-resume"
+              >
+                Resume
+              </button>
+            )
           )}
           {game.status === 'completed' && (
             <button
               type="button"
               onClick={() => void startGame()}
-              className="btn h-8 min-h-0 !rounded-full px-3.5 py-0 text-xs font-bold"
+              className="btn min-h-11 !rounded-full px-4 py-0 text-xs font-bold"
             >
               Final · Resume
             </button>
+          )}
+          {(game.status === 'live' || players.length > 0) && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setMoreMenuOpen((v) => !v)}
+                aria-expanded={moreMenuOpen}
+                aria-haspopup="menu"
+                aria-label="More game actions"
+                data-testid="game-more-menu-toggle"
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-base font-black text-fg hover:bg-surface-2"
+              >
+                ⋯
+              </button>
+              {moreMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Game actions"
+                  data-testid="game-more-menu"
+                  className="absolute right-0 top-12 z-30 min-w-[11rem] overflow-hidden rounded-2xl border border-line bg-surface p-1.5 shadow-xl"
+                >
+                  {players.length > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        openShareCard(game.status === 'completed' ? 'recap' : 'player', players[0]?.id ?? null)
+                      }}
+                      data-testid="open-share-card-btn"
+                      aria-label="Share Story Card"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-bold text-fg hover:bg-surface-2"
+                    >
+                      Share Card
+                    </button>
+                  )}
+                  {game.status === 'live' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        void endGame()
+                      }}
+                      data-testid="game-end"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-bold text-danger hover:bg-surface-2"
+                    >
+                      End game
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
           )}
         </div>
         )}
@@ -738,7 +772,7 @@ export function GameLogPage() {
             <>
 
           <>
-            {/* Scoring Split: Make (+1 FT / +2 / +3) paired with Miss underneath */}
+            {/* Hero Scoring Split: prominent +1 FT / +2 / +3 Strong black buttons; smaller Miss underneath */}
             <div className="grid grid-cols-3 gap-2" data-testid="scoring-split-pad">
               {SCORE_PAIRS.map((pair) => (
                 <div key={pair.make.type} className="flex flex-col gap-1.5">
@@ -747,7 +781,7 @@ export function GameLogPage() {
                     disabled={!activePlayerId}
                     data-testid={'stat-btn-' + pair.make.type}
                     onClick={() => void handleLog(pair.make.type)}
-                    className="btn h-12 min-h-0 w-full text-base font-black tracking-tight active:scale-95"
+                    className="btn-strong h-14 w-full text-lg font-black tracking-tight active:scale-95"
                   >
                     {pair.make.label}
                   </button>
@@ -757,7 +791,7 @@ export function GameLogPage() {
                     aria-label={pair.miss.ariaLabel}
                     data-testid={'stat-btn-' + pair.miss.type}
                     onClick={() => void handleLog(pair.miss.type)}
-                    className="flex h-9 w-full items-center justify-center rounded-xl border border-line bg-surface-2 px-2 text-xs font-semibold text-muted transition hover:border-fg/40 hover:text-fg active:scale-95 disabled:opacity-40"
+                    className="flex h-8 w-full items-center justify-center rounded-lg border border-line bg-surface-2 px-1.5 text-[11px] font-semibold text-muted transition hover:border-fg/40 hover:text-fg active:scale-95 disabled:opacity-40"
                   >
                     {pair.miss.label}
                   </button>
@@ -765,8 +799,8 @@ export function GameLogPage() {
               ))}
             </div>
 
-            {/* Split Rebounds: OR (Offensive) & DF (Defensive) — both total into REB */}
-            <div className="grid grid-cols-2 gap-2" data-testid="rebound-split-pad">
+            {/* Secondary stats: Rebounds (OR / DF) & Box stats (AST, STL, BLK, FOUL, TOV) visually smaller */}
+            <div className="grid grid-cols-2 gap-1.5" data-testid="rebound-split-pad">
               {REBOUND_ACTIONS.map((a) => (
                 <button
                   key={a.type}
@@ -775,38 +809,23 @@ export function GameLogPage() {
                   aria-label={a.ariaLabel}
                   data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost flex h-11 min-h-0 flex-col items-center justify-center gap-0.5 py-1 leading-none active:scale-95 disabled:opacity-40"
+                  className="btn-ghost flex h-9 min-h-0 flex-row items-center justify-center gap-1.5 py-1 leading-none active:scale-95 disabled:opacity-40"
                 >
-                  <span className="text-sm font-black">{a.label}</span>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted">{a.sublabel}</span>
+                  <span className="text-xs font-black">{a.label}</span>
+                  <span className="text-[10px] font-semibold text-muted">{a.sublabel}</span>
                 </button>
               ))}
             </div>
 
-            {/* Other Box Stats: AST, STL, BLK, FOUL, TOV */}
-            <div className="grid grid-cols-3 gap-2">
-              {STAT_ACTIONS_TOP.map((a) => (
+            <div className="grid grid-cols-5 gap-1.5">
+              {[...STAT_ACTIONS_TOP, ...STAT_ACTIONS_BOTTOM].map((a) => (
                 <button
                   key={a.type}
                   type="button"
                   disabled={!activePlayerId}
                   data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost h-10 min-h-0 text-xs font-bold active:scale-95 disabled:opacity-40"
-                >
-                  {a.label}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              {STAT_ACTIONS_BOTTOM.map((a) => (
-                <button
-                  key={a.type}
-                  type="button"
-                  disabled={!activePlayerId}
-                  data-testid={'stat-btn-' + a.type}
-                  onClick={() => void handleLog(a.type)}
-                  className="btn-ghost h-10 min-h-0 text-xs font-bold active:scale-95 disabled:opacity-40"
+                  className="btn-ghost h-9 min-h-0 px-1 text-[11px] font-bold active:scale-95 disabled:opacity-40"
                 >
                   {a.label}
                 </button>
@@ -915,7 +934,25 @@ export function GameLogPage() {
         </div>
       )}
 
-      {/* Stats hub: Team Stats / Compare Players split bars + the Live Box Score */}
+      {/* Progressive disclosure: collapse team stats & box score while live; expanded when completed */}
+      {game.status !== 'completed' && (
+        <button
+          type="button"
+          onClick={() => setTeamStatsOpen((v) => !v)}
+          aria-expanded={teamStatsOpen}
+          aria-controls="team-stats-disclosure-panel"
+          data-testid="team-stats-toggle"
+          className="card flex min-h-11 w-full items-center justify-between gap-3 !py-2.5 text-left"
+        >
+          <span className="text-xs font-black uppercase tracking-wide text-fg">Team stats &amp; box score</span>
+          <span className="flex items-center gap-1.5 text-xs font-bold text-muted">
+            <span>{teamStatsOpen ? 'Hide' : 'Show'}</span>
+            <span aria-hidden className="text-sm font-black text-brand">{teamStatsOpen ? '▴' : '▾'}</span>
+          </span>
+        </button>
+      )}
+      {(game.status === 'completed' || teamStatsOpen) && (
+      <div id="team-stats-disclosure-panel">
       <GameStatsPanel
         game={game}
         players={players}
@@ -940,6 +977,8 @@ export function GameLogPage() {
           />
         )}
       />
+      </div>
+      )}
 
       {/* Progressive disclosure: secondary blocks grouped under one collapsed toggle */}
       <button

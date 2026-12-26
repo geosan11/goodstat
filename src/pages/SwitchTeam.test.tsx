@@ -117,6 +117,7 @@ describe('Mid-game team switch (UI)', () => {
 
     await user.click(screen.getByRole('button', { name: /^Tunde, / }))
     const sheet = await screen.findByTestId('player-sheet')
+    await user.click(within(sheet).getByTestId('sheet-more-toggle'))
     const btn = within(sheet).getByTestId('switch-team')
     expect(btn).toHaveTextContent('Switch to Black')
     await user.click(btn)

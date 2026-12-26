@@ -29,6 +29,7 @@ export function HomePage() {
     const navState = location.state as { startGame?: boolean; courtName?: string } | null
     const wantsStart = location.hash === '#start-game' || Boolean(navState?.startGame)
     if (!wantsStart) return
+    setStartFormOpen(true)
     if (navState?.courtName) {
       setCourtChoice(customCourtChoice(navState.courtName))
       setCourtMissing(false)
@@ -55,11 +56,20 @@ export function HomePage() {
   const [courtMissing, setCourtMissing] = useState(false)
   const court = courtChoice?.name ?? ''
   const [selectedTeamId, setSelectedTeamId] = useState('')
+  const [startFormOpen, setStartFormOpen] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
 
 
+  useEffect(() => {
+    const onFocusStart = () => setStartFormOpen(true)
+    window.addEventListener('goodstat:open-start-game', onFocusStart)
+    return () => window.removeEventListener('goodstat:open-start-game', onFocusStart)
+  }, [])
+
   const allowedToCreate = canCreateGame(games.length, profile)
-  const { visible } = partitionGameHistory(games, profile)
+  const { visible: rawVisible } = partitionGameHistory(games, profile)
+  // Hero rule: list live games first so the active game sits in the first view.
+  const visible = [...rawVisible].sort((a, b) => Number(b.status === 'live') - Number(a.status === 'live'))
   const teamNameById = new Map(teams.map((t) => [t.id, t.name]))
 
   async function createFromSetup(setup: GameSetupResult) {
@@ -116,6 +126,7 @@ export function HomePage() {
       })
     }
     setSetupOpen(false)
+    setStartFormOpen(false)
     setTitle('')
     setCourtChoice(null)
     setCourtMissing(false)
@@ -146,6 +157,18 @@ export function HomePage() {
       <OnboardingFlow onComplete={() => setOnboarded(true)} />
 
       {!onboarded ? null : allowedToCreate ? (
+        !startFormOpen ? (
+          <div id="start-game" className="scroll-mt-20">
+            <button
+              type="button"
+              onClick={() => setStartFormOpen(true)}
+              data-testid="start-game-toggle"
+              className="btn-primary w-full justify-center"
+            >
+              + Start a game
+            </button>
+          </div>
+        ) : (
         <form
             id="start-game"
             noValidate
@@ -158,7 +181,15 @@ export function HomePage() {
             className="card scroll-mt-20 space-y-3"
           >
           <div className="flex items-center justify-between gap-3">
-            <h2 className="section-title min-w-0">Start a game</h2>
+            <h2 className="type-section min-w-0">Start a game</h2>
+            <button
+              type="button"
+              onClick={() => setStartFormOpen(false)}
+              aria-label="Close start game form"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+            >
+              ✕
+            </button>
           </div>
           <label className="block text-xs font-semibold text-muted">
             Team (optional)
@@ -188,6 +219,7 @@ export function HomePage() {
           <button className="btn h-11 min-h-0 w-full text-sm" type="submit">Create game &amp; open Quick-Log</button>
           <p className="text-xs text-muted">Next: pick the game format, add players and assign sides</p>
         </form>
+        )
       ) : null}
 
       {visible.length === 0 ? (
@@ -199,7 +231,7 @@ export function HomePage() {
             const overline = (isLive ? (g.title ?? 'Pickup game') + ' live card' : g.status === 'completed' ? 'Final' : 'Scheduled')
             return (
             <li key={g.id} className="relative">
-              <Link to={'/games/' + g.id} className="card flex min-h-[4.5rem] items-center justify-between gap-3 transition-colors hover:bg-surface-2/40">
+              <Link to={'/games/' + g.id} className={(isLive ? 'card-hero ' : 'card ') + 'flex min-h-[4.5rem] items-center justify-between gap-3 transition-colors hover:bg-surface-2/40'}>
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="overline truncate">{overline}</span>

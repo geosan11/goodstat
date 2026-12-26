@@ -189,7 +189,7 @@ export function Layout() {
         </aside>
         )}
 
-        <main className={'min-w-0 flex-1 px-3.5 pt-3 lg:px-0 ' + (onQuickLog ? 'pb-12' : 'pb-36 lg:pb-12')}>
+        <main data-testid="app-main" className={'min-w-0 flex-1 px-3.5 pt-3 lg:px-0 page-scroll-pad' + (onQuickLog ? '' : ' pb-28 lg:pb-12')}>
           <Outlet />
         </main>
       </div>

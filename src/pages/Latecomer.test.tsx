@@ -90,6 +90,7 @@ describe('Latecomer: + Add player after the game begins', () => {
       const ben = (await db.game_players.where('game_id').equals(g.id).toArray()).find((p) => p.guest_name === 'Bench Ben')
       expect(ben?.on_court).toBe(false)
     })
+    await user.click(screen.getByTestId('game-more-menu-toggle'))
     await user.click(screen.getByTestId('game-end'))
     await screen.findByRole('button', { name: 'Final · Resume' })
     expect(screen.queryByTestId('add-latecomer')).not.toBeInTheDocument()

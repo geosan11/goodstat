@@ -220,6 +220,7 @@ describe('Read-only LIVE SPECTATOR view', () => {
     expect(badge).toHaveTextContent('LIVE SPECTATOR')
     expect(screen.getByTestId('home-score')).toBeInTheDocument()
     expect(screen.getByTestId('away-score')).toBeInTheDocument()
+    await userEvent.click(screen.getByTestId('team-stats-toggle'))
     expect(screen.getByTestId('live-box-score')).toBeInTheDocument()
     expect(screen.getByRole('tab', { name: /compare/i })).toBeInTheDocument()
 

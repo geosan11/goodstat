@@ -97,6 +97,7 @@ describe('progressive disclosure substitution UI', () => {
     expect(screen.queryByRole('button', { name: /^Dapo/ })).not.toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: /^Tunde, / }))
+    await user.click(await screen.findByTestId('sheet-more-toggle'))
     await user.click(await screen.findByRole('button', { name: 'Substitute Tunde' }))
     const dropdown = await screen.findByTestId('sub-dropdown')
     expect(within(dropdown).getByText('Sub out Tunde')).toBeInTheDocument()
@@ -127,6 +128,7 @@ describe('progressive disclosure substitution UI', () => {
       </AuthProvider>,
     )
     await user.click(await screen.findByRole('button', { name: /^Tunde, / }))
+    await user.click(await screen.findByTestId('sheet-more-toggle'))
     await user.click(await screen.findByRole('button', { name: 'Substitute Tunde' }))
     expect(await screen.findByTestId('sub-dropdown')).toBeInTheDocument()
     await user.keyboard('{Escape}')

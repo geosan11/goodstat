@@ -64,6 +64,7 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
 
     // Verify Live Box Score displays OR, DF, total REB (1+1=2), and real FG%/3P%/FT% splits (50% each)
+    await userEvent.click(screen.getByTestId('team-stats-toggle'))
     const box = screen.getByTestId('live-box-score')
     const totalRow = within(box).getByText('TOTAL').closest('tr')!
     const cells = within(totalRow).getAllByRole('cell').map((c) => c.textContent)

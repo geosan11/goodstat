@@ -12,6 +12,7 @@ import {
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
 import { CourtsDirectory } from '../components/CourtsDirectory'
+import { SheetModal } from '../components/SheetModal'
 import { BackButton } from '../components/BackButton'
 
 type Tab = 'players' | 'courts' | 'teams'
@@ -45,6 +46,7 @@ export function StandingsPage() {
   const [court, setCourt] = useState<string>(ALL_COURTS)
   const [category, setCategory] = useState<PlayerCategory>('overall')
   const [timeRange, setTimeRange] = useState<StandingsTimeRange>('all')
+  const [filtersOpen, setFiltersOpen] = useState(false)
   const [playerQuery, setPlayerQuery] = useState('')
   const [teamMode, setTeamMode] = useState<'overall' | 'form'>('overall')
 
@@ -130,48 +132,118 @@ export function StandingsPage() {
         </div>
       ) : tab === 'players' ? (
         <div className="space-y-3" role="tabpanel">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label="Court">
-              {[ALL_COURTS, ...courts].map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  aria-pressed={activeCourt === c}
-                  onClick={() => setCourt(c)}
-                  className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold transition-colors '
-                    + (activeCourt === c ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
-                >
-                  {c}
-                </button>
-              ))}
-            </div>
-            <div className="inline-flex shrink-0 rounded-full bg-surface-2 p-0.5" role="group" aria-label="Time range">
-              {TIME_RANGES.map((tr) => (
-                <button
-                  key={tr.key}
-                  type="button"
-                  aria-pressed={timeRange === tr.key}
-                  onClick={() => setTimeRange(tr.key)}
-                  className={'h-7 rounded-full px-2.5 text-[11px] font-bold transition-colors '
-                    + (timeRange === tr.key ? 'bg-[#e63d3a] text-white shadow-sm' : 'text-muted hover:text-fg')}
-                >
-                  {tr.label}
-                </button>
-              ))}
-            </div>
+          <div className="flex items-center justify-between gap-2">
+            <p className="type-meta min-w-0 truncate">
+              {activeCourt}
+              {timeRange !== 'all' ? ' · ' + (TIME_RANGES.find((t) => t.key === timeRange)?.label ?? timeRange) : ''}
+              {playerQuery.trim() ? ' · “' + playerQuery.trim() + '”' : ''}
+            </p>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen(true)}
+              aria-expanded={filtersOpen}
+              data-testid="standings-filters-toggle"
+              className={'chip-filter min-h-11 shrink-0 px-3.5 ' + (((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 ? 'chip-filter-active' : '')}
+            >
+              <span>Filters</span>
+              {((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 && (
+                <span className="badge-red-sm inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums" data-testid="standings-filters-count">
+                  {(activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)}
+                </span>
+              )}
+            </button>
           </div>
 
-          {allPlayerRows.length > 5 && (
-            <input
-              type="search"
-              value={playerQuery}
-              onChange={(e) => setPlayerQuery(e.target.value)}
-              placeholder="Filter players by name"
-              aria-label="Filter players"
-              data-testid="standings-player-search"
-              className="input min-h-10 w-full text-sm"
-            />
-          )}
+          <SheetModal
+            open={filtersOpen}
+            onClose={() => setFiltersOpen(false)}
+            ariaLabel="Standings filters"
+            testId="standings-filters-sheet"
+            containerClassName="flex items-end justify-center"
+            panelClassName="max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-b-0 border-[var(--card-line)] bg-surface px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl"
+          >
+            <div aria-hidden className="mx-auto mb-2 h-1 w-9 rounded-full bg-line" />
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="type-section">Filters</h2>
+              <div className="flex items-center gap-2">
+                {((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 && (
+                  <button
+                    type="button"
+                    data-testid="standings-filters-reset"
+                    onClick={() => { setCourt(ALL_COURTS); setTimeRange('all'); setPlayerQuery('') }}
+                    className="btn-quiet min-h-11 px-2 text-xs"
+                  >
+                    Reset
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen(false)}
+                  aria-label="Close filters"
+                  className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-sm font-black"
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <p className="type-meta mb-2">Player name</p>
+                <input
+                  type="search"
+                  value={playerQuery}
+                  onChange={(e) => setPlayerQuery(e.target.value)}
+                  placeholder="Filter players by name"
+                  aria-label="Filter players"
+                  data-testid="standings-player-search"
+                  className="input !mt-0 min-h-11 w-full text-sm"
+                />
+              </div>
+
+              <div>
+                <p className="type-meta mb-2">Time range</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Time range">
+                  {TIME_RANGES.map((tr) => (
+                    <button
+                      key={tr.key}
+                      type="button"
+                      aria-pressed={timeRange === tr.key}
+                      onClick={() => setTimeRange(tr.key)}
+                      className={'chip-filter min-h-11 ' + (timeRange === tr.key ? 'chip-filter-active' : '')}
+                    >
+                      {tr.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <p className="type-meta mb-2">Court</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="Court">
+                  {[ALL_COURTS, ...courts].map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      aria-pressed={activeCourt === c}
+                      onClick={() => setCourt(c)}
+                      className={'chip-filter min-h-11 ' + (activeCourt === c ? 'chip-filter-active' : '')}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFiltersOpen(false)}
+                className="btn-strong w-full"
+              >
+                Done
+              </button>
+            </div>
+          </SheetModal>
 
           {activeCourt !== ALL_COURTS && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="court-filter-follow">

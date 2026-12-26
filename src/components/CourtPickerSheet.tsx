@@ -135,16 +135,25 @@ export function CourtPickerSheet({
                         + (active ? 'border-brand bg-brand-soft' : 'border-line bg-surface hover:bg-surface-2')}
                     >
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold">{c.name}</span>
+                        <span className="flex items-start gap-1.5">
+                          <span className="line-clamp-2 text-sm font-bold leading-snug text-fg">{c.name}</span>
+                          {hasVerifiedPin(c) && (
+                            <span
+                              className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[10px] font-black text-brand"
+                              data-testid="court-verified-pin"
+                              title="Verified map location"
+                              aria-label="Verified map location"
+                            >
+                              ✓
+                            </span>
+                          )}
+                        </span>
                         <span className="mt-0.5 block truncate text-[11px] text-muted">{c.area} · {c.address}</span>
                       </span>
                       <span className="flex shrink-0 flex-col items-end gap-1">
-                        <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (c.indoor ? 'bg-brand-fill text-white' : 'border border-line text-muted')}>
+                        <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (c.indoor ? 'badge-red-sm' : 'border border-line text-muted')}>
                           {c.indoor ? 'Indoor' : 'Outdoor'}
                         </span>
-                        {hasVerifiedPin(c) && (
-                          <span className="text-[10px] font-semibold text-brand" data-testid="court-verified-pin" title="Verified map location">📍 Verified</span>
-                        )}
                       </span>
                       {active && <span className="shrink-0 text-sm font-black text-brand" aria-hidden>✓</span>}
                     </button>

@@ -49,7 +49,7 @@ function ListingCard({ listing, onOpen }: { listing: LocalMarketplaceListing; on
       aria-label={listing.title + ', ' + formatPriceNgn(listing.price_ngn) + (sold ? ', sold' : '')}
       className="flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[var(--card-line)] bg-surface text-left shadow-[var(--card-shadow)] transition-transform active:scale-[0.98]"
     >
-      <div className="relative aspect-square w-full overflow-hidden bg-surface-2">
+      <div className={'relative w-full overflow-hidden bg-surface-2 ' + (photo ? 'aspect-square' : 'h-24')} data-testid={photo ? 'card-photo-box' : 'card-placeholder-box'}>
         {photo
           ? <img src={photo} alt="" loading="lazy" className={'h-full w-full object-cover ' + (sold ? 'opacity-60' : '')} />
           : <CategoryPlaceholder category={listing.category} group={listing.group} />}

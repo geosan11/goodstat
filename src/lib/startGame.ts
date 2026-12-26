@@ -1,9 +1,10 @@
-/** Scroll to and focus the Start a game form on the Games page. */
+/** Focus and scroll to the "Start a game" card on the Games home page. */
 export function focusStartGame() {
-  const el = document.getElementById('start-game')
-  if (!el) return false
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  const field = el.querySelector<HTMLElement>('select, input:not([type="hidden"])')
-  field?.focus({ preventScroll: true })
-  return true
+  window.dispatchEvent(new Event('goodstat:open-start-game'))
+  window.setTimeout(() => {
+    const form = document.getElementById('start-game')
+    form?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    const input = form?.querySelector<HTMLElement>('input, button')
+    input?.focus()
+  }, 40)
 }

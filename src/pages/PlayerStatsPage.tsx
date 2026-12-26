@@ -394,6 +394,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
   const [tab, setTab] = useState<Tab>('matches')
   const [shareOpen, setShareOpen] = useState(false)
+  const [showAllPosts, setShowAllPosts] = useState(false)
   const pane: Pane = searchParams.get('pane') === 'stats' ? 'stats' : 'overview'
   const setPane = (next: Pane) => {
     if (next === pane) return
@@ -725,7 +726,17 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {playerPosts.map((p) => <PlayerPostCard key={p.id} post={p} />)}
+                  {(showAllPosts ? playerPosts : playerPosts.slice(0, 3)).map((p) => <PlayerPostCard key={p.id} post={p} />)}
+                  {playerPosts.length > 3 && !showAllPosts && (
+                    <button
+                      type="button"
+                      onClick={() => setShowAllPosts(true)}
+                      data-testid="profile-posts-view-all"
+                      className="btn-quiet w-full justify-center"
+                    >
+                      View all {playerPosts.length} posts →
+                    </button>
+                  )}
                 </div>
               )}
             </section>
@@ -746,7 +757,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               </span>
             </div>
 
-            <section className="card !p-0 overflow-hidden" data-testid="profile-full-stats-card">
+            <section className="card-hero !p-0 overflow-hidden" data-testid="profile-full-stats-card">
               <div className="px-3.5 py-2.5">
                 <TickMeter
                   label={meterIsRating ? 'Rating' : 'Win %'}

@@ -22,6 +22,7 @@ describe('2-step Game Setup modal', () => {
     const user = userEvent.setup()
     renderApp()
     // Card itself stays clean: no format or roster sections inline
+    await user.click(await screen.findByTestId('start-game-toggle'))
     await screen.findByLabelText('Game title')
     expect(screen.queryByTestId('game-format-options')).not.toBeInTheDocument()
     expect(screen.queryByTestId('manual-roster')).not.toBeInTheDocument()
@@ -83,6 +84,7 @@ describe('2-step Game Setup modal', () => {
   it('allows continuing with 0 players', async () => {
     const user = userEvent.setup()
     renderApp()
+    await user.click(await screen.findByTestId('start-game-toggle'))
     await pickCourt(user)
     await user.click(await screen.findByRole('button', { name: 'Create game & open Quick-Log' }))
     await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
@@ -95,6 +97,7 @@ describe('2-step Game Setup modal', () => {
   it('custom side names (e.g. Younger Guys / Veterans) are saved', async () => {
     const user = userEvent.setup()
     renderApp()
+    await user.click(await screen.findByTestId('start-game-toggle'))
     await pickCourt(user)
     await user.click(await screen.findByRole('button', { name: 'Create game & open Quick-Log' }))
     await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))

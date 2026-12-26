@@ -54,9 +54,9 @@ export interface StandingsTableProps {
   snapshotScope?: string
 }
 
-const pillBase = 'h-8 shrink-0 rounded-full px-3 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors'
-const pillActive = 'bg-[#e63d3a] text-white shadow-sm'
-const pillIdle = 'bg-surface-2 text-muted hover:text-fg'
+const pillBase = 'chip-filter h-9 shrink-0 px-3 text-[11px] font-bold uppercase tracking-[0.06em]'
+const pillActive = 'chip-filter-active'
+const pillIdle = ''
 
 function Pill({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
   return (

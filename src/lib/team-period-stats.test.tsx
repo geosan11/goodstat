@@ -124,6 +124,7 @@ describe('Quick-Log and Live Box Score team rollups', () => {
     expect(cell(homeRow, 'pf')).toBe('1')
     expect(cell(within(rollup).getByTestId('rollup-away'), 'pts')).toBe('3')
 
+    await user.click(screen.getByTestId('team-stats-toggle'))
     const history = screen.getByTestId('team-stats-history')
     expect(history).toHaveTextContent('Team stats by period')
     const ptsRow = history.querySelector('[data-stat-row="pts"]')!

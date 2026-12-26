@@ -195,3 +195,22 @@ export function showBrowserAlert(alert: Pick<CompetitionAlert, 'id' | 'game_id' 
     return false
   }
 }
+
+const LIVE_ALERTS_PROMPT_DISMISSED_KEY = 'goodstat-live-alerts-prompt-dismissed'
+
+export function isLiveAlertsPromptDismissed(): boolean {
+  try { return localStorage.getItem(LIVE_ALERTS_PROMPT_DISMISSED_KEY) === '1' } catch { return false }
+}
+
+export function dismissLiveAlertsPrompt() {
+  try { localStorage.setItem(LIVE_ALERTS_PROMPT_DISMISSED_KEY, '1') } catch { /* ignore */ }
+  window.dispatchEvent(new Event(PREF_EVENT))
+}
+
+/** Show the live-alerts opt-in prompt once, only after the user has followed at least one thing. */
+export function shouldShowLiveAlertsPrompt(activeFollowCount: number): boolean {
+  if (activeFollowCount <= 0) return false
+  if (isLiveAlertsPromptDismissed()) return false
+  if (browserAlertsEnabled()) return false
+  return true
+}

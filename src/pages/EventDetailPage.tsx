@@ -521,32 +521,13 @@ export function EventDetailPage() {
             </div>
           )}
 
-          {/* Logistics & Pool Snapshot */}
-          <div className="card space-y-3">
-            <h2 className="section-title">Pool &amp; Logistics Snapshot</h2>
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="rounded-xl bg-surface-2 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Collected</p>
-                <p className="mt-0.5 text-base font-extrabold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</p>
-                <p className="text-[11px] text-muted tabular-nums">{pool.paidCount} paid · {pool.pendingCount} pending</p>
-              </div>
-              <div className="rounded-xl bg-surface-2 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Prep Checklist</p>
-                <p className="mt-0.5 text-base font-extrabold text-fg tabular-nums">
-                  {pool.checklistCompletedCount}/{pool.checklistTotalCount} ready
-                </p>
-                <p className="text-[11px] text-muted tabular-nums">
-                  Budget {formatNaira(pool.checklistBudgetNgn)}
-                </p>
-              </div>
+          {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
+          {event.jersey_notes && (
+            <div className="card space-y-1.5">
+              <p className="overline">Jerseys &amp; Gear</p>
+              <p className="type-body text-fg">{event.jersey_notes}</p>
             </div>
-            {event.jersey_notes && (
-              <div className="rounded-xl border border-line bg-surface-2/50 p-3">
-                <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Jerseys &amp; Gear</p>
-                <p className="mt-1 text-xs leading-relaxed text-fg">{event.jersey_notes}</p>
-              </div>
-            )}
-          </div>
+          )}
         </div>
       )}
 

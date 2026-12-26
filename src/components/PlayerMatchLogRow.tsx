@@ -1,12 +1,10 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ratingTier, type PlayerMatchLogEntry } from '../lib/playerProfileStats'
 
-/** Rating pill colours (fixed high-contrast fills that read well on both light and dark surfaces;
- *  the app switches theme via data-theme, which Tailwind's dark: variant does not follow):
- * accent red 8.0+, emerald 7.0-7.9, amber 6.0-6.9, neutral below 6.0. */
 function ratingPillClass(rating: number | null): string {
   switch (ratingTier(rating)) {
-    case 'elite': return 'bg-[#e63d3a] text-white'
+    case 'elite': return 'badge-red-sm'
     case 'great': return 'bg-emerald-600 text-white'
     case 'good': return 'bg-amber-500 text-amber-950'
     case 'low': return 'bg-surface-2 text-fg border border-line'
@@ -22,74 +20,100 @@ function resultBadgeClass(result: 'W' | 'L' | 'T'): string {
 
 const RESULT_WORD = { W: 'Win', L: 'Loss', T: 'Tie' } as const
 
-function StatCell({ value, label }: { value: number | string; label: string }) {
-  return (
-    <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap px-0.5 tabular-nums min-[390px]:px-1">
-      <span className="text-[10px] font-black text-fg min-[390px]:text-[11px]">{value}</span>
-      <span className="text-[10px] font-bold tracking-wide text-muted">{label}</span>
-    </span>
-  )
-}
-
-/** One completed game in a player's match log (Flashscore-style, goodStat theme). */
+/** One completed game in a player's match log: points, result, and rating on row; tap for full stats. */
 export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
+  const [expanded, setExpanded] = useState(false)
   const s = match.stats
   const label = `${match.dateLabel} ${match.playerSideLabel} vs ${match.opponentSideLabel}, ${match.playerSideScore}-${match.opponentSideScore}, ${RESULT_WORD[match.result]}`
-  return (
-    <Link
-      to={`/games/${encodeURIComponent(match.gameId)}`}
-      aria-label={label}
-      data-testid="player-match-row"
-      data-result={match.result}
-      className="flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
-    >
-      {/* Left: date + stacked matchup */}
-      <div className="flex w-[5.5rem] shrink-0 flex-col items-start gap-0.5 leading-tight sm:w-[9rem] sm:flex-row sm:items-center sm:gap-2">
-        <span className="shrink-0 text-[10px] font-semibold tabular-nums text-muted sm:w-[2.4rem]">{match.dateLabel}</span>
-        <span className="flex w-full min-w-0 flex-col leading-tight sm:w-auto sm:flex-1">
-          <span className="truncate text-xs font-semibold text-fg">{match.playerSideLabel}</span>
-          <span className="truncate text-[11px] font-medium text-muted">{match.opponentSideLabel}</span>
-        </span>
-      </div>
 
-      {/* Center: stat capsule + rating */}
-      <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5">
-        <div
-          className="inline-flex max-w-full min-w-0 items-center overflow-hidden divide-x divide-line rounded-full border border-line bg-surface-2/60 px-0.5 py-0.5 min-[390px]:px-1"
-          data-testid="player-match-stats"
-        >
-          <StatCell value={s.pts} label="PTS" />
-          <StatCell value={s.reb} label="REB" />
-          <StatCell value={s.ast} label="AST" />
-          <StatCell value={match.shooting.fgPct !== null ? match.shooting.fgPct.toFixed(0) + '%' : '–'} label="FG" />
+  return (
+    <div className="list-row" data-testid="player-match-row" data-result={match.result}>
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+        className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-2/60 focus-visible:bg-surface-2/60"
+      >
+        {/* Left: date + matchup */}
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-bold text-fg">
+            {match.playerSideLabel} <span className="font-normal text-muted">vs</span> {match.opponentSideLabel}
+          </p>
+          <p className="type-meta mt-0.5 tabular-nums">
+            {match.dateLabel} · {match.playerSideScore}–{match.opponentSideScore}
+            {match.elapsedLabel ? ' · ' + match.elapsedLabel : ''}
+          </p>
         </div>
-        <span className="inline-flex items-center gap-1.5">
-          {match.elapsedLabel && (
-            <span className="text-[10px] font-semibold tabular-nums text-muted" data-testid="player-match-elapsed">{match.elapsedLabel}</span>
-          )}
+
+        {/* Right: Points, Result, Rating */}
+        <div className="flex shrink-0 items-center gap-2" data-testid="player-match-stats">
+          <span className="text-right tabular-nums">
+            <span className="text-sm font-black text-fg">{s.pts}</span>
+            <span className="ml-0.5 text-[11px] font-bold text-muted">PTS</span>
+          </span>
           <span
-            className={'inline-flex min-w-[2.2rem] items-center justify-center rounded-md px-1.5 py-[1px] text-[10px] font-black tabular-nums ' + ratingPillClass(match.rating)}
+            className={'inline-flex h-6 w-6 items-center justify-center rounded-md text-xs font-black ' + resultBadgeClass(match.result)}
+            data-testid="player-match-result"
+          >
+            {match.result}
+          </span>
+          <span
+            className={'inline-flex min-w-[2.4rem] items-center justify-center rounded-md px-1.5 py-0.5 text-xs font-black tabular-nums ' + ratingPillClass(match.rating)}
             data-testid="player-match-rating"
             title={match.rating === null ? 'No stats logged for this player in this game' : 'Game rating (from efficiency)'}
           >
             {match.rating === null ? '–' : match.rating.toFixed(1)}
           </span>
-        </span>
-      </div>
+        </div>
+      </button>
 
-      {/* Right: stacked score + result badge */}
-      <div className="flex shrink-0 items-center gap-1.5">
-        <span className="flex flex-col items-end leading-tight tabular-nums">
-          <span className="text-xs font-black text-fg">{match.playerSideScore}</span>
-          <span className="text-[11px] font-medium text-muted">{match.opponentSideScore}</span>
-        </span>
-        <span
-          className={'inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-black ' + resultBadgeClass(match.result)}
-          data-testid="player-match-result"
-        >
-          {match.result}
-        </span>
-      </div>
-    </Link>
+      {expanded && (
+        <div className="border-t border-line/70 bg-surface-2/40 px-3.5 py-2.5 text-xs" data-testid="player-match-expanded">
+          <dl className="grid grid-cols-4 gap-2 text-center tabular-nums">
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">FG</dt>
+              <dd className="font-extrabold text-fg">{match.shooting.fgm}/{match.shooting.fga}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">3PT</dt>
+              <dd className="font-extrabold text-fg">{match.shooting.tpm}/{match.shooting.tpa}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">FT</dt>
+              <dd className="font-extrabold text-fg">{match.shooting.ftm}/{match.shooting.fta}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">REB</dt>
+              <dd className="font-extrabold text-fg">{s.reb}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">AST</dt>
+              <dd className="font-extrabold text-fg">{s.ast}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">STL</dt>
+              <dd className="font-extrabold text-fg">{s.stl}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">BLK</dt>
+              <dd className="font-extrabold text-fg">{s.blk}</dd>
+            </div>
+            <div>
+              <dt className="text-[10px] font-bold uppercase text-muted">TOV</dt>
+              <dd className="font-extrabold text-fg">{s.tov}</dd>
+            </div>
+          </dl>
+          <div className="mt-2.5 flex justify-end">
+            <Link
+              to={`/games/${encodeURIComponent(match.gameId)}`}
+              className="btn-quiet min-h-9 px-1 text-xs"
+            >
+              Open game →
+            </Link>
+          </div>
+        </div>
+      )}
+    </div>
   )
 }

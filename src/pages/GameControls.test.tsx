@@ -19,6 +19,7 @@ async function createFromForm(title: string) {
       <App />
     </AuthProvider>,
   )
+  await user.click(await screen.findByTestId('start-game-toggle'))
   await user.type(await screen.findByLabelText('Game title'), title)
   await pickCourt(user)
   await user.click(screen.getByRole('button', { name: 'Create game & open Quick-Log' }))
@@ -63,10 +64,10 @@ describe('Explicit Start → Pause/Resume + End game controls', () => {
 
     // Start: clock runs, Start becomes End, Pause appears beside it
     await user.click(screen.getByTestId('game-start'))
-    await screen.findByTestId('game-end')
+    await screen.findByTestId('game-more-menu-toggle')
     expect(controls().queryByTestId('game-start')).not.toBeInTheDocument()
     expect(controls().getByRole('button', { name: 'Pause' })).toBeInTheDocument()
-    expect(controls().getByRole('button', { name: 'End' })).toBeInTheDocument()
+    expect(controls().getByTestId('game-more-menu-toggle')).toBeInTheDocument()
     await waitFor(async () => {
       const [g] = await db.games.toArray()
       expect(g.status).toBe('live')
@@ -79,7 +80,7 @@ describe('Explicit Start → Pause/Resume + End game controls', () => {
     await user.click(screen.getByTestId('game-pause'))
     await screen.findByTestId('game-resume')
     expect(controls().queryByRole('button', { name: 'Pause' })).not.toBeInTheDocument()
-    expect(controls().getByRole('button', { name: 'End' })).toBeInTheDocument()
+    expect(controls().getByTestId('game-more-menu-toggle')).toBeInTheDocument()
     await waitFor(async () => expect((await db.games.toArray())[0].clock_running).toBe(false))
     let [g] = await db.games.toArray()
     expect(g.status).toBe('live')
@@ -95,6 +96,7 @@ describe('Explicit Start → Pause/Resume + End game controls', () => {
     expect(g.period_elapsed_seconds![0]).toBeGreaterThanOrEqual(pausedAt)
 
     // End while running finalizes
+    await user.click(screen.getByTestId('game-more-menu-toggle'))
     await user.click(screen.getByTestId('game-end'))
     expect(await screen.findByRole('button', { name: 'Final · Resume' })).toBeInTheDocument()
     await waitFor(async () => expect((await db.games.toArray())[0].status).toBe('completed'))
@@ -109,6 +111,7 @@ describe('Explicit Start → Pause/Resume + End game controls', () => {
     await user.click(screen.getByTestId('game-start'))
     await user.click(await screen.findByTestId('game-pause'))
     await screen.findByTestId('game-resume')
+    await user.click(screen.getByTestId('game-more-menu-toggle'))
     await user.click(screen.getByTestId('game-end'))
     expect(await screen.findByRole('button', { name: 'Final · Resume' })).toBeInTheDocument()
     await waitFor(async () => expect((await db.games.toArray())[0].status).toBe('completed'))

@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { syncPlayerAchievements } from '../lib/achievements'
 import { ALL_COURTS, computeCourtPlayerStandings, listCourts } from '../lib/standings'
 import { evaluateSelfAscension } from '../lib/leaderboardRanks'
-import { enqueueCelebration } from '../lib/celebrations'
+import { enqueueCelebrationBatch, type CelebrationInput } from '../lib/celebrations'
 
 /**
  * Observes local Dexie completed games for the active player and automatically
@@ -54,6 +54,7 @@ export function CelebrationWatcher() {
       }
     }
 
+    const batch: CelebrationInput[] = []
     const ascensions = evaluateSelfAscension(selfKey, boards)
     for (const asc of ascensions) {
       const headline = asc.isFirst
@@ -61,7 +62,7 @@ export function CelebrationWatcher() {
         : asc.isTopThree
           ? 'You entered the Top 3!'
           : 'You moved up the board!'
-      enqueueCelebration({
+      batch.push({
         kind: 'rank_up',
         title: headline,
         subtitle: asc.boardLabel,
@@ -84,7 +85,7 @@ export function CelebrationWatcher() {
     })
 
     for (const ach of sync.newlyUnlocked) {
-      enqueueCelebration({
+      batch.push({
         kind: 'achievement',
         achievementId: ach.id,
         tier: ach.tier,
@@ -94,6 +95,10 @@ export function CelebrationWatcher() {
         actionTo: '/players?pane=stats#achievements',
         actionLabel: 'View Badges',
       })
+    }
+
+    if (batch.length > 0) {
+      enqueueCelebrationBatch(batch)
     }
   }, [uid, games, players, events, profiles])
 

@@ -80,6 +80,8 @@ export function FeedPage() {
   }, [video?.previewUrl])
 
   const visible = posts.filter((p) => !p.deleted_at)
+  const liveGame = games.find((g) => g.status === 'live') ?? null
+  const newestRunAlert = !liveGame ? (visible.find((p) => p.category === 'run_alert') ?? null) : null
   const profileById = new Map(profiles.map((p) => [p.id, p]))
   const gameById = new Map(games.map((g) => [g.id, g]))
   const ownName = profile?.display_name?.trim() || (profile?.handle ? '@' + profile.handle : null)
@@ -153,16 +155,47 @@ export function FeedPage() {
       <StoriesStrip />
       <LiveNowStrip />
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
-          <h1 className="page-title">Feed</h1>
-          <Link to="/" className="link-quiet inline-flex min-h-9 shrink-0 items-center whitespace-nowrap px-1 text-xs">Games</Link>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <EventsShortcut />
-          <StandingsShortcut />
+          <h1 className="type-title">Feed</h1>
+          <div className="flex items-center gap-2">
+            <EventsShortcut />
+            <StandingsShortcut />
+          </div>
         </div>
       </div>
+
+      {liveGame ? (
+        <Link
+          to={'/games/' + liveGame.id}
+          data-testid="feed-hero-live"
+          className="card-hero flex items-center justify-between gap-4 transition-transform active:scale-[0.99]"
+        >
+          <div className="min-w-0">
+            <span className="badge-red-sm inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide">
+              <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> Live now
+            </span>
+            <p className="type-section mt-1.5 truncate text-fg">{liveGame.title || 'Pickup game'}</p>
+            <p className="type-meta mt-0.5 truncate">{liveGame.court_name || 'Court'}</p>
+          </div>
+          <div className="shrink-0 text-right">
+            <p className="text-3xl font-black leading-none tracking-tight tabular-nums text-fg">
+              {liveGame.home_score} <span className="text-muted">–</span> {liveGame.away_score}
+            </p>
+            <p className="type-meta mt-1">Tap to open</p>
+          </div>
+        </Link>
+      ) : newestRunAlert ? (
+        <article data-testid="feed-hero-run-alert" className="card-hero space-y-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="badge-red-sm inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wide">
+              Run alert
+            </span>
+            <span className="type-meta">{timeAgo(newestRunAlert.created_at)}{newestRunAlert.court_name ? ' · ' + newestRunAlert.court_name : ''}</span>
+          </div>
+          <p className="type-section text-fg">{newestRunAlert.body}</p>
+        </article>
+      ) : null}
 
       <FeedCourtPulse />
 
@@ -218,8 +251,7 @@ export function FeedPage() {
               role="radio"
               aria-checked={category === c.value}
               onClick={() => setCategory(c.value)}
-              className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold ' +
-                (category === c.value ? 'border-brand bg-brand-fill text-white' : 'border-line bg-surface-2 text-fg')}
+              className={'chip-filter min-h-11 shrink-0 ' + (category === c.value ? 'chip-filter-active' : '')}
             >
               {c.label}
             </button>
@@ -289,8 +321,6 @@ export function FeedPage() {
         {err && <p role="alert" className="text-xs text-danger">{err}</p>}
       </form>
 
-      <LiveAlertsOptIn />
-
       {visible.length === 0 ? (
         <div className="card space-y-2 text-center" data-testid="feed-empty">
           <p className="overline">Nothing here yet</p>
@@ -301,7 +331,7 @@ export function FeedPage() {
         </div>
       ) : (
         <ul className="space-y-4" aria-label="Posts">
-          {visible.map((p) => {
+          {visible.map((p, idx) => {
             const author = profileById.get(p.author_id)
             const name = p.author_id === uid
               ? (ownName ?? 'You')
@@ -313,7 +343,8 @@ export function FeedPage() {
             const gAway = linked ? linked.away_score : p.game_away_score
             const gStatus = linked ? linked.status : p.game_status
             return (
-              <li key={p.id} className="card space-y-3" data-testid="feed-post">
+              <div key={p.id} className="space-y-4">
+              <li className="card space-y-3" data-testid="feed-post">
                 <div className="flex items-center gap-3">
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-surface-2 text-xs font-black">
                     {author?.avatar_url
@@ -367,6 +398,12 @@ export function FeedPage() {
                   </div>
                 )}
               </li>
+              {idx === 0 && (
+                <li className="list-none">
+                  <LiveAlertsOptIn mode="prompt" />
+                </li>
+              )}
+              </div>
             )
           })}
         </ul>
