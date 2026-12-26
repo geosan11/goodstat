@@ -55,12 +55,12 @@ export function PendingEventInvitesBanner({ invites, eventsById, responderUserId
     >
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-brand" aria-hidden />
+          <span className="inline-flex h-2 w-2 shrink-0 rounded-full bg-brand-fill" aria-hidden />
           <h2 className="text-sm font-extrabold tracking-tight text-fg truncate">
             {compact ? "You're invited to co-organize" : 'Pending Invites (' + invites.length + ')'}
           </h2>
         </div>
-        <span className="shrink-0 rounded-full bg-[#6e0d25] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+        <span className="shrink-0 rounded-full bg-[#e63d3a] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
           Action needed
         </span>
       </div>
@@ -133,7 +133,7 @@ export function PendingEventInvitesBanner({ invites, eventsById, responderUserId
                     type="button"
                     disabled={isBusy}
                     onClick={() => accept(inv)}
-                    className="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl bg-[#6e0d25] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#57091d] disabled:opacity-50"
+                    className="inline-flex min-h-10 flex-1 items-center justify-center rounded-xl bg-[#e63d3a] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#cf312e] disabled:opacity-50"
                   >
                     Accept Invite
                   </button>

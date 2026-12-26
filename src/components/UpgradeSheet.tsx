@@ -81,7 +81,7 @@ export function UpgradeSheet({ open, onClose, initialTab = 'hooper_pro' }: Upgra
       containerClassName="flex items-end justify-center sm:items-center sm:p-4"
       panelClassName="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
     >
-      <div className="h-1.5 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]" />
+      <div className="h-1.5 w-full bg-[#e63d3a]" />
       <div className="space-y-3.5 p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:p-5">
         {/* Header */}
         <div className="flex items-start justify-between gap-2">
@@ -201,7 +201,7 @@ export function UpgradeSheet({ open, onClose, initialTab = 'hooper_pro' }: Upgra
               'rounded-xl border px-3 py-2 text-xs font-semibold ' +
               (notConfigured
                 ? 'border-line bg-surface-2 text-fg'
-                : 'border-live/40 bg-live/10 text-live')
+                : 'border-danger/40 bg-danger/10 text-danger')
             }
           >
             {error}

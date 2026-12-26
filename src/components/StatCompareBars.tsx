@@ -50,7 +50,7 @@ function EntityBadge({ e, side }: { e: CompareEntity; side: 'left' | 'right' }) 
     <div className={'flex min-w-0 flex-1 items-center gap-2.5 ' + (side === 'right' ? 'flex-row-reverse text-right' : '')} data-testid={'compare-' + side + '-entity'}>
       <span
         className={'flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden text-sm font-black ' + round + ' ' +
-          (side === 'right' ? 'bg-[#6e0d25] text-white' : 'bg-fg text-bg')}
+          (side === 'right' ? 'bg-[#e63d3a] text-white' : 'bg-fg text-bg')}
         aria-hidden="true"
       >
         {e.avatarUrl ? <img src={e.avatarUrl} alt="" data-testid="player-avatar-img" className="h-full w-full object-cover" /> : initials(e.name)}
@@ -121,7 +121,7 @@ export function PeriodPills({ periods, active, onChange, label = 'Show stats for
   )
 }
 
-/** Flashscore-style split-bar comparison in goodStat's burgundy + monochrome theme. */
+/** Flashscore-style split-bar comparison in goodStat's near-black + accent red theme. */
 export function StatCompareBars({ left, right, sections, periods, activePeriod, onPeriodChange, footer }: {
   left: CompareEntity
   right: CompareEntity

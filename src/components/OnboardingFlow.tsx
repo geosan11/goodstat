@@ -138,7 +138,7 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
             options={[{ value: '', label: 'Position (optional)' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
           />
           <HeightInputs valueCm={heightCm} onChange={setHeightCm} idPrefix="onboarding-height" />
-          {err && <p role="alert" className="text-xs text-live">{err}</p>}
+          {err && <p role="alert" className="text-xs text-danger">{err}</p>}
           <button type="submit" className="btn min-h-11 w-full text-sm" disabled={saving}>
             {saving ? 'Saving…' : 'Save & continue'}
           </button>

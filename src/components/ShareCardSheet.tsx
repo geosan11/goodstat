@@ -303,10 +303,10 @@ export function ShareCardSheet({
               data-testid="share-theme-burgundy"
               className={
                 'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
-                (theme === 'burgundy' ? 'bg-[#6e0d25] text-white' : 'text-muted hover:text-fg')
+                (theme === 'burgundy' ? 'bg-[#e63d3a] text-white' : 'text-muted hover:text-fg')
               }
             >
-              Burgundy
+              Red
             </button>
           </div>
         </div>

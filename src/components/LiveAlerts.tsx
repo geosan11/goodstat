@@ -33,7 +33,7 @@ export function LiveAlertBanner() {
       role="status"
       aria-live="polite"
       data-testid="live-alert-banner"
-      className="mx-3 mt-2 flex items-center gap-2 rounded-full border border-[#6e0d25] bg-[#6e0d25] py-1 pl-3.5 pr-1 text-white shadow-md"
+      className="mx-3 mt-2 flex items-center gap-2 rounded-full border border-[#e63d3a] bg-[#e63d3a] py-1 pl-3.5 pr-1 text-white shadow-md"
     >
       <span className="relative flex h-2 w-2 shrink-0" aria-hidden>
         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-white opacity-70" />
@@ -45,7 +45,7 @@ export function LiveAlertBanner() {
       <Link
         to={'/games/' + banner.game_id}
         data-testid="live-alert-watch"
-        className="inline-flex min-h-8 shrink-0 items-center rounded-full bg-white px-3 text-[11px] font-black text-[#6e0d25]"
+        className="inline-flex min-h-8 shrink-0 items-center rounded-full bg-white px-3 text-[11px] font-black text-[#b3261e]"
       >
         Watch Live
       </Link>
@@ -72,9 +72,9 @@ export function LiveNowStrip() {
         <Link
           key={a.id}
           to={'/games/' + a.game_id}
-          className="flex min-h-12 items-center gap-2.5 rounded-2xl border border-[#6e0d25]/60 bg-[#6e0d25]/10 px-3.5 py-2 transition-colors hover:bg-[#6e0d25]/15"
+          className="flex min-h-12 items-center gap-2.5 rounded-2xl border border-[#e63d3a]/60 bg-[#e63d3a]/10 px-3.5 py-2 transition-colors hover:bg-[#e63d3a]/15"
         >
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#6e0d25] px-2 py-0.5 text-[10px] font-black tracking-wide text-white">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#e63d3a] px-2 py-0.5 text-[10px] font-black tracking-wide text-white">
             <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> LIVE NOW
           </span>
           <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-fg">{alertHeadline(a)}</span>

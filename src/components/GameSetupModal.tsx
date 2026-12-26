@@ -333,7 +333,7 @@ export function GameSetupModal({
                   <button type="button" className="btn-ghost min-h-11 shrink-0 px-4 text-sm font-black" onClick={() => { addName(newName); setNewName('') }}>+ Add</button>
                 </div>
               </div>
-              {err && <p role="alert" className="text-xs text-live">{err}</p>}
+              {err && <p role="alert" className="text-xs text-danger">{err}</p>}
             </>
           ) : (
             <>
@@ -362,7 +362,7 @@ export function GameSetupModal({
               <div className="flex items-center justify-center gap-2 text-xs font-black" data-testid="side-counts">
                 <span className="rounded-full border border-fg bg-fg px-3 py-1 text-bg">{homeName} ({homeCount})</span>
                 <span className="text-muted">·</span>
-                <span className="rounded-full px-3 py-1 text-white" style={{ background: '#6E0D25' }}>{awayName} ({awayCount})</span>
+                <span className="rounded-full px-3 py-1 text-white" style={{ background: '#E63D3A' }}>{awayName} ({awayCount})</span>
               </div>
 
               {included.length === 0 ? (
@@ -392,7 +392,7 @@ export function GameSetupModal({
                         <button type="button" aria-pressed={p.side === 'away'}
                           onClick={() => setPlayers((prev) => prev.map((x) => (x.key === p.key ? { ...x, side: 'away' } : x)))}
                           className={'min-h-10 max-w-[6rem] truncate px-3 text-xs font-black ' + (p.side === 'away' ? 'text-white' : 'text-muted')}
-                          style={p.side === 'away' ? { background: '#6E0D25' } : undefined}>
+                          style={p.side === 'away' ? { background: '#E63D3A' } : undefined}>
                           {awayName}
                         </button>
                       </div>

@@ -177,13 +177,13 @@ export function ProfilePage() {
       <div className="card !p-0 overflow-hidden" data-testid="profile-identity-card">
         <div
           aria-hidden
-          className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
+          className="h-1 w-full bg-[#e63d3a]"
         />
         <div className="flex items-center gap-3 p-3.5">
           {avatar ? (
             <img src={avatar} alt="" className="h-12 w-12 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
           ) : (
-            <span aria-hidden className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-base font-black text-white shadow-sm">
+            <span aria-hidden className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#e63d3a] text-base font-black text-white shadow-sm">
               {profileInitials(displayName || handle || 'You')}
             </span>
           )}
@@ -195,7 +195,7 @@ export function ProfilePage() {
                   data-testid="profile-playstyle-tag"
                   className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
                 >
-                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand-fill" />
                   {showcase.playstyle.label}
                 </span>
               )}

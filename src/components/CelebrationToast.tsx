@@ -50,10 +50,10 @@ export function CelebrationToast() {
         onBlur={() => setPaused(false)}
         className="celebration-enter pointer-events-auto fixed inset-x-3 bottom-24 z-50 mx-auto max-w-md lg:inset-x-auto lg:top-20 lg:right-6 lg:bottom-auto lg:w-96"
       >
-        <div className="overflow-hidden rounded-2xl border border-[#6e0d25]/35 bg-surface shadow-2xl dark:border-[#f06586]/40">
-          <div className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-emerald-500 to-[#6e0d25]" aria-hidden />
+        <div className="overflow-hidden rounded-2xl border border-[#e63d3a]/40 bg-surface shadow-2xl">
+          <div className="h-1 w-full bg-gradient-to-r from-[#e63d3a] via-emerald-500 to-[#e63d3a]" aria-hidden />
           <div className="flex items-start gap-3 p-3.5">
-            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#6e0d25] text-white shadow-sm">
+            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#e63d3a] text-white shadow-sm">
               {current.isFirst ? (
                 <AchievementIcon name="crown" className="h-5 w-5" />
               ) : (

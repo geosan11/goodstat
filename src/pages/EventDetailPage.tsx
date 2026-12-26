@@ -374,7 +374,7 @@ export function EventDetailPage() {
                 </span>
                 <span className={
                   'rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ' +
-                  (ownReg.payment_status === 'paid' ? 'bg-white text-[#6e0d25]' : 'bg-white/20 text-white')
+                  (ownReg.payment_status === 'paid' ? 'bg-white text-[#b3261e]' : 'bg-white/20 text-white')
                 }>
                   {ownReg.payment_status === 'paid' ? 'Paid ✓' : 'Pending Payment'}
                 </span>
@@ -503,7 +503,7 @@ export function EventDetailPage() {
                 </div>
               </div>
 
-              {regErr && <p className="text-xs font-semibold text-live">{regErr}</p>}
+              {regErr && <p className="text-xs font-semibold text-danger">{regErr}</p>}
 
               <button type="submit" disabled={regBusy} className="btn min-h-12 w-full text-sm">
                 {regBusy
@@ -660,7 +660,7 @@ export function EventDetailPage() {
                         <button
                           type="button"
                           onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded' })}
-                          className="text-[11px] font-semibold text-muted hover:text-live"
+                          className="text-[11px] font-semibold text-muted hover:text-danger"
                         >
                           Mark refunded
                         </button>
@@ -697,7 +697,7 @@ export function EventDetailPage() {
               </div>
               <div className="rounded-xl bg-surface-2 p-2.5">
                 <p className="text-[10px] font-bold uppercase text-muted">Net Pool</p>
-                <p className={'mt-0.5 text-xs font-extrabold tabular-nums ' + (pool.netPoolNgn >= 0 ? 'text-ok' : 'text-live')}>
+                <p className={'mt-0.5 text-xs font-extrabold tabular-nums ' + (pool.netPoolNgn >= 0 ? 'text-ok' : 'text-danger')}>
                   {formatNaira(pool.netPoolNgn)}
                 </p>
                 <p className="text-[10px] text-muted">after prep</p>
@@ -775,7 +775,7 @@ export function EventDetailPage() {
                       onChange={(e) => setInvPayout(e.target.value)}
                     />
                   </label>
-                  {invErr && <p className="text-xs font-semibold text-live">{invErr}</p>}
+                  {invErr && <p className="text-xs font-semibold text-danger">{invErr}</p>}
                   <button type="submit" disabled={invBusy} className="btn min-h-11 w-full text-xs">
                     {invBusy ? 'Sending Invite…' : 'Send Co-Organizer Invite'}
                   </button>
@@ -805,7 +805,7 @@ export function EventDetailPage() {
                             (org.invite_status === 'accepted'
                               ? 'bg-ok/15 text-ok'
                               : org.invite_status === 'declined'
-                                ? 'bg-live/15 text-live'
+                                ? 'bg-danger/15 text-danger'
                                 : 'bg-warn/15 text-warn')
                           }>
                             {org.invite_status}
@@ -867,7 +867,7 @@ export function EventDetailPage() {
                         <button
                           type="button"
                           onClick={() => removeEventOrganizerLocal(org.id)}
-                          className="min-h-9 rounded-xl px-2.5 text-[11px] font-semibold text-muted hover:text-live"
+                          className="min-h-9 rounded-xl px-2.5 text-[11px] font-semibold text-muted hover:text-danger"
                         >
                           Remove
                         </button>

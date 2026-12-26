@@ -211,13 +211,13 @@ export function MarketplaceDetailSheet({
                   <button type="button" className="btn-ghost min-h-10 px-3 py-2 text-xs font-bold" disabled={busy} onClick={() => onEdit(listing)}>Edit</button>
                 </div>
                 {!confirmDelete ? (
-                  <button type="button" className="min-h-10 w-full rounded-xl border border-line px-3 text-xs font-bold text-live" onClick={() => setConfirmDelete(true)}>Delete listing</button>
+                  <button type="button" className="min-h-10 w-full rounded-xl border border-line px-3 text-xs font-bold text-danger" onClick={() => setConfirmDelete(true)}>Delete listing</button>
                 ) : (
                   <div className="rounded-xl border border-line bg-surface-2 p-3" data-testid="detail-delete-confirm">
                     <p className="text-xs font-semibold">Delete this listing? This cannot be undone.</p>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <button type="button" className="btn-ghost min-h-10 px-3 py-2 text-xs" onClick={() => setConfirmDelete(false)}>Keep</button>
-                      <button type="button" className="min-h-10 rounded-xl bg-live px-3 text-xs font-black text-white" disabled={busy} onClick={() => void remove()}>Delete</button>
+                      <button type="button" className="min-h-10 rounded-xl bg-danger px-3 text-xs font-black text-white" disabled={busy} onClick={() => void remove()}>Delete</button>
                     </div>
                   </div>
                 )}

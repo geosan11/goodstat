@@ -504,10 +504,10 @@ export function tierStyle(tier: AchievementTier, unlocked: boolean): {
   switch (tier) {
     case 'burgundy':
       return {
-        iconBg: 'bg-[#6e0d25] text-white shadow-sm',
-        pillBg: 'bg-[#6e0d25] text-white',
-        border: 'border-[#6e0d25]/40 dark:border-[#f06586]/45',
-        bar: 'bg-[#6e0d25] dark:bg-[#f06586]',
+        iconBg: 'bg-[#e63d3a] text-white shadow-sm',
+        pillBg: 'bg-[#e63d3a] text-white',
+        border: 'border-[#e63d3a]/45',
+        bar: 'bg-[#e63d3a]',
       }
     case 'gold':
       return {

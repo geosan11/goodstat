@@ -51,7 +51,7 @@ function TrendBadge({ trend, prefix = '', suffix = '', testId }: { trend: StatTr
       data-direction={trend.direction}
       title={`Last 5 vs career: ${sign}${trend.delta.toFixed(1)}${suffix}`}
       className={'inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums '
-        + (up ? 'text-ok' : 'text-live')}
+        + (up ? 'text-ok' : 'text-danger')}
     >
       {prefix && <span>{prefix}</span>}
       <span aria-hidden>{up ? '▲' : '▼'}</span>
@@ -230,7 +230,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
 
 const METER_TICKS = 16
 
-/** Compact vertical-tick meter, filled in burgundy from real data. */
+/** Compact vertical-tick meter, filled in the brand accent from real data. */
 function TickMeter({ label, value, fraction, neutral }: { label: string; value: string; fraction: number; neutral: boolean }) {
   const filled = neutral ? 0 : Math.round(Math.max(0, Math.min(1, fraction)) * METER_TICKS)
   return (
@@ -373,7 +373,7 @@ export interface PlayerStatsPageProps {
 }
 
 /**
- * Player Showcase & Match Log page in goodStat's burgundy / monochrome theme.
+ * Player Showcase & Match Log page in goodStat's editorial stone / near-black theme with the #E63D3A accent.
  * Everything is computed client-side from real local Dexie rows.
  */
 export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
@@ -595,8 +595,8 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
           </button>
         </div>
         <div className="flex items-center gap-1.5" aria-hidden data-testid="profile-pane-dots">
-          <span className={'h-1.5 rounded-full transition-all ' + (overviewActive ? 'w-4 bg-brand' : 'w-1.5 bg-line')} />
-          <span className={'h-1.5 rounded-full transition-all ' + (!overviewActive ? 'w-4 bg-brand' : 'w-1.5 bg-line')} />
+          <span className={'h-1.5 rounded-full transition-all ' + (overviewActive ? 'w-4 bg-brand-fill' : 'w-1.5 bg-line')} />
+          <span className={'h-1.5 rounded-full transition-all ' + (!overviewActive ? 'w-4 bg-brand-fill' : 'w-1.5 bg-line')} />
         </div>
       </div>
 
@@ -624,7 +624,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
               <div
                 aria-hidden
-                className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
+                className="h-1 w-full bg-[#e63d3a]"
               />
               <div className="bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] px-3.5 pt-3 pb-3">
                 <div className="flex items-center gap-3">
@@ -634,7 +634,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                     <span
                       aria-hidden
                       data-testid="player-avatar-fallback"
-                      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-lg font-black text-white shadow-sm"
+                      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#e63d3a] text-lg font-black text-white shadow-sm"
                     >
                       {initials(h.displayName)}
                     </span>
@@ -647,7 +647,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                         title={showcase.playstyle.detail}
                         className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
                       >
-                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand-fill" />
                         {showcase.playstyle.label}
                       </span>
                       {isVerifiedHooper && (
@@ -665,7 +665,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                         {subtitle && <span>{subtitle}</span>}
                         {h.currentTeamName && (
                           <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-fg/80">
-                            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+                            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand-fill" />
                             <span className="truncate">{h.currentTeamName}</span>
                           </span>
                         )}
@@ -792,7 +792,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                       + (active ? 'text-brand' : 'text-muted hover:text-fg')}
                   >
                     {t.label}
-                    {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[2.5px] rounded-full bg-brand" />}
+                    {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[2.5px] rounded-full bg-brand-fill" />}
                   </button>
                 )
               })}

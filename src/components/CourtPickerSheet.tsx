@@ -230,7 +230,7 @@ export function CourtPickerField({
         data-testid={testId}
         data-selected={value ? 'true' : 'false'}
         className={'flex min-h-11 w-full items-center justify-between gap-3 rounded-xl border bg-surface px-3.5 py-2 text-left transition-colors '
-          + (invalid ? 'border-red-500' : value ? 'border-brand' : 'border-line')}
+          + (invalid ? 'border-danger' : value ? 'border-brand' : 'border-line')}
       >
         <span className="min-w-0 flex-1">
           {value ? (

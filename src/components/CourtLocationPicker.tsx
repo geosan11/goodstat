@@ -54,7 +54,7 @@ export function emptyCompetitionDraft(initialCourtName = ''): CompetitionLocatio
 
 const smallPill = (active: boolean) =>
   'min-h-9 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors ' +
-  (active ? 'border-[#6E0D25] bg-[#6E0D25] text-white' : 'border-line bg-surface text-fg')
+  (active ? 'border-[#E63D3A] bg-[#E63D3A] text-white' : 'border-line bg-surface text-fg')
 
 export function CourtLocationPicker({
   value,
@@ -109,7 +109,7 @@ export function CourtLocationPicker({
       <label className="flex cursor-pointer items-start gap-2.5">
         <input
           type="checkbox"
-          className="mt-0.5 h-4 w-4 accent-[#6E0D25]"
+          className="mt-0.5 h-4 w-4 accent-[#E63D3A]"
           checked={value.is_competition}
           onChange={(e) => onChange({ ...value, is_competition: e.target.checked })}
           aria-label="Competition (compulsory location sharing)"
@@ -237,7 +237,7 @@ export function CourtLocationPicker({
                       setResults([])
                       setGpsMsg(null)
                     }}
-                    className="w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[11px] hover:border-[#6E0D25]"
+                    className="w-full rounded-lg border border-line bg-bg px-2.5 py-1.5 text-left text-[11px] hover:border-[#E63D3A]"
                   >
                     <span className="block truncate font-bold text-fg">{r.name}</span>
                     <span className="block truncate text-muted">{r.address}</span>

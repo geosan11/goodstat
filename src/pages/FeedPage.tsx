@@ -286,7 +286,7 @@ export function FeedPage() {
         <p className="text-xs text-muted">Saved on this device first, then synced in batches</p>
           </>
         )}
-        {err && <p role="alert" className="text-xs text-live">{err}</p>}
+        {err && <p role="alert" className="text-xs text-danger">{err}</p>}
       </form>
 
       <LiveAlertsOptIn />
@@ -356,7 +356,7 @@ export function FeedPage() {
                     {confirmDelete === p.id ? (
                       <span className="flex items-center gap-2">
                         <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(null)}>Cancel</button>
-                        <button type="button" className="btn-ghost min-h-9 px-2.5 text-xs text-live" onClick={() => void remove(p.id)}>Delete post</button>
+                        <button type="button" className="btn-ghost min-h-9 px-2.5 text-xs text-danger" onClick={() => void remove(p.id)}>Delete post</button>
                       </span>
                     ) : (
                       <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(p.id)}

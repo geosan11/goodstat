@@ -71,7 +71,7 @@ export function AddLatecomerSheet({
 
   const sideBtn = (s: Side, label: string) => {
     const active = side === s
-    const style = active && s === 'away' ? { background: '#6E0D25', borderColor: '#6E0D25', color: '#fff' } : undefined
+    const style = active && s === 'away' ? { background: '#E63D3A', borderColor: '#E63D3A', color: '#fff' } : undefined
     return (
       <button type="button" aria-pressed={active} onClick={() => { setSide(s); setOnCourtChoice(null) }} style={style}
         className={'min-h-11 truncate rounded-xl border px-3 py-2 text-sm font-bold ' + (active ? (s === 'home' ? 'border-fg bg-fg text-bg' : '') : 'border-line bg-surface')}>

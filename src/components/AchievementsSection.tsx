@@ -58,7 +58,7 @@ export function AchievementsSummaryCard({
 
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2" aria-hidden>
         <div
-          className="h-full rounded-full bg-[#6e0d25] transition-all duration-300 dark:bg-[#f06586]"
+          className="h-full rounded-full bg-[#e63d3a] transition-all duration-300"
           style={{ width: pct + '%' }}
         />
       </div>
@@ -141,7 +141,7 @@ export function AchievementsGridSection({
               aria-pressed={status === s}
               onClick={() => setStatus(s)}
               className={'h-7 rounded-full px-2.5 text-[11px] font-bold capitalize transition-colors '
-                + (status === s ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
+                + (status === s ? 'bg-[#e63d3a] text-white shadow-sm' : 'text-muted hover:text-fg')}
             >
               {s}
             </button>

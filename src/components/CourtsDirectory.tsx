@@ -174,7 +174,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
             aria-pressed={quickFilter === f.key}
             onClick={() => setQuickFilter(f.key)}
             className={'h-8 rounded-full px-3 text-[11px] font-bold transition-colors '
-              + (quickFilter === f.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'bg-surface-2 text-muted hover:text-fg')}
+              + (quickFilter === f.key ? 'bg-[#e63d3a] text-white shadow-sm' : 'bg-surface-2 text-muted hover:text-fg')}
           >
             {f.label}
           </button>
@@ -222,7 +222,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                     <div className="flex flex-wrap items-center gap-1.5">
                       <p className="line-clamp-2 text-sm font-extrabold leading-snug text-fg hover:underline">{c.name}</p>
                       {act && act.liveGames > 0 && (
-                        <span className="inline-flex items-center gap-1 rounded-full bg-live px-1.5 py-px text-[9px] font-black uppercase tracking-[0.06em] text-white">
+                        <span className="inline-flex items-center gap-1 rounded-full bg-brand-fill px-1.5 py-px text-[9px] font-black uppercase tracking-[0.06em] text-white">
                           Live
                         </span>
                       )}
@@ -252,7 +252,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                       data-testid="court-king-badge"
                       className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-brand/25 bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-fg hover:underline"
                     >
-                      <span className="text-[#6e0d25] dark:text-[#f06586]" aria-hidden>
+                      <span className="text-brand" aria-hidden>
                         <AchievementIcon name="crown" className="h-3.5 w-3.5" />
                       </span>
                       <span className="truncate">
@@ -350,7 +350,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                         onClick={() => setSelected(null)}
                         className="flex min-w-0 items-center gap-2 hover:underline"
                       >
-                        <span className={'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-[10px] font-black ' + (idx === 0 ? 'bg-[#6e0d25] text-white' : 'bg-surface-2 text-fg')}>
+                        <span className={'inline-flex h-5 min-w-5 items-center justify-center rounded-md px-1 text-[10px] font-black ' + (idx === 0 ? 'bg-[#e63d3a] text-white' : 'bg-surface-2 text-fg')}>
                           #{idx + 1}
                         </span>
                         <PlayerAvatar name={p.name} avatarUrl={p.avatarUrl} size="sm" className="!h-7 !w-7" />

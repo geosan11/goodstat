@@ -240,7 +240,7 @@ export function EventsPage() {
             </div>
           )}
 
-          {err && <p className="text-xs font-semibold text-live">{err}</p>}
+          {err && <p className="text-xs font-semibold text-danger">{err}</p>}
 
           <button type="submit" disabled={creating} className="btn h-11 min-h-0 w-full text-sm">
             {creating ? 'Creating…' : 'Create Event & Open Registration'}

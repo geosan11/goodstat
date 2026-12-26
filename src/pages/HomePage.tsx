@@ -180,7 +180,7 @@ export function HomePage() {
               onChange={(c) => { setCourtChoice(c); setCourtMissing(false) }}
             />
             {courtMissing && !courtChoice && (
-              <p role="alert" className="mt-1.5 text-xs font-semibold text-red-500" data-testid="court-required-hint">
+              <p role="alert" className="mt-1.5 text-xs font-semibold text-danger" data-testid="court-required-hint">
                 Select the basketball court before starting the game.
               </p>
             )}

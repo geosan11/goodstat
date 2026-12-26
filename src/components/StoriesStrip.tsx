@@ -75,7 +75,7 @@ export function StoriesStrip() {
                 : cardSet ? initials(profile?.display_name || profile?.handle || '') : <span className="text-2xl" aria-hidden>🏀</span>}
             </Circle>
             {!cardSet && (
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-bg bg-brand text-white" aria-hidden>
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full border-2 border-bg bg-brand-fill text-white" aria-hidden>
                 <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round"><path d="M12 5v14M5 12h14" /></svg>
               </span>
             )}

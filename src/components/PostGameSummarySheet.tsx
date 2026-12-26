@@ -40,7 +40,7 @@ export function PostGameSummarySheet({
       containerClassName="flex items-end justify-center sm:items-center sm:p-4"
       panelClassName="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
     >
-      <div className="h-1.5 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]" />
+      <div className="h-1.5 w-full bg-[#e63d3a]" />
       <div className="space-y-3.5 bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5">
         <div className="flex items-start justify-between gap-2">
           <div>
@@ -67,7 +67,7 @@ export function PostGameSummarySheet({
               data-testid="postgame-playstyle-tag"
               className="inline-flex items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2.5 py-0.5 text-[10px] font-extrabold text-brand"
             >
-              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand-fill" />
               {highlights.playstyle.label}
             </span>
           </div>

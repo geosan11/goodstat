@@ -115,7 +115,7 @@ export function MarketplacePostModal({
     }
   }
 
-  const err = (k: string) => errors[k] ? <p className="mt-1 text-[11px] font-semibold text-live" role="alert">{errors[k]}</p> : null
+  const err = (k: string) => errors[k] ? <p className="mt-1 text-[11px] font-semibold text-danger" role="alert">{errors[k]}</p> : null
   const label = 'block text-[11px] font-bold text-muted'
   const field = 'input !mt-1 !min-h-10 !rounded-xl !px-3 !py-2 !text-sm'
 
@@ -272,7 +272,7 @@ export function MarketplacePostModal({
             )}
           </div>
 
-          {errors.form && <p className="text-sm font-semibold text-live" role="alert">{errors.form}</p>}
+          {errors.form && <p className="text-sm font-semibold text-danger" role="alert">{errors.form}</p>}
 
           <div className="flex gap-2.5 pt-1">
             <button type="button" className="btn-ghost min-h-11 shrink-0 px-4 py-2 text-sm font-bold" onClick={onClose}>Cancel</button>

@@ -33,7 +33,7 @@ export function EventsShortcut({ className = '' }: { className?: string }) {
       </svg>
       Events
       {pendingCount > 0 && (
-        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#6e0d25] px-1 text-[10px] font-extrabold text-white">
+        <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-[#e63d3a] px-1 text-[10px] font-extrabold text-white">
           {pendingCount}
         </span>
       )}

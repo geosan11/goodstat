@@ -5,7 +5,7 @@ import { syncNow, SYNC_STATE_KEY } from '../lib/sync'
 import { isSupabaseConfigured } from '../lib/supabase'
 import { formatSyncStatus } from '../lib/syncStatus'
 
-const TONE_CLASS = { muted: 'bg-muted', warn: 'bg-warn', ok: 'bg-ok', live: 'bg-live' }
+const TONE_CLASS = { muted: 'bg-muted', warn: 'bg-warn', ok: 'bg-ok', live: 'bg-danger' }
 
 export function SyncStatus({ signedIn }: { signedIn: boolean }) {
   const pending = useLiveQuery(() => db.sync_queue.count(), [], 0)

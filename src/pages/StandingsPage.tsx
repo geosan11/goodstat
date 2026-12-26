@@ -153,7 +153,7 @@ export function StandingsPage() {
                   aria-pressed={timeRange === tr.key}
                   onClick={() => setTimeRange(tr.key)}
                   className={'h-7 rounded-full px-2.5 text-[11px] font-bold transition-colors '
-                    + (timeRange === tr.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
+                    + (timeRange === tr.key ? 'bg-[#e63d3a] text-white shadow-sm' : 'text-muted hover:text-fg')}
                 >
                   {tr.label}
                 </button>

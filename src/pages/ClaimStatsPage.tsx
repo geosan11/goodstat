@@ -139,14 +139,14 @@ export function ClaimStatsPage() {
     <section className="mx-auto max-w-lg space-y-4" data-testid="claim-stats-page">
       {/* Verified Receipt Hero Card */}
       <div className="card overflow-hidden !p-0">
-        <div className="flex items-center justify-between gap-2 bg-[#6e0d25] px-5 py-3 text-white">
+        <div className="flex items-center justify-between gap-2 bg-[#131313] px-5 py-3 text-white">
           <span className="text-[11px] font-black uppercase tracking-widest">
             Verified Stat Receipt
           </span>
           {s.is_mvp && (
             <span
               data-testid="claim-mvp-badge"
-              className="rounded-full bg-white px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#6e0d25]"
+              className="rounded-full bg-[#e63d3a] px-2.5 py-0.5 text-[10px] font-black uppercase tracking-wide text-[#131313]"
             >
               GAME MVP
             </span>
@@ -337,7 +337,7 @@ export function ClaimStatsPage() {
           </div>
 
           {errorMsg && (
-            <p role="alert" className="rounded-xl border border-live/30 bg-live/10 px-3 py-2 text-xs font-semibold text-live">
+            <p role="alert" className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-xs font-semibold text-danger">
               {errorMsg}
             </p>
           )}

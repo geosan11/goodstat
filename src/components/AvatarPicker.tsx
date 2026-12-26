@@ -55,7 +55,7 @@ export function AvatarPicker({
           onChange={(e) => void handleFile(e.target.files?.[0])} />
         <input ref={cameraRef} type="file" accept="image/*" capture="user" className="hidden" aria-label="Take profile photo"
           onChange={(e) => void handleFile(e.target.files?.[0])} />
-        {err && <p role="alert" className="w-full text-xs text-live">{err}</p>}
+        {err && <p role="alert" className="w-full text-xs text-danger">{err}</p>}
       </div>
     </div>
   )

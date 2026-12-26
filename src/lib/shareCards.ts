@@ -83,6 +83,8 @@ interface Palette {
   accent: string
   accentSoft: string
   accentText: string
+  /** Accent-toned text drawn directly on the card background (outside the dark cards). */
+  accentOnBg: string
   fg: string
   muted: string
   watermark: string
@@ -95,42 +97,46 @@ interface Palette {
 
 function getPalette(theme: ShareCardTheme): Palette {
   if (theme === 'burgundy') {
+    // "Red" share theme: punchy #E63D3A accent canvas with near-black #131313 cards.
     return {
-      bgTop: '#6E0D25',
-      bgBottom: '#350512',
-      cardBg: 'rgba(18, 5, 10, 0.44)',
-      cardBgStrong: 'rgba(12, 4, 8, 0.66)',
-      cardBorder: 'rgba(255, 255, 255, 0.18)',
-      accent: '#FF85A1',
-      accentSoft: 'rgba(255, 255, 255, 0.12)',
-      accentText: '#FFD6E0',
-      fg: '#FFFFFF',
-      muted: 'rgba(255, 236, 240, 0.72)',
-      watermark: 'rgba(255, 255, 255, 0.08)',
-      badgeBg: '#FFFFFF',
-      badgeFg: '#6E0D25',
+      bgTop: '#E63D3A',
+      bgBottom: '#B3261E',
+      cardBg: 'rgba(19, 19, 19, 0.82)',
+      cardBgStrong: 'rgba(19, 19, 19, 0.92)',
+      cardBorder: 'rgba(255, 255, 255, 0.16)',
+      accent: '#E63D3A',
+      accentSoft: 'rgba(230, 61, 58, 0.28)',
+      accentText: '#F26A67',
+      accentOnBg: '#131313',
+      fg: '#F2F2F2',
+      muted: '#DAD9D4',
+      watermark: 'rgba(255, 255, 255, 0.10)',
+      badgeBg: '#F2F2F2',
+      badgeFg: '#131313',
       winBg: 'rgba(16, 185, 129, 0.22)',
       winFg: '#A7F3D0',
-      topBar: '#FFFFFF',
+      topBar: '#131313',
     }
   }
+  // "Dark" share theme: #131313 base, #1C1C1B / #262624 cards, #3A3936 borders, #E63D3A accent.
   return {
-    bgTop: '#0C0C0F',
-    bgBottom: '#141118',
-    cardBg: '#16161C',
-    cardBgStrong: '#1C1B23',
-    cardBorder: 'rgba(255, 255, 255, 0.11)',
-    accent: '#F06586',
-    accentSoft: 'rgba(240, 101, 134, 0.16)',
-    accentText: '#F06586',
-    fg: '#F7F7FA',
-    muted: '#A1A1B0',
-    watermark: 'rgba(240, 101, 134, 0.07)',
-    badgeBg: '#6E0D25',
+    bgTop: '#131313',
+    bgBottom: '#1C1C1B',
+    cardBg: '#1C1C1B',
+    cardBgStrong: '#262624',
+    cardBorder: '#3A3936',
+    accent: '#E63D3A',
+    accentSoft: 'rgba(230, 61, 58, 0.20)',
+    accentText: '#F26A67',
+    accentOnBg: '#F26A67',
+    fg: '#F2F2F2',
+    muted: '#9D9C98',
+    watermark: 'rgba(230, 61, 58, 0.08)',
+    badgeBg: '#E63D3A',
     badgeFg: '#FFFFFF',
     winBg: 'rgba(16, 185, 129, 0.16)',
     winFg: '#6EE7B7',
-    topBar: '#6E0D25',
+    topBar: '#E63D3A',
   }
 }
 
@@ -437,7 +443,7 @@ function drawFooter(ctx: CanvasRenderingContext2D, p: Palette, claimCta?: string
   if (claimCta) {
     const fitted = fitText(ctx, claimCta, SHARE_CARD_WIDTH - 176, 25, 19, 700)
     ctx.font = `700 ${fitted.size}px ${FONT_STACK}`
-    ctx.fillStyle = p.accentText
+    ctx.fillStyle = p.accentOnBg
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
     ctx.fillText(fitted.text, SHARE_CARD_WIDTH / 2, y + 2)
@@ -481,7 +487,7 @@ export function renderPlayerShareCard(
   ctx.textBaseline = 'alphabetic'
   const courtFit = fitText(ctx, input.courtName.toUpperCase(), SHARE_CARD_WIDTH - 176, 26, 18, 800)
   ctx.font = `800 ${courtFit.size}px ${FONT_STACK}`
-  ctx.fillStyle = p.accentText
+  ctx.fillStyle = p.accentOnBg
   ctx.fillText(courtFit.text, 88, metaY)
 
   ctx.font = `600 24px ${FONT_STACK}`
@@ -507,7 +513,7 @@ export function renderPlayerShareCard(
   const avY = idY + idH / 2
   ctx.beginPath()
   ctx.arc(avX + 54, avY, 58, 0, Math.PI * 2)
-  ctx.fillStyle = '#6E0D25'
+  ctx.fillStyle = '#E63D3A'
   ctx.fill()
   ctx.strokeStyle = 'rgba(255,255,255,0.28)'
   ctx.lineWidth = 4
@@ -703,7 +709,7 @@ export function renderGameRecapShareCard(
   ctx.textBaseline = 'alphabetic'
   const courtFit = fitText(ctx, input.courtName.toUpperCase(), innerW, 30, 20, 900)
   ctx.font = `900 ${courtFit.size}px ${FONT_STACK}`
-  ctx.fillStyle = p.accentText
+  ctx.fillStyle = p.accentOnBg
   ctx.fillText(courtFit.text, SHARE_CARD_WIDTH / 2, metaY)
 
   const subtitle = [input.gameTitle, formatShareDate(input.gameDate)].filter(Boolean).join('  ·  ')

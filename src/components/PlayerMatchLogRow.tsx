@@ -3,10 +3,10 @@ import { ratingTier, type PlayerMatchLogEntry } from '../lib/playerProfileStats'
 
 /** Rating pill colours (fixed high-contrast fills that read well on both light and dark surfaces;
  *  the app switches theme via data-theme, which Tailwind's dark: variant does not follow):
- * burgundy 8.0+, emerald 7.0-7.9, amber 6.0-6.9, neutral below 6.0. */
+ * accent red 8.0+, emerald 7.0-7.9, amber 6.0-6.9, neutral below 6.0. */
 function ratingPillClass(rating: number | null): string {
   switch (ratingTier(rating)) {
-    case 'elite': return 'bg-[#6e0d25] text-white'
+    case 'elite': return 'bg-[#e63d3a] text-white'
     case 'great': return 'bg-emerald-600 text-white'
     case 'good': return 'bg-amber-500 text-amber-950'
     case 'low': return 'bg-surface-2 text-fg border border-line'
@@ -16,7 +16,7 @@ function ratingPillClass(rating: number | null): string {
 
 function resultBadgeClass(result: 'W' | 'L' | 'T'): string {
   if (result === 'W') return 'bg-emerald-600 text-white'
-  if (result === 'L') return 'bg-rose-600 text-white'
+  if (result === 'L') return 'bg-[#991b1b] text-white'
   return 'bg-slate-500 text-white'
 }
 

@@ -55,7 +55,7 @@ export interface StandingsTableProps {
 }
 
 const pillBase = 'h-8 shrink-0 rounded-full px-3 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors'
-const pillActive = 'bg-[#6e0d25] text-white shadow-sm'
+const pillActive = 'bg-[#e63d3a] text-white shadow-sm'
 const pillIdle = 'bg-surface-2 text-muted hover:text-fg'
 
 function Pill({ active, label, onClick }: { active: boolean; label: string; onClick: () => void }) {
@@ -69,7 +69,7 @@ function Pill({ active, label, onClick }: { active: boolean; label: string; onCl
 function RankBadge({ rank }: { rank: number }) {
   const tone =
     rank === 1
-      ? 'bg-[#6e0d25] text-white ring-1 ring-amber-400/60 shadow-xs'
+      ? 'bg-[#e63d3a] text-white ring-1 ring-amber-400/60 shadow-xs'
       : rank === 2
         ? 'bg-slate-500/20 text-slate-800 dark:bg-slate-300/20 dark:text-slate-100'
         : rank === 3
@@ -103,7 +103,7 @@ function RankDeltaPill({ delta }: { delta: RankDelta | undefined }) {
       <span
         data-testid="rank-delta-down"
         aria-label={'Moved down ' + Math.abs(delta.delta) + (Math.abs(delta.delta) === 1 ? ' place' : ' places')}
-        className="inline-flex items-center gap-0.5 rounded-full bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-rose-700 dark:text-rose-300"
+        className="inline-flex items-center gap-0.5 rounded-full border border-danger/35 bg-danger/10 px-1.5 py-0.5 text-[10px] font-black tabular-nums text-danger"
       >
         ▼ {delta.delta}
       </span>
@@ -138,7 +138,7 @@ function FormPills({ form }: { form: FormResult[] }) {
         <span
           key={i}
           className={'inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-black text-white '
-            + (r === 'W' ? 'bg-ok' : 'bg-live')}
+            + (r === 'W' ? 'bg-ok' : 'bg-danger')}
         >
           {r}
         </span>
@@ -158,7 +158,7 @@ function TopThreePodium({ rows, cat, highlightId }: { rows: StandingsRow[]; cat:
   // Display order: #2 (left), #1 (center, elevated), #3 (right)
   const slots = [
     { row: rows[1]!, rank: 2, height: 'pt-3', badge: 'bg-slate-500/20 text-slate-800 dark:bg-slate-300/20 dark:text-slate-100' },
-    { row: rows[0]!, rank: 1, height: 'pt-0', badge: 'bg-[#6e0d25] text-white' },
+    { row: rows[0]!, rank: 1, height: 'pt-0', badge: 'bg-[#e63d3a] text-white' },
     { row: rows[2]!, rank: 3, height: 'pt-4', badge: 'bg-amber-600/20 text-amber-900 dark:bg-amber-400/20 dark:text-amber-200' },
   ]
   return (
@@ -174,17 +174,17 @@ function TopThreePodium({ rows, cat, highlightId }: { rows: StandingsRow[]; cat:
             <div
               className={'flex w-full flex-col items-center rounded-xl border px-2 py-2.5 transition-colors '
                 + (rank === 1
-                  ? 'border-[#6e0d25]/40 bg-brand-soft/60 dark:border-[#f06586]/45'
+                  ? 'border-[#e63d3a]/45 bg-brand-soft/60'
                   : isMe
                     ? 'border-brand/40 bg-brand-soft/35'
                     : 'border-line bg-surface-2/50 group-hover:bg-surface-2')}
             >
               {rank === 1 && (
-                <span className="mb-1 text-[#6e0d25] dark:text-[#f06586]" aria-hidden>
+                <span className="mb-1 text-brand" aria-hidden>
                   <AchievementIcon name="crown" className="h-3.5 w-3.5" />
                 </span>
               )}
-              <PlayerAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" className={rank === 1 ? '!h-10 !w-10 ring-2 ring-[#6e0d25]/50' : '!h-8 !w-8'} />
+              <PlayerAvatar name={row.name} avatarUrl={row.avatarUrl} size="sm" className={rank === 1 ? '!h-10 !w-10 ring-2 ring-[#e63d3a]/60' : '!h-8 !w-8'} />
               <span className={'mt-1.5 inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-black tabular-nums ' + badge}>
                 #{rank}
               </span>
@@ -329,7 +329,7 @@ export function StandingsTable({
           data-testid="standings-your-rank"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-[#6e0d25] px-1.5 text-xs font-black tabular-nums text-white">
+            <span className="inline-flex h-6 min-w-6 items-center justify-center rounded-md bg-[#e63d3a] px-1.5 text-xs font-black tabular-nums text-white">
               #{myIndex + 1}
             </span>
             <span className="min-w-0 truncate text-xs font-extrabold text-fg">Your Rank</span>
@@ -404,7 +404,7 @@ export function StandingsTable({
                     <span className="min-w-0 flex items-center gap-1.5">
                       <span className="truncate text-sm font-bold text-fg">{row.name}</span>
                       {isMe && (
-                        <span className="shrink-0 rounded-full bg-[#6e0d25] px-1.5 py-px text-[9px] font-extrabold uppercase tracking-[0.06em] text-white" data-testid="standings-you-badge">
+                        <span className="shrink-0 rounded-full bg-[#e63d3a] px-1.5 py-px text-[9px] font-extrabold uppercase tracking-[0.06em] text-white" data-testid="standings-you-badge">
                           You
                         </span>
                       )}

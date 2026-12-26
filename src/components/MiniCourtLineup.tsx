@@ -217,14 +217,14 @@ function CourtNode({ player, pos, pts, selected, onSelect, avatarUrl }: {
         <span
           aria-hidden
           data-testid="court-pts"
-          className={'absolute -bottom-1 -right-2 min-w-[1.25rem] rounded-full px-1 text-center text-[10px] font-black leading-[1.25rem] tabular-nums ring-2 ring-[var(--surface)] ' + (pts > 0 ? 'bg-brand text-white' : 'bg-surface-2 text-muted')}
+          className={'absolute -bottom-1 -right-2 min-w-[1.25rem] rounded-full px-1 text-center text-[10px] font-black leading-[1.25rem] tabular-nums ring-2 ring-[var(--surface)] ' + (pts > 0 ? 'bg-brand-fill text-white' : 'bg-surface-2 text-muted')}
         >
           {pts}
         </span>
       </span>
       <span
         aria-hidden
-        className={'mt-0.5 block max-w-[4.5rem] truncate rounded-md px-1.5 py-px text-[10px] font-black leading-4 ' + (selected ? 'bg-brand text-white' : 'bg-fg text-bg')}
+        className={'mt-0.5 block max-w-[4.5rem] truncate rounded-md px-1.5 py-px text-[10px] font-black leading-4 ' + (selected ? 'bg-brand-fill text-white' : 'bg-fg text-bg')}
       >
         {shortLabel(name, player.jersey_number)}
       </span>
@@ -304,7 +304,7 @@ export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, ho
             return (
               <button key={p.id} type="button" onClick={() => onSelectPlayer(p.id)} aria-pressed={selected} data-testid="court-player"
                 aria-label={(p.guest_name ?? 'Player') + ', ' + (boxes.get(p.id)?.pts ?? 0) + ' pts'}
-                className={'inline-flex min-h-11 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-xs font-black ' + (selected ? 'border-brand bg-brand text-white' : 'border-line bg-surface')}>
+                className={'inline-flex min-h-11 items-center gap-2 rounded-full border py-1 pl-1 pr-3.5 text-xs font-black ' + (selected ? 'border-brand bg-brand-fill text-white' : 'border-line bg-surface')}>
                 <PlayerAvatar name={p.guest_name} avatarUrl={avatars.forPlayer(p)} size="sm" />
                 <span>{side === 'home' ? homeLabel : awayLabel} · {shortLabel(p.guest_name, p.jersey_number)} · {boxes.get(p.id)?.pts ?? 0}</span>
               </button>
