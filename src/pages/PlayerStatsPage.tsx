@@ -29,6 +29,7 @@ const fmt1 = (n: number) => n.toFixed(1)
 const record = (w: number, l: number, t: number) => `${w}-${l}` + (t > 0 ? `-${t}` : '')
 /** Flashscore-style win percentage, e.g. 66.7%. */
 const pctLabel = (p: number) => (p * 100).toFixed(1) + '%'
+const shootPctLabel = (p: number | null) => (p === null ? '–' : p.toFixed(1) + '%')
 
 /** Horizontal spreadsheet-style stat grid: muted header row on top, bold values underneath. */
 function StatGrid({ cols }: { cols: { label: string; value: string | number; hint?: string; title?: string }[] }) {
@@ -69,7 +70,7 @@ function StatGroup({ title, children, testId }: { title: string; children: React
 }
 
 function CareerTab({ data }: { data: PlayerProfileStats }) {
-  const { totals: t, averages: a, highs: h } = data.career
+  const { totals: t, averages: a, highs: h, shooting: sh } = data.career
   const c = data.career
   return (
     <div className="space-y-4" role="tabpanel" aria-label="Career" data-testid="player-career">
@@ -79,23 +80,26 @@ function CareerTab({ data }: { data: PlayerProfileStats }) {
           { label: 'PTS', value: t.pts, hint: 'total' },
           { label: 'High', value: h.pts, hint: 'PTS', title: 'Career high PTS' },
         ]} />
-        <div className="mt-3">
+        <div className="mt-3" data-testid="career-shooting-splits">
           <StatGrid cols={[
-            { label: '2PT', value: t.twoPt, hint: fmt1(a.twoPt) + '/g' },
-            { label: '3PT', value: t.threePt, hint: fmt1(a.threePt) + '/g' },
-            { label: 'FT', value: t.ft, hint: fmt1(a.ft) + '/g · high ' + h.ft, title: 'Free throws · ' + fmt1(a.ft) + ' per game · career high ' + h.ft },
+            { label: 'FG%', value: shootPctLabel(sh.fgPct), hint: `${sh.fgm}/${sh.fga}`, title: `Field goals: ${sh.fgm} made of ${sh.fga} attempted` },
+            { label: '2P%', value: shootPctLabel(sh.fg2Pct), hint: `${sh.fg2m}/${sh.fg2a}`, title: `2-point shots: ${sh.fg2m} made of ${sh.fg2a} attempted` },
+            { label: '3P%', value: shootPctLabel(sh.tpPct), hint: `${sh.tpm}/${sh.tpa}`, title: `3-point shots: ${sh.tpm} made of ${sh.tpa} attempted` },
+            { label: 'FT%', value: shootPctLabel(sh.ftPct), hint: `${sh.ftm}/${sh.fta}`, title: `Free throws: ${sh.ftm} made of ${sh.fta} attempted · career high ${h.ft}` },
           ]} />
         </div>
       </StatGroup>
       <StatGroup title="Playmaking & Defense" testId="career-playmaking">
         <StatGrid cols={[
           { label: 'APG', value: fmt1(a.ast) },
-          { label: 'RPG', value: fmt1(a.reb) },
+          { label: 'RPG', value: fmt1(a.reb), hint: `${t.reb} reb` },
           { label: 'STL', value: t.stl, hint: fmt1(a.stl) + '/g' },
           { label: 'BLK', value: t.blk, hint: fmt1(a.blk) + '/g' },
         ]} />
-        <div className="mt-3">
+        <div className="mt-3" data-testid="career-rebound-splits">
           <StatGrid cols={[
+            { label: 'OR/G', value: fmt1(c.orpg), hint: `${c.orebTotal} OR`, title: 'Offensive rebounds per game' },
+            { label: 'DF/G', value: fmt1(c.drpg), hint: `${c.drebTotal} DF`, title: 'Defensive rebounds per game' },
             { label: 'High AST', value: h.ast, title: 'Career high AST' },
             { label: 'High REB', value: h.reb, title: 'Career high REB' },
           ]} />

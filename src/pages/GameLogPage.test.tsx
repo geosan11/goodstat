@@ -12,7 +12,7 @@ beforeEach(async () => {
 })
 
 describe('Quick-Log Court Interface & Live Box Score', () => {
-  it('logs +1/+2/+3, REB, AST, STL, BLK, FOUL, TOV to Dexie with UUIDs and supports instant Undo', async () => {
+  it('logs +1/+2/+3 makes & misses, split OR/DF rebounds, AST, STL, BLK, FOUL, TOV to Dexie and supports instant Undo', async () => {
     const game = await createGameLocal({ created_by: 'u1', title: 'Court 1 Run', court_name: 'Lekki' })
 
     render(
@@ -40,15 +40,21 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     await userEvent.click(screen.getByRole('button', { name: /^George/ }))
     expect(await screen.findByTestId('player-sheet')).toBeInTheDocument()
 
-    // Tap every Quick-Log court action
-    for (const label of ['+1 FT', '+2', '+3', 'REB', 'AST', 'STL', 'BLK', 'FOUL', 'TOV']) {
+    // Tap every Quick-Log court action including Make/Miss splits and OR/DF rebound splits
+    for (const label of [
+      '+1 FT', 'Free throw miss',
+      '+2', '2-point miss',
+      '+3', '3-point miss',
+      'Offensive rebound', 'Defensive rebound',
+      'AST', 'STL', 'BLK', 'FOUL', 'TOV',
+    ]) {
       await userEvent.click(screen.getByRole('button', { name: label }))
     }
 
-    // Verify Dexie events have client UUIDs and scoreboard shows 6 points (1+2+3)
+    // Verify Dexie events have client UUIDs and scoreboard shows 6 points (1+2+3; misses add 0)
     await waitFor(async () => {
       const events = await db.game_events.where('game_id').equals(game.id).toArray()
-      expect(events).toHaveLength(9)
+      expect(events).toHaveLength(13)
     })
     const events = await db.game_events.where('game_id').equals(game.id).toArray()
     for (const e of events) {
@@ -57,13 +63,22 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     }
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
 
-    // Verify Live Box Score totals row reflects all 9 taps
+    // Verify Live Box Score displays OR, DF, total REB (1+1=2), and real FG%/3P%/FT% splits (50% each)
     const box = screen.getByTestId('live-box-score')
     const totalRow = within(box).getByText('TOTAL').closest('tr')!
-    expect(totalRow).toHaveTextContent('TOTAL6111111111')
+    const cells = within(totalRow).getAllByRole('cell').map((c) => c.textContent)
+    // Columns: Player, PTS, FG, FG%, 3PT, 3P%, FT, FT%, OR, DF, REB, AST, STL, BLK, PF, TOV
+    expect(cells.slice(0, 16)).toEqual([
+      'TOTAL', '6', '2/4', '50%', '1/2', '50%', '1/2', '50%', '1', '1', '2', '1', '1', '1', '1', '1',
+    ])
 
-    // Tap Undo (reverts TOV), then tap +3 and Undo (+3)
+    // Tap Undo (reverts TOV), then tap 2-point miss and Undo (2PT Miss), then tap +3 and Undo (+3)
     await userEvent.click(await screen.findByRole('button', { name: /^Undo \(TOV/ }))
+    await userEvent.click(screen.getByRole('button', { name: '2-point miss' }))
+    await waitFor(() => expect(screen.getByTestId('last-tap')).toHaveTextContent('✓ Logged 2PT Miss · George'))
+    expect(screen.getByTestId('home-score')).toHaveTextContent('6')
+    await userEvent.click(await screen.findByRole('button', { name: /^Undo \(2PT Miss/ }))
+
     await userEvent.click(screen.getByRole('button', { name: '+3' }))
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('9'))
 
@@ -71,6 +86,6 @@ describe('Quick-Log Court Interface & Live Box Score', () => {
     await waitFor(() => expect(screen.getByTestId('home-score')).toHaveTextContent('6'))
 
     const voided = (await db.game_events.where('game_id').equals(game.id).toArray()).filter((e) => e.voided)
-    expect(voided).toHaveLength(2)
+    expect(voided).toHaveLength(3)
   })
 })

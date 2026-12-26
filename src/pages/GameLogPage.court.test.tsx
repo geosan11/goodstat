@@ -45,15 +45,16 @@ describe('Quick-Log mini court + slide-up player sheet', () => {
 
     await user.click(within(sheet).getByRole('button', { name: '+3' }))
     await user.click(within(sheet).getByRole('button', { name: '+2' }))
-    await user.click(within(sheet).getByRole('button', { name: 'REB' }))
+    await user.click(within(sheet).getByRole('button', { name: 'Offensive rebound' }))
+    await user.click(within(sheet).getByRole('button', { name: 'Defensive rebound' }))
     await waitFor(() => expect(within(sheet).getByTestId('sheet-pts')).toHaveTextContent('5'))
-    expect(within(sheet).getByTestId('sheet-reb')).toHaveTextContent('1')
+    await waitFor(() => expect(within(sheet).getByTestId('sheet-reb')).toHaveTextContent('2'))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Kunle, 5 pts' })).toBeInTheDocument())
     await waitFor(() => expect(screen.getByTestId('away-score')).toHaveTextContent('5'))
 
     const kunle = (await db.game_players.where('game_id').equals(g.id).toArray()).find((p) => p.guest_name === 'Kunle')!
     const evs = (await db.game_events.where('game_id').equals(g.id).toArray()).filter((e) => !e.voided)
-    expect(evs).toHaveLength(3)
+    expect(evs).toHaveLength(4)
     expect(evs.every((e) => e.game_player_id === kunle.id)).toBe(true)
   })
 

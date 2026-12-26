@@ -7,8 +7,8 @@ export const EVENT_LABELS: Record<EventType, string> = {
   fg2_miss: '2PT Miss',
   fg3_made: '+3',
   fg3_miss: '3PT Miss',
-  reb_off: 'OREB',
-  reb_def: 'REB',
+  reb_off: 'OR',
+  reb_def: 'DF',
   ast: 'AST',
   stl: 'STL',
   blk: 'BLK',
@@ -28,6 +28,7 @@ export interface BoxScore {
   tov: number
   pf: number
   fg2m: number
+  fg2a: number
   fgm: number
   fga: number
   tpm: number
@@ -35,6 +36,7 @@ export interface BoxScore {
   ftm: number
   fta: number
   fg_pct: number | null
+  fg2_pct: number | null
   tp_pct: number | null
   ft_pct: number | null
 }
@@ -43,10 +45,13 @@ export interface SeasonAverages {
   games: number
   ppg: number
   rpg: number
+  orpg: number
+  drpg: number
   apg: number
   spg: number
   bpg: number
   fg_pct: number | null
+  fg2_pct: number | null
   tp_pct: number | null
   ft_pct: number | null
 }
@@ -57,14 +62,14 @@ const avg = (total: number, n: number) => (n === 0 ? 0 : Math.round((total / n) 
 export function emptyBox(id: string): BoxScore {
   return {
     game_player_id: id, pts: 0, reb: 0, reb_off: 0, reb_def: 0, ast: 0, stl: 0, blk: 0, tov: 0, pf: 0,
-    fg2m: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, fg_pct: null, tp_pct: null, ft_pct: null,
+    fg2m: 0, fg2a: 0, fgm: 0, fga: 0, tpm: 0, tpa: 0, ftm: 0, fta: 0, fg_pct: null, fg2_pct: null, tp_pct: null, ft_pct: null,
   }
 }
 
 function apply(b: BoxScore, t: EventType) {
   switch (t) {
-    case 'fg2_made': b.pts += 2; b.fg2m++; b.fgm++; b.fga++; break
-    case 'fg2_miss': b.fga++; break
+    case 'fg2_made': b.pts += 2; b.fg2m++; b.fg2a++; b.fgm++; b.fga++; break
+    case 'fg2_miss': b.fg2a++; b.fga++; break
     case 'fg3_made': b.pts += 3; b.fgm++; b.fga++; b.tpm++; b.tpa++; break
     case 'fg3_miss': b.fga++; b.tpa++; break
     case 'ft_made': b.pts += 1; b.ftm++; b.fta++; break
@@ -81,6 +86,7 @@ function apply(b: BoxScore, t: EventType) {
 
 function finish(b: BoxScore) {
   b.fg_pct = pct(b.fgm, b.fga)
+  b.fg2_pct = pct(b.fg2m, b.fg2a)
   b.tp_pct = pct(b.tpm, b.tpa)
   b.ft_pct = pct(b.ftm, b.fta)
   return b
@@ -114,6 +120,7 @@ export function sumBoxScores(boxes: BoxScore[], id = 'totals'): BoxScore {
     tot.tov += b.tov
     tot.pf += b.pf
     tot.fg2m += b.fg2m
+    tot.fg2a += b.fg2a
     tot.fgm += b.fgm
     tot.fga += b.fga
     tot.tpm += b.tpm
@@ -143,10 +150,13 @@ export function seasonAverages(boxes: BoxScore[]): SeasonAverages {
     games: n,
     ppg: avg(sum('pts'), n),
     rpg: avg(sum('reb'), n),
+    orpg: avg(sum('reb_off'), n),
+    drpg: avg(sum('reb_def'), n),
     apg: avg(sum('ast'), n),
     spg: avg(sum('stl'), n),
     bpg: avg(sum('blk'), n),
     fg_pct: pct(sum('fgm'), sum('fga')),
+    fg2_pct: pct(sum('fg2m'), sum('fg2a')),
     tp_pct: pct(sum('tpm'), sum('tpa')),
     ft_pct: pct(sum('ftm'), sum('fta')),
   }

@@ -204,4 +204,35 @@ describe('Bench Statman Claim Your Stats loop', () => {
       expect(screen.getByTestId('claim-stats-not-found')).toBeInTheDocument()
     })
   })
+
+  it('preserves OR/DF rebound split in claim snapshot payload and displays it on the receipt', async () => {
+    const eventsWithOrDf = [
+      ...sampleEvents,
+      { ...sampleEvents[2], id: 'ev-or-1', client_id: 'c-ev-or-1', event_type: 'reb_off' as const },
+      { ...sampleEvents[2], id: 'ev-or-2', client_id: 'c-ev-or-2', event_type: 'reb_off' as const },
+    ]
+    const claim = await createGameStatClaim({
+      game: sampleGame,
+      player: samplePlayers[0],
+      players: samplePlayers,
+      events: eventsWithOrDf,
+      homeLabel: 'Mainland',
+      awayLabel: 'Island',
+      createdBy: 'statman-u1',
+    })
+    expect(claim.stats_snapshot.oreb).toBe(2)
+    expect(claim.stats_snapshot.dreb).toBe(1)
+    expect(claim.stats_snapshot.reb).toBe(3)
+
+    const encoded = encodeClaimPayload(claim)
+    const decoded = decodeClaimPayload(encoded)!
+    expect(decoded.stats_snapshot.oreb).toBe(2)
+    expect(decoded.stats_snapshot.dreb).toBe(1)
+
+    await db.stat_claims.clear()
+    renderClaimRoute('/claim/' + claim.token + '?p=' + encoded)
+    await waitFor(() => {
+      expect(screen.getByTestId('claim-stat-grid')).toHaveTextContent('2 OR · 1 DF')
+    })
+  })
 })

@@ -383,6 +383,8 @@ export interface EventChecklistItem {
 export interface StatClaimSnapshot {
   pts: number
   reb: number
+  oreb?: number
+  dreb?: number
   ast: number
   stl: number
   blk: number

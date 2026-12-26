@@ -12,6 +12,21 @@ export const PROFILE_STAT_KEYS: readonly ProfileStatKey[] = ['pts', 'reb', 'ast'
 
 export type ProfileStatLine = Record<ProfileStatKey, number>
 
+export interface ShootingSplits {
+  fgm: number
+  fga: number
+  fgPct: number | null
+  fg2m: number
+  fg2a: number
+  fg2Pct: number | null
+  tpm: number
+  tpa: number
+  tpPct: number | null
+  ftm: number
+  fta: number
+  ftPct: number | null
+}
+
 export interface PlayerProfileHeader {
   /** Canonical identity key: 'u:<user_id>' for linked players, 'n:<name>' for guests. */
   key: string
@@ -42,6 +57,9 @@ export interface PlayerMatchLogEntry {
   /** Total game clock 'MM:SS' when the game recorded elapsed time > 0. */
   elapsedLabel: string | null
   stats: ProfileStatLine
+  oreb: number
+  dreb: number
+  shooting: ShootingSplits
   /** 1-decimal impact rating 0.0-10.0, or null when nothing was logged for the player. */
   rating: number | null
   /** Number of non-voided events logged for the player in this game. */
@@ -57,6 +75,11 @@ export interface PlayerCareerStats {
   winPct: number
   totals: ProfileStatLine
   averages: ProfileStatLine
+  orebTotal: number
+  drebTotal: number
+  orpg: number
+  drpg: number
+  shooting: ShootingSplits
   avgRating: number | null
   highs: { pts: number; reb: number; ast: number; ft: number }
 }
@@ -106,6 +129,7 @@ export interface PlayerProfileInput {
 const round1 = (n: number) => Math.round(n * 10) / 10
 const round3 = (n: number) => Math.round(n * 1000) / 1000
 const avgOf = (total: number, n: number) => (n === 0 ? 0 : round1(total / n))
+const pctOf = (made: number, att: number) => (att === 0 ? null : round1((made / att) * 100))
 const norm = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
 const clean = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ')
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' })
@@ -276,6 +300,22 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
       result,
       elapsedLabel: formatElapsed(gameElapsedSeconds(g)),
       stats,
+      oreb: b.reb_off,
+      dreb: b.reb_def,
+      shooting: {
+        fgm: b.fgm,
+        fga: b.fga,
+        fgPct: b.fg_pct,
+        fg2m: b.fg2m,
+        fg2a: b.fg2a,
+        fg2Pct: b.fg2_pct,
+        tpm: b.tpm,
+        tpa: b.tpa,
+        tpPct: b.tp_pct,
+        ftm: b.ftm,
+        fta: b.fta,
+        ftPct: b.ft_pct,
+      },
       rating,
       loggedEvents,
     })
@@ -287,9 +327,21 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
   const totals = emptyLine()
   const highs = { pts: 0, reb: 0, ast: 0, ft: 0 }
   let wins = 0, losses = 0, ties = 0
+  let orebTotal = 0, drebTotal = 0
+  let fgm = 0, fga = 0, fg2m = 0, fg2a = 0, tpm = 0, tpa = 0, ftm = 0, fta = 0
   const ratings: number[] = []
   for (const m of matchesOldFirst) {
     for (const k of PROFILE_STAT_KEYS) totals[k] += m.stats[k]
+    orebTotal += m.oreb
+    drebTotal += m.dreb
+    fgm += m.shooting.fgm
+    fga += m.shooting.fga
+    fg2m += m.shooting.fg2m
+    fg2a += m.shooting.fg2a
+    tpm += m.shooting.tpm
+    tpa += m.shooting.tpa
+    ftm += m.shooting.ftm
+    fta += m.shooting.fta
     highs.pts = Math.max(highs.pts, m.stats.pts)
     highs.reb = Math.max(highs.reb, m.stats.reb)
     highs.ast = Math.max(highs.ast, m.stats.ast)
@@ -306,6 +358,24 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
     gamesPlayed: gp, wins, losses, ties,
     winPct: wins + losses === 0 ? 0 : round3(wins / (wins + losses)),
     totals, averages,
+    orebTotal,
+    drebTotal,
+    orpg: avgOf(orebTotal, gp),
+    drpg: avgOf(drebTotal, gp),
+    shooting: {
+      fgm,
+      fga,
+      fgPct: pctOf(fgm, fga),
+      fg2m,
+      fg2a,
+      fg2Pct: pctOf(fg2m, fg2a),
+      tpm,
+      tpa,
+      tpPct: pctOf(tpm, tpa),
+      ftm,
+      fta,
+      ftPct: pctOf(ftm, fta),
+    },
     avgRating: ratings.length ? round1(ratings.reduce((a, x) => a + x, 0) / ratings.length) : null,
     highs,
   }

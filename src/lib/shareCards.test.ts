@@ -209,4 +209,54 @@ describe('shareCards canvas renderer & helpers', () => {
     expect(caption).toContain('Tunde Balogun dropped 8 PTS')
     expect(buildWhatsAppShareUrl(caption)).toContain('https://wa.me/?text=')
   })
+
+  it('includes oreb/dreb in Player Share Card input and renders OR · DF sub-line under REB tile', () => {
+    const eventsWithSplits = [
+      ...sampleEvents,
+      ev('9', 'p-1', 'reb_off'),
+      ev('10', 'p-1', 'reb_off'),
+      ev('11', 'p-1', 'fg3_miss'),
+      ev('12', 'p-1', 'fg2_miss'),
+      ev('13', 'p-1', 'ft_miss'),
+    ]
+    const input = buildPlayerCardInput({
+      game: sampleGame,
+      player: samplePlayers[0],
+      players: samplePlayers,
+      events: eventsWithSplits,
+      homeLabel: 'Mainland',
+      awayLabel: 'Island',
+    })
+    expect(input.stats.oreb).toBe(2)
+    expect(input.stats.dreb).toBe(1)
+    expect(input.stats.reb).toBe(3)
+    expect(input.stats.fgm).toBe(3)
+    expect(input.stats.fga).toBe(5)
+    expect(input.stats.fgPct).toBe(60)
+    expect(input.stats.tpm).toBe(2)
+    expect(input.stats.tpa).toBe(3)
+    expect(input.stats.ftm).toBe(0)
+    expect(input.stats.fta).toBe(1)
+
+    const canvas = document.createElement('canvas')
+    const texts: string[] = []
+    const ctx = {
+      save: vi.fn(), restore: vi.fn(),
+      createLinearGradient: vi.fn(() => ({ addColorStop: vi.fn() })),
+      fillRect: vi.fn(), strokeRect: vi.fn(),
+      beginPath: vi.fn(), closePath: vi.fn(),
+      moveTo: vi.fn(), lineTo: vi.fn(), quadraticCurveTo: vi.fn(), arc: vi.fn(),
+      fill: vi.fn(), stroke: vi.fn(),
+      measureText: vi.fn((t: string) => ({ width: t.length * 14 })),
+      fillText: vi.fn((t: string) => { texts.push(t) }),
+      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', textBaseline: 'alphabetic',
+    } as unknown as CanvasRenderingContext2D
+    vi.spyOn(canvas, 'getContext').mockReturnValue(ctx)
+
+    renderPlayerShareCard(canvas, input)
+    expect(texts.some((t) => t.includes('2 OR · 1 DF'))).toBe(true)
+    expect(texts.some((t) => t.includes('FG 3/5 (60%)'))).toBe(true)
+    expect(texts.some((t) => t.includes('3PT 2/3'))).toBe(true)
+    expect(texts.some((t) => t.includes('FT 0/1'))).toBe(true)
+  })
 })

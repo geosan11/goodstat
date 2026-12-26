@@ -22,6 +22,8 @@ interface LiveBoxScoreProps {
   onSendClaimLink?: (player: GamePlayer) => void
 }
 
+const fmtPct = (v: number | null) => (v === null ? '–' : Math.round(v) + '%')
+
 export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, fouls, currentPeriod, teamStats, teamTotals, homeLabel = 'Home', awayLabel = 'Away', periodDurations, onSharePlayerCard, onSendClaimLink }: LiveBoxScoreProps) {
   const hasShareActions = Boolean(onSharePlayerCard || onSendClaimLink)
   const avatars = useProfileAvatars()
@@ -48,15 +50,20 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
       </div>
       {/* Only the stat columns scroll horizontally; the Player column stays pinned. */}
       <div className="no-scrollbar overflow-x-auto" data-testid="box-score-scroll">
-      <table className="w-full min-w-[520px] border-collapse text-right text-xs tabular-nums">
+      <table className="w-full min-w-[780px] border-collapse text-right text-xs tabular-nums">
         <thead>
           <tr className="border-b border-line bg-surface text-muted">
             <th className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] py-2 pl-4 pr-3 text-left font-bold">Player</th>
             <th className="px-2 py-2 font-black text-fg">PTS</th>
-            <th className="px-2 py-2 font-bold">FT</th>
-            <th className="px-2 py-2 font-bold">2PT</th>
+            <th className="px-2 py-2 font-bold">FG</th>
+            <th className="px-2 py-2 font-bold">FG%</th>
             <th className="px-2 py-2 font-bold">3PT</th>
-            <th className="px-2 py-2 font-bold">REB</th>
+            <th className="px-2 py-2 font-bold">3P%</th>
+            <th className="px-2 py-2 font-bold">FT</th>
+            <th className="px-2 py-2 font-bold">FT%</th>
+            <th className="px-2 py-2 font-bold" title="Offensive rebounds">OR</th>
+            <th className="px-2 py-2 font-bold" title="Defensive rebounds">DF</th>
+            <th className="px-2 py-2 font-black text-fg" title="Total rebounds">REB</th>
             <th className="px-2 py-2 font-bold">AST</th>
             <th className="px-2 py-2 font-bold">STL</th>
             <th className="px-2 py-2 font-bold">BLK</th>
@@ -90,10 +97,15 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
                   </span>
                 </td>
                 <td className="px-2 py-2 font-black text-fg">{box.pts}</td>
-                <td className="px-2 py-2">{box.ftm}</td>
-                <td className="px-2 py-2">{box.fg2m}</td>
-                <td className="px-2 py-2">{box.tpm}</td>
-                <td className="px-2 py-2">{box.reb}</td>
+                <td className="px-2 py-2 whitespace-nowrap">{box.fgm}/{box.fga}</td>
+                <td className="px-2 py-2 text-muted">{fmtPct(box.fg_pct)}</td>
+                <td className="px-2 py-2 whitespace-nowrap">{box.tpm}/{box.tpa}</td>
+                <td className="px-2 py-2 text-muted">{fmtPct(box.tp_pct)}</td>
+                <td className="px-2 py-2 whitespace-nowrap">{box.ftm}/{box.fta}</td>
+                <td className="px-2 py-2 text-muted">{fmtPct(box.ft_pct)}</td>
+                <td className="px-2 py-2 text-muted">{box.reb_off}</td>
+                <td className="px-2 py-2 text-muted">{box.reb_def}</td>
+                <td className="px-2 py-2 font-black text-fg">{box.reb}</td>
                 <td className="px-2 py-2">{box.ast}</td>
                 <td className="px-2 py-2">{box.stl}</td>
                 <td className="px-2 py-2">{box.blk}</td>
@@ -133,9 +145,14 @@ export function LiveBoxScore({ players, events, activePlayerId, onSelectPlayer, 
           <tr className="bg-surface font-black">
             <td className="sticky left-0 z-10 border-r border-line bg-surface shadow-[6px_0_8px_-6px_rgba(0,0,0,0.35)] py-2 pl-4 pr-3 text-left">TOTAL</td>
             <td className="px-2 py-2">{totals.pts}</td>
-            <td className="px-2 py-2">{totals.ftm}</td>
-            <td className="px-2 py-2">{totals.fg2m}</td>
-            <td className="px-2 py-2">{totals.tpm}</td>
+            <td className="px-2 py-2 whitespace-nowrap">{totals.fgm}/{totals.fga}</td>
+            <td className="px-2 py-2">{fmtPct(totals.fg_pct)}</td>
+            <td className="px-2 py-2 whitespace-nowrap">{totals.tpm}/{totals.tpa}</td>
+            <td className="px-2 py-2">{fmtPct(totals.tp_pct)}</td>
+            <td className="px-2 py-2 whitespace-nowrap">{totals.ftm}/{totals.fta}</td>
+            <td className="px-2 py-2">{fmtPct(totals.ft_pct)}</td>
+            <td className="px-2 py-2">{totals.reb_off}</td>
+            <td className="px-2 py-2">{totals.reb_def}</td>
             <td className="px-2 py-2">{totals.reb}</td>
             <td className="px-2 py-2">{totals.ast}</td>
             <td className="px-2 py-2">{totals.stl}</td>

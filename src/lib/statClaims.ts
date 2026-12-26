@@ -86,6 +86,8 @@ export function decodeClaimPayload(encoded: string | null | undefined): StatClai
     const snapshot: StatClaimSnapshot = {
       pts: num(s.pts),
       reb: num(s.reb),
+      ...(s.oreb !== undefined ? { oreb: num(s.oreb) } : {}),
+      ...(s.dreb !== undefined ? { dreb: num(s.dreb) } : {}),
       ast: num(s.ast),
       stl: num(s.stl),
       blk: num(s.blk),
@@ -163,6 +165,8 @@ export async function createGameStatClaim(opts: {
   const snapshot: StatClaimSnapshot = {
     pts: box?.pts ?? 0,
     reb: box?.reb ?? 0,
+    oreb: box?.reb_off ?? 0,
+    dreb: box?.reb_def ?? 0,
     ast: box?.ast ?? 0,
     stl: box?.stl ?? 0,
     blk: box?.blk ?? 0,
@@ -248,6 +252,10 @@ function expandSnapshotEvents(
   const fg3Miss = Math.max(0, s.tpa - s.tpm)
   const ftMiss = Math.max(0, s.fta - s.ftm)
 
+  const hasRebSplit = s.oreb !== undefined || s.dreb !== undefined
+  const oreb = hasRebSplit ? Math.max(0, s.oreb ?? 0) : 0
+  const dreb = hasRebSplit ? Math.max(0, s.dreb ?? 0) + Math.max(0, s.reb - oreb - Math.max(0, s.dreb ?? 0)) : s.reb
+
   const counts: [EventType, number][] = [
     ['fg2_made', fg2m],
     ['fg2_miss', fg2Miss],
@@ -255,7 +263,8 @@ function expandSnapshotEvents(
     ['fg3_miss', fg3Miss],
     ['ft_made', s.ftm],
     ['ft_miss', ftMiss],
-    ['reb_def', s.reb],
+    ['reb_off', oreb],
+    ['reb_def', dreb],
     ['ast', s.ast],
     ['stl', s.stl],
     ['blk', s.blk],

@@ -13,6 +13,8 @@ export type ShareCardVariant = 'player' | 'recap'
 export interface PlayerShareStats {
   pts: number
   reb: number
+  oreb?: number
+  dreb?: number
   ast: number
   stl: number
   blk: number
@@ -214,6 +216,8 @@ export function buildPlayerCardInput(opts: {
     stats: {
       pts,
       reb: box?.reb ?? 0,
+      oreb: box?.reb_off ?? 0,
+      dreb: box?.reb_def ?? 0,
       ast: box?.ast ?? 0,
       stl: box?.stl ?? 0,
       blk: box?.blk ?? 0,
@@ -562,8 +566,11 @@ export function renderPlayerShareCard(
   const gridY = 958
   const gridGap = 22
   const innerW = SHARE_CARD_WIDTH - 176
-  const topCols = [
-    { label: 'REB', value: String(input.stats.reb) },
+  const oreb = input.stats.oreb ?? 0
+  const dreb = input.stats.dreb ?? 0
+  const rebSub = oreb > 0 || dreb > 0 ? `${oreb} OR · ${dreb} DF` : null
+  const topCols: { label: string; value: string; sub?: string | null }[] = [
+    { label: 'REB', value: String(input.stats.reb), sub: rebSub },
     { label: 'AST', value: String(input.stats.ast) },
     { label: 'FG%', value: formatFgPct(input.stats.fgm, input.stats.fga, input.stats.fgPct) },
   ]
@@ -582,11 +589,17 @@ export function renderPlayerShareCard(
     ctx.textBaseline = 'middle'
     ctx.font = `900 74px ${FONT_STACK}`
     ctx.fillStyle = p.fg
-    ctx.fillText(c.value, cx + colW3 / 2, gridY + 84)
+    ctx.fillText(c.value, cx + colW3 / 2, c.sub ? gridY + 70 : gridY + 84)
 
     ctx.font = `800 24px ${FONT_STACK}`
     ctx.fillStyle = p.muted
-    ctx.fillText(c.label, cx + colW3 / 2, gridY + 148)
+    ctx.fillText(c.label, cx + colW3 / 2, c.sub ? gridY + 128 : gridY + 148)
+
+    if (c.sub) {
+      ctx.font = `700 20px ${FONT_STACK}`
+      ctx.fillStyle = p.accentText
+      ctx.fillText(c.sub, cx + colW3 / 2, gridY + 164)
+    }
   })
 
   const row2Y = gridY + cellH + gridGap

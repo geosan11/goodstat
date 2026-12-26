@@ -46,17 +46,36 @@ import {
   computeGameFlow, formatPeriodBadge, normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore,
 } from '../lib/periods'
 
-const SCORE_ACTIONS: { label: string; type: EventType }[] = [
-  { label: '+1 FT', type: 'ft_made' },
-  { label: '+2', type: 'fg2_made' },
-  { label: '+3', type: 'fg3_made' },
+const SCORE_PAIRS: {
+  make: { label: string; type: EventType }
+  miss: { label: string; ariaLabel: string; type: EventType }
+}[] = [
+  {
+    make: { label: '+1 FT', type: 'ft_made' },
+    miss: { label: 'FT Miss', ariaLabel: 'Free throw miss', type: 'ft_miss' },
+  },
+  {
+    make: { label: '+2', type: 'fg2_made' },
+    miss: { label: '2PT Miss', ariaLabel: '2-point miss', type: 'fg2_miss' },
+  },
+  {
+    make: { label: '+3', type: 'fg3_made' },
+    miss: { label: '3PT Miss', ariaLabel: '3-point miss', type: 'fg3_miss' },
+  },
 ]
 
-const STAT_ACTIONS: { label: string; type: EventType }[] = [
-  { label: 'REB', type: 'reb_def' },
+const REBOUND_ACTIONS: { label: string; sublabel: string; ariaLabel: string; type: EventType }[] = [
+  { label: 'OR', sublabel: 'Off Reb', ariaLabel: 'Offensive rebound', type: 'reb_off' },
+  { label: 'DF', sublabel: 'Def Reb', ariaLabel: 'Defensive rebound', type: 'reb_def' },
+]
+
+const STAT_ACTIONS_TOP: { label: string; type: EventType }[] = [
   { label: 'AST', type: 'ast' },
   { label: 'STL', type: 'stl' },
   { label: 'BLK', type: 'blk' },
+]
+
+const STAT_ACTIONS_BOTTOM: { label: string; type: EventType }[] = [
   { label: 'FOUL', type: 'pf' },
   { label: 'TOV', type: 'tov' },
 ]
@@ -203,7 +222,11 @@ export function GameLogPage() {
     { label: 'FT', types: ['ft_made'] },
     { label: '2PT', types: ['fg2_made'] },
     { label: '3PT', types: ['fg3_made'] },
-    { label: 'REB', types: ['reb_def', 'reb_off'] },
+    { label: 'FT Miss', types: ['ft_miss'] },
+    { label: '2PT Miss', types: ['fg2_miss'] },
+    { label: '3PT Miss', types: ['fg3_miss'] },
+    { label: 'OR', types: ['reb_off'] },
+    { label: 'DF', types: ['reb_def'] },
     { label: 'AST', types: ['ast'] },
     { label: 'STL', types: ['stl'] },
     { label: 'BLK', types: ['blk'] },
@@ -691,30 +714,75 @@ export function GameLogPage() {
             <>
 
           <>
-            {/* Scoring Row: +1 FT / +2 / +3 */}
-            <div className="grid grid-cols-3 gap-2">
-              {SCORE_ACTIONS.map((a) => (
+            {/* Scoring Split: Make (+1 FT / +2 / +3) paired with Miss underneath */}
+            <div className="grid grid-cols-3 gap-2" data-testid="scoring-split-pad">
+              {SCORE_PAIRS.map((pair) => (
+                <div key={pair.make.type} className="flex flex-col gap-1.5">
+                  <button
+                    type="button"
+                    disabled={!activePlayerId}
+                    data-testid={'stat-btn-' + pair.make.type}
+                    onClick={() => void handleLog(pair.make.type)}
+                    className="btn min-h-14 w-full text-xl font-black tracking-tight active:scale-95"
+                  >
+                    {pair.make.label}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={!activePlayerId}
+                    aria-label={pair.miss.ariaLabel}
+                    data-testid={'stat-btn-' + pair.miss.type}
+                    onClick={() => void handleLog(pair.miss.type)}
+                    className="flex min-h-11 w-full items-center justify-center rounded-xl border border-line bg-surface-2 px-2 py-2 text-xs font-extrabold text-muted transition hover:border-fg/40 hover:text-fg active:scale-95 disabled:opacity-40"
+                  >
+                    {pair.miss.label}
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Split Rebounds: OR (Offensive) & DF (Defensive) — both total into REB */}
+            <div className="grid grid-cols-2 gap-2" data-testid="rebound-split-pad">
+              {REBOUND_ACTIONS.map((a) => (
                 <button
                   key={a.type}
                   type="button"
                   disabled={!activePlayerId}
+                  aria-label={a.ariaLabel}
+                  data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn min-h-16 text-2xl font-black tracking-tight active:scale-95"
+                  className="btn-ghost flex min-h-12 flex-col items-center justify-center gap-0.5 py-2 leading-none active:scale-95 disabled:opacity-40"
+                >
+                  <span className="text-base font-black">{a.label}</span>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-muted">{a.sublabel}</span>
+                </button>
+              ))}
+            </div>
+
+            {/* Other Box Stats: AST, STL, BLK, FOUL, TOV */}
+            <div className="grid grid-cols-3 gap-2">
+              {STAT_ACTIONS_TOP.map((a) => (
+                <button
+                  key={a.type}
+                  type="button"
+                  disabled={!activePlayerId}
+                  data-testid={'stat-btn-' + a.type}
+                  onClick={() => void handleLog(a.type)}
+                  className="btn-ghost min-h-12 text-base font-black active:scale-95 disabled:opacity-40"
                 >
                   {a.label}
                 </button>
               ))}
             </div>
-
-            {/* Box Stats Row: REB, AST, STL, BLK, FOUL, TOV */}
-            <div className="grid grid-cols-3 gap-2">
-              {STAT_ACTIONS.map((a) => (
+            <div className="grid grid-cols-2 gap-2">
+              {STAT_ACTIONS_BOTTOM.map((a) => (
                 <button
                   key={a.type}
                   type="button"
                   disabled={!activePlayerId}
+                  data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost min-h-14 text-base font-black active:scale-95 disabled:opacity-40"
+                  className="btn-ghost min-h-12 text-base font-black active:scale-95 disabled:opacity-40"
                 >
                   {a.label}
                 </button>

@@ -109,6 +109,9 @@ describe('PlayerStatsPage', () => {
     const record = screen.getByTestId('career-record')
     expect(record).toHaveTextContent('Win %')
     expect(record).toHaveTextContent('50.0%')
+    expect(screen.getByTestId('career-shooting-splits')).toHaveTextContent('FG%')
+    expect(screen.getByTestId('career-rebound-splits')).toHaveTextContent('OR/G')
+    expect(screen.getByTestId('career-rebound-splits')).toHaveTextContent('DF/G')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Courts' }))
     const courts = screen.getAllByTestId('player-court-row')
@@ -141,5 +144,41 @@ describe('PlayerStatsPage', () => {
     render(<AuthProvider><MemoryRouter><PlayerStatsPage playerKey="n:cy" /></MemoryRouter></AuthProvider>)
     const header = await screen.findByTestId('player-stats-header')
     expect(within(header).getByRole('heading', { level: 1 })).toHaveTextContent('Cy')
+  })
+
+  it('displays real shooting percentages (FG%, 2P%, 3P%, FT%) and OR/DF averages in Career tab', async () => {
+    await addGame('g-splits', 'Rowe Park', 5)
+    await addPlayer('g-splits', 'Tunde', 'home')
+    await addPlayer('g-splits', 'Chidi', 'away')
+    // 2PT: 3/5 (60.0%), 3PT: 1/2 (50.0%), FT: 3/4 (75.0%) -> FG: 4/7 (57.1%), PTS: 12
+    await addEvents('g-splits', 'Tunde', 'fg2_made', 3)
+    await addEvents('g-splits', 'Tunde', 'fg2_miss', 2)
+    await addEvents('g-splits', 'Tunde', 'fg3_made', 1)
+    await addEvents('g-splits', 'Tunde', 'fg3_miss', 1)
+    await addEvents('g-splits', 'Tunde', 'ft_made', 3)
+    await addEvents('g-splits', 'Tunde', 'ft_miss', 1)
+    // Rebounds: 2 OR + 4 DF = 6 REB
+    await addEvents('g-splits', 'Tunde', 'reb_off', 2)
+    await addEvents('g-splits', 'Tunde', 'reb_def', 4)
+
+    renderAt('/players/' + encodeURIComponent('n:tunde'))
+    await screen.findByTestId('player-stats-header')
+    await userEvent.click(screen.getByRole('tab', { name: 'Career' }))
+
+    const splits = screen.getByTestId('career-shooting-splits')
+    expect(splits).toHaveTextContent('57.1%')
+    expect(splits).toHaveTextContent('4/7')
+    expect(splits).toHaveTextContent('60.0%')
+    expect(splits).toHaveTextContent('3/5')
+    expect(splits).toHaveTextContent('50.0%')
+    expect(splits).toHaveTextContent('1/2')
+    expect(splits).toHaveTextContent('75.0%')
+    expect(splits).toHaveTextContent('3/4')
+
+    const rebSplits = screen.getByTestId('career-rebound-splits')
+    expect(rebSplits).toHaveTextContent('2.0')
+    expect(rebSplits).toHaveTextContent('2 OR')
+    expect(rebSplits).toHaveTextContent('4.0')
+    expect(rebSplits).toHaveTextContent('4 DF')
   })
 })

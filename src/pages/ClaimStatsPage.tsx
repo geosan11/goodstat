@@ -195,15 +195,22 @@ export function ClaimStatsPage() {
           {/* 5-stat grid */}
           <div className="grid grid-cols-5 gap-2 text-center" data-testid="claim-stat-grid">
             {[
-              { label: 'REB', value: s.reb },
-              { label: 'AST', value: s.ast },
-              { label: 'STL', value: s.stl },
-              { label: 'BLK', value: s.blk },
-              { label: 'FG%', value: fgPctText },
+              {
+                label: 'REB',
+                value: s.reb,
+                sub: (s.oreb ?? 0) > 0 || (s.dreb ?? 0) > 0 ? `${s.oreb ?? 0} OR · ${s.dreb ?? 0} DF` : null,
+              },
+              { label: 'AST', value: s.ast, sub: null },
+              { label: 'STL', value: s.stl, sub: null },
+              { label: 'BLK', value: s.blk, sub: null },
+              { label: 'FG%', value: fgPctText, sub: null },
             ].map((cell) => (
               <div key={cell.label} className="rounded-xl border border-line bg-surface-2 px-1.5 py-2.5">
                 <p className="text-lg font-black tabular-nums text-fg">{cell.value}</p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted">{cell.label}</p>
+                {cell.sub && (
+                  <p className="mt-0.5 text-[9px] font-bold tabular-nums text-brand">{cell.sub}</p>
+                )}
               </div>
             ))}
           </div>
