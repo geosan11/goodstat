@@ -10,6 +10,7 @@ import type {
 } from './types'
 import { normalizeContact, type UserIdentity } from './events'
 import { formatBracketStatusLabel, ROUND_SHORT_LABELS, sortBracketMatches } from './bracket'
+import { hmacSha256Hex, randomHexSecret, timingSafeEqualString } from './hmac'
 
 export const TOURNAMENT_TEAM_CAP = 16
 /** Dynamic prize pot share of collected paid team entry fees (adjustable constant). */
@@ -40,31 +41,77 @@ export const VALID_PASS_TYPES: readonly TicketPassType[] = [
   'SNACK_PACK',
 ] as const
 
-/** Exact QR pass payload format: GS|<eventId>|<ticketId>|<type> */
-export function buildQrPayload(eventId: string, ticketId: string, ticketType: TicketPassType): string {
+/** Base message signed into the QR HMAC (no trailing hmac segment). */
+export function buildQrMessage(eventId: string, ticketId: string, ticketType: TicketPassType): string {
   return 'GS|' + eventId + '|' + ticketId + '|' + ticketType
+}
+
+/** Exact QR pass payload format: GS|<eventId>|<ticketId>|<type>|<hmac> */
+export function buildQrPayload(
+  eventId: string,
+  ticketId: string,
+  ticketType: TicketPassType,
+  hmacSecret: string,
+): { payload: string; payloadHmac: string; message: string } {
+  const message = buildQrMessage(eventId, ticketId, ticketType)
+  const payloadHmac = hmacSha256Hex(hmacSecret, message)
+  return {
+    message,
+    payloadHmac,
+    payload: message + '|' + payloadHmac,
+  }
+}
+
+/** Generate a fresh per-ticket HMAC secret (32 hex chars). */
+export function generateTicketHmacSecret(): string {
+  return randomHexSecret(16)
 }
 
 export interface ParsedQrPayload {
   eventId: string
   ticketId: string
   ticketType: TicketPassType
+  hmac: string
+  message: string
 }
 
-/** Parse and validate the exact GS|<eventId>|<ticketId>|<type> QR payload string. */
+/** Parse and validate the exact GS|<eventId>|<ticketId>|<type>|<hmac> QR payload string. */
 export function parseQrPayload(raw: string): ParsedQrPayload | null {
   const trimmed = raw.trim()
   if (!trimmed.startsWith('GS|')) return null
   const parts = trimmed.split('|')
-  if (parts.length !== 4) return null
-  const [, eventId, ticketId, ticketType] = parts
-  if (!eventId || !ticketId) return null
+  if (parts.length !== 5) return null
+  const [, eventId, ticketId, ticketType, hmac] = parts
+  if (!eventId || !ticketId || !hmac) return null
   if (!VALID_PASS_TYPES.includes(ticketType as TicketPassType)) return null
+  if (!/^[0-9a-f]{16,128}$/i.test(hmac)) return null
   return {
     eventId,
     ticketId,
     ticketType: ticketType as TicketPassType,
+    hmac,
+    message: buildQrMessage(eventId, ticketId, ticketType as TicketPassType),
   }
+}
+
+/**
+ * Verify the HMAC tag of a parsed payload against a ticket's stored secret (constant-time).
+ * Returns false when secret is missing or the digest does not match.
+ */
+export function verifyTicketPayloadHmac(
+  parsed: ParsedQrPayload,
+  ticket: Pick<EventTicket, 'hmac_secret' | 'payload_hmac' | 'id' | 'event_id' | 'ticket_type'>,
+): boolean {
+  if (!ticket.hmac_secret) return false
+  if (parsed.ticketId !== ticket.id || parsed.eventId !== ticket.event_id) return false
+  if (parsed.ticketType !== ticket.ticket_type) return false
+  const expected = hmacSha256Hex(ticket.hmac_secret, parsed.message)
+  const tagOk = timingSafeEqualString(expected.toLowerCase(), parsed.hmac.toLowerCase())
+  // Also confirm stored payload_hmac matches recomputed (detect local tampering of stored digest).
+  if (ticket.payload_hmac && !timingSafeEqualString(expected.toLowerCase(), ticket.payload_hmac.toLowerCase())) {
+    return false
+  }
+  return tagOk
 }
 
 export interface TournamentProgressSummary {
@@ -79,11 +126,12 @@ export interface TournamentProgressSummary {
 
 /**
  * Compute paid team progress (X/16) and dynamic prize pot (50% of collected team entry fees).
- * Strictly counts ONLY team registrations — spectator tickets NEVER count here.
+ * Strictly counts ONLY paid team registrations — spectator / snack ticket revenue NEVER counts here.
  */
 export function computeTournamentProgress(
   event: Pick<GoodstatEvent, 'registration_fee_ngn' | 'max_players'>,
   registrations: readonly EventRegistration[],
+  _spectatorTickets?: readonly EventTicket[],
 ): TournamentProgressSummary {
   const maxTeams = Math.min(TOURNAMENT_TEAM_CAP, Math.max(1, Math.round(event.max_players || TOURNAMENT_TEAM_CAP)))
   const active = registrations.filter((r) => !r.deleted_at && r.payment_status !== 'refunded')
@@ -98,6 +146,8 @@ export function computeTournamentProgress(
       pendingTeams += 1
     }
   }
+  // Deliberately ignore _spectatorTickets — prize pot and X/16 are TEAM-ONLY.
+  void _spectatorTickets
   const pct = Math.min(100, Math.round((paidTeams / maxTeams) * 100))
   const dynamicPrizePotNgn = Math.round(collectedTeamFeesNgn * TOURNAMENT_PRIZE_POT_SHARE)
   const targetPrizePotNgn = Math.round(Math.max(0, event.registration_fee_ngn || 0) * maxTeams * TOURNAMENT_PRIZE_POT_SHARE)
@@ -122,7 +172,7 @@ export interface OfflineValidationResult {
 
 /**
  * Strictly offline-first pass validation against local Dexie tickets.
- * Accepts full GS|<eventId>|<ticketId>|<type> payload OR raw ticketId fallback.
+ * Requires GS|<eventId>|<ticketId>|<type>|<hmac> with a matching per-ticket HMAC secret.
  */
 export function validatePassOffline(input: {
   code: string
@@ -136,20 +186,26 @@ export function validatePassOffline(input: {
   }
 
   const parsed = parseQrPayload(raw)
-  if (parsed && parsed.eventId !== input.eventId) {
+  if (!parsed) {
+    return { outcome: 'invalid', message: 'Invalid Pass', ticket: null }
+  }
+  if (parsed.eventId !== input.eventId) {
     return { outcome: 'invalid', message: 'Invalid Pass', ticket: null }
   }
 
   const activeTickets = input.tickets.filter((t) => !t.deleted_at && t.event_id === input.eventId)
-  const ticket = activeTickets.find((t) => {
-    if (t.payload === raw) return true
-    if (parsed && t.id === parsed.ticketId && t.ticket_type === parsed.ticketType) return true
-    if (!parsed && t.id.toLowerCase() === raw.toLowerCase()) return true
-    return false
-  }) ?? null
+  const ticket = activeTickets.find((t) => t.id === parsed.ticketId) ?? null
 
   if (!ticket || ticket.payment_status !== 'paid') {
     return { outcome: 'invalid', message: 'Invalid Pass', ticket: null }
+  }
+
+  if (!verifyTicketPayloadHmac(parsed, ticket)) {
+    return {
+      outcome: 'hmac_mismatch',
+      message: 'Invalid Pass',
+      ticket,
+    }
   }
 
   if (input.mode === 'gate') {
@@ -161,9 +217,10 @@ export function validatePassOffline(input: {
       }
     }
     if (ticket.gate_checked_in) {
+      const synced = ticket.gate_redemption_synced || ticket.gate_conflict
       return {
-        outcome: 'already_used',
-        message: 'Already Checked In',
+        outcome: synced ? 'already_redeemed_synced' : 'already_used',
+        message: synced ? 'Already redeemed (synced)' : 'Already Checked In',
         ticket,
         usedAt: ticket.gate_checked_in_at,
       }
@@ -184,9 +241,10 @@ export function validatePassOffline(input: {
     }
   }
   if (ticket.snack_redeemed) {
+    const synced = ticket.snack_redemption_synced || ticket.snack_conflict
     return {
-      outcome: 'already_used',
-      message: 'Snack Already Redeemed',
+      outcome: synced ? 'already_redeemed_synced' : 'already_used',
+      message: synced ? 'Already redeemed (synced)' : 'Snack Already Redeemed',
       ticket,
       usedAt: ticket.snack_redeemed_at,
     }
@@ -230,9 +288,83 @@ export function matchesEventStaff(
   return false
 }
 
+/**
+ * Merge a remote ticket row with a local dirty ticket, preserving earliest redemption
+ * timestamps and flagging later conflicting local redemptions as server-authoritative.
+ */
+export function mergeTicketRedemptionAuthority(
+  local: EventTicket | null | undefined,
+  remote: EventTicket,
+): EventTicket {
+  if (!local) {
+    return {
+      ...remote,
+      gate_redemption_synced: Boolean(remote.gate_checked_in),
+      snack_redemption_synced: Boolean(remote.snack_redeemed),
+      gate_conflict: false,
+      snack_conflict: false,
+    }
+  }
+
+  const next: EventTicket = { ...local, ...remote }
+
+  // Gate: earliest successful timestamp wins; later local writes become conflicts.
+  if (remote.gate_checked_in && remote.gate_checked_in_at) {
+    const remoteMs = Date.parse(remote.gate_checked_in_at)
+    const localMs = local.gate_checked_in_at ? Date.parse(local.gate_checked_in_at) : Number.NaN
+    if (!local.gate_checked_in || Number.isNaN(localMs) || remoteMs <= localMs) {
+      next.gate_checked_in = true
+      next.gate_checked_in_at = remote.gate_checked_in_at
+      next.gate_redemption_synced = true
+      next.gate_conflict = Boolean(local.gate_checked_in && !Number.isNaN(localMs) && localMs > remoteMs)
+    } else {
+      // Local earlier — keep local timestamp but mark synced once remote also has a redemption.
+      next.gate_checked_in = true
+      next.gate_checked_in_at = local.gate_checked_in_at
+      next.gate_redemption_synced = true
+      next.gate_conflict = false
+    }
+  } else if (local.gate_checked_in) {
+    next.gate_checked_in = true
+    next.gate_checked_in_at = local.gate_checked_in_at
+    next.gate_redemption_synced = Boolean(local.gate_redemption_synced)
+    next.gate_conflict = Boolean(local.gate_conflict)
+  }
+
+  // Snack: same earliest-write rule.
+  if (remote.snack_redeemed && remote.snack_redeemed_at) {
+    const remoteMs = Date.parse(remote.snack_redeemed_at)
+    const localMs = local.snack_redeemed_at ? Date.parse(local.snack_redeemed_at) : Number.NaN
+    if (!local.snack_redeemed || Number.isNaN(localMs) || remoteMs <= localMs) {
+      next.snack_redeemed = true
+      next.snack_redeemed_at = remote.snack_redeemed_at
+      next.snack_redemption_synced = true
+      next.snack_conflict = Boolean(local.snack_redeemed && !Number.isNaN(localMs) && localMs > remoteMs)
+    } else {
+      next.snack_redeemed = true
+      next.snack_redeemed_at = local.snack_redeemed_at
+      next.snack_redemption_synced = true
+      next.snack_conflict = false
+    }
+  } else if (local.snack_redeemed) {
+    next.snack_redeemed = true
+    next.snack_redeemed_at = local.snack_redeemed_at
+    next.snack_redemption_synced = Boolean(local.snack_redemption_synced)
+    next.snack_conflict = Boolean(local.snack_conflict)
+  }
+
+  // Never let a remote pull wipe the local HMAC material if somehow missing.
+  if (!next.hmac_secret && local.hmac_secret) next.hmac_secret = local.hmac_secret
+  if (!next.payload_hmac && local.payload_hmac) next.payload_hmac = local.payload_hmac
+  if (!next.payload && local.payload) next.payload = local.payload
+  if (!next.issuance_source && local.issuance_source) next.issuance_source = local.issuance_source
+
+  return next
+}
+
 function csvCell(value: string | number | boolean | null | undefined): string {
   const str = value == null ? '' : String(value)
-  if (/[",\r\n]/.test(str)) {
+  if (str.includes('"') || str.includes(',') || str.includes(String.fromCharCode(13)) || str.includes(String.fromCharCode(10))) {
     return '"' + str.replace(/"/g, '""') + '"'
   }
   return str

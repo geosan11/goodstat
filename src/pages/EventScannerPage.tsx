@@ -295,13 +295,13 @@ export function EventScannerPage() {
       <form onSubmit={handleManualSubmit} data-testid="manual-scan-form" className="card space-y-3">
         <h2 className="type-section text-fg">Manual Code Input</h2>
         <p className="text-xs text-muted">
-          Enter or paste pass code (<code className="font-mono">GS|&lt;eventId&gt;|&lt;ticketId&gt;|&lt;type&gt;</code>)
+          Enter or paste pass code (<code className="font-mono">GS|&lt;eventId&gt;|&lt;ticketId&gt;|&lt;type&gt;|&lt;hmac&gt;</code>)
         </p>
         <div className="flex gap-2">
           <input
             data-testid="manual-scan-input"
             className="input min-h-11 flex-1 font-mono text-xs"
-            placeholder="GS|eventId|ticketId|SPECTATOR_VIP"
+            placeholder="GS|eventId|ticketId|SPECTATOR_VIP|hmac"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             required
@@ -365,9 +365,13 @@ export function EventScannerPage() {
           <h2 className="mt-2 text-3xl font-black tracking-tight">
             {flash.outcome === 'valid'
               ? 'VALID PASS ✓'
-              : flash.outcome === 'already_used'
-                ? 'ALREADY USED'
-                : flash.message.toUpperCase()}
+              : flash.outcome === 'already_redeemed_synced'
+                ? 'ALREADY REDEEMED (SYNCED)'
+                : flash.outcome === 'already_used'
+                  ? 'ALREADY USED'
+                  : flash.outcome === 'hmac_mismatch'
+                    ? 'INVALID PASS'
+                    : flash.message.toUpperCase()}
           </h2>
 
           {flash.ticket && (
@@ -379,13 +383,14 @@ export function EventScannerPage() {
             </div>
           )}
 
-          {flash.outcome === 'already_used' && (
+          {(flash.outcome === 'already_used' || flash.outcome === 'already_redeemed_synced') && (
             <p className="mt-3 text-sm font-bold" data-testid="already-used-time">
-              Redeemed at {formatLagosTimestamp(flash.usedAt)}
+              {flash.outcome === 'already_redeemed_synced' ? 'Already redeemed (synced) · ' : 'Redeemed at '}
+              {formatLagosTimestamp(flash.usedAt)}
             </p>
           )}
 
-          {flash.outcome === 'invalid' && (
+          {(flash.outcome === 'invalid' || flash.outcome === 'hmac_mismatch') && (
             <p className="mt-2 text-base font-bold">Invalid Pass</p>
           )}
 

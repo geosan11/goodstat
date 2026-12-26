@@ -1175,7 +1175,7 @@ export function GameLogPage() {
                 data-testid="quicklog-confirm-forfeit"
                 onClick={async () => {
                   if (!gameId) return
-                  await markBracketMatchForfeitLocal({ gameId, forfeitedSide: forfeitSide })
+                  await markBracketMatchForfeitLocal({ gameId, forfeitedSide: forfeitSide, actorUserId: user?.id ?? localUid ?? null })
                   setForfeitModalOpen(false)
                   setForfeitSide(null)
                 }}

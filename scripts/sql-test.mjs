@@ -1111,7 +1111,7 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
 
 
 // ---------------------------------------------------------------------------
-// Migration 0017: Jan 2nd 16-team tournament features (bracket, tickets, scanner, staff)
+// Migration 0017: Jan 2nd 16-team tournament features (bracket, tickets, scanner, staff, HMAC, earliest-redemption)
 // ---------------------------------------------------------------------------
 {
   const sql17 = readFileSync('supabase/migrations/0017_tournament_day_features.sql', 'utf8')
@@ -1119,7 +1119,12 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   await db.exec(sql17)
   ok(true, 'migration 0017_tournament_day_features applies twice cleanly (idempotent)')
 
-  // Create a tournament event hosted by owner
+  const hostFn = await db.query("select proname from pg_proc where proname in ('is_event_host','is_accepted_event_organizer') order by 1")
+  ok(hostFn.rows.length === 2, 'is_event_host and is_accepted_event_organizer helpers exist')
+
+  const trig = await db.query("select tgname from pg_trigger where tgname = 'trg_tickets_preserve_earliest_redemption'")
+  ok(trig.rows.length === 1, 'earliest-redemption BEFORE UPDATE trigger installed')
+
   const evRes = await as('authenticated', ids.owner, () =>
     db.query(
       "insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players) values ($1, 'Jan 2 Lagos Cup', 'J2LC26', 'Rowe Park', now() + interval '7 days', 20000, 16) returning id",
@@ -1129,7 +1134,6 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   const tourneyId = rows(evRes)[0]?.id
   ok(Boolean(tourneyId), 'host creates tournament event ' + (evRes.error || ''))
 
-  // Host assigns Bob as plain gate staff
   const staffRes = await as('authenticated', ids.owner, () =>
     db.query(
       "insert into public.event_staff (event_id, host_user_id, staff_user_id, staff_name, staff_contact, role) values ($1, $2, $3, 'Bob Gate', 'bob@example.com', 'staff') returning id",
@@ -1138,7 +1142,6 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   )
   ok(!staffRes.error && rows(staffRes).length === 1, 'host assigns gate staff ' + (staffRes.error || ''))
 
-  // Host writes a bracket match; plain gate staff (Bob) CANNOT edit bracket_matches
   const bmHost = await as('authenticated', ids.owner, () =>
     db.query(
       "insert into public.bracket_matches (event_id, round, match_index, team_a_name, team_b_name) values ($1, 'r16', 0, 'Lagos Ballers', 'Island Hoops') returning id",
@@ -1152,31 +1155,71 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   )
   ok(!bmStaffBlocked.error && rows(bmStaffBlocked).length === 0, 'gate staff cannot edit bracket_matches')
 
-  // Alice buys a separate VIP ticket; Bob (gate staff) CAN read and check-in the ticket; Carol (unrelated) CANNOT
-  const tktId = '11111111-1111-4111-8111-111111111111'
-  const payload = 'GS|' + tourneyId + '|' + tktId + '|SPECTATOR_VIP'
-  const tktIns = await as('authenticated', ids.alice, () =>
+  const bmRandomBlocked = await as('authenticated', ids.carol, () =>
     db.query(
-      "insert into public.tickets (id, event_id, user_id, attendee_name, ticket_type, has_snack_pack, amount_ngn, payment_status, payload) values ($1, $2, $3, 'Alice', 'SPECTATOR_VIP', true, 4500, 'paid', $4) returning id",
-      [tktId, tourneyId, ids.alice, payload],
+      "insert into public.bracket_matches (event_id, round, match_index, team_a_name) values ($1, 'r16', 1, 'Hackers') returning id",
+      [tourneyId],
     ),
   )
-  ok(!tktIns.error && rows(tktIns).length === 1, 'attendee creates spectator ticket ' + (tktIns.error || ''))
+  ok(!!bmRandomBlocked.error, 'random authenticated user cannot write bracket_matches')
+
+  const tktId = '11111111-1111-4111-8111-111111111111'
+  const hmacSecret = 'aabbccddeeff00112233445566778899'
+  const payloadHmac = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef'
+  const payload = 'GS|' + tourneyId + '|' + tktId + '|SPECTATOR_VIP|' + payloadHmac
+
+  const aliceSelfMint = await as('authenticated', ids.alice, () =>
+    db.query(
+      "insert into public.tickets (id, event_id, user_id, attendee_name, ticket_type, has_snack_pack, amount_ngn, payment_status, issuance_source, hmac_secret, payload_hmac, payload) values ($1, $2, $3, 'Alice', 'SPECTATOR_VIP', true, 4500, 'paid', 'paystack_verified', $4, $5, $6) returning id",
+      [tktId, tourneyId, ids.alice, hmacSecret, payloadHmac, payload],
+    ),
+  )
+  ok(!!aliceSelfMint.error, 'buyer cannot self-mint tickets via client RLS')
+
+  const hostIssue = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.tickets (id, event_id, user_id, attendee_name, ticket_type, has_snack_pack, amount_ngn, payment_status, issuance_source, issued_by, issued_at, audit_note, hmac_secret, payload_hmac, payload, paystack_reference) values ($1, $2, $3, 'Alice', 'SPECTATOR_VIP', true, 4500, 'paid', 'host_manual_override', $4, now(), 'cash at gate', $5, $6, $7, null) returning id",
+      [tktId, tourneyId, ids.alice, ids.owner, hmacSecret, payloadHmac, payload],
+    ),
+  )
+  ok(!hostIssue.error && rows(hostIssue).length === 1, 'host can issue audited ticket ' + (hostIssue.error || ''))
 
   const carolRead = await as('authenticated', ids.carol, () =>
     db.query('select * from public.tickets where event_id = $1', [tourneyId]),
   )
   ok(!carolRead.error && rows(carolRead).length === 0, 'unrelated user cannot read other attendees tickets')
 
-  const bobCheckIn = await as('authenticated', ids.bob, () =>
-    db.query("update public.tickets set gate_checked_in = true, gate_checked_in_at = now() where id = $1 returning gate_checked_in", [tktId]),
+  const aliceOwnRead = await as('authenticated', ids.alice, () =>
+    db.query('select id from public.tickets where id = $1', [tktId]),
   )
-  ok(!bobCheckIn.error && rows(bobCheckIn)[0]?.gate_checked_in === true, 'assigned gate staff can check in ticket ' + (bobCheckIn.error || ''))
+  ok(!aliceOwnRead.error && rows(aliceOwnRead).length === 1, 'ticket owner can read own ticket row')
+
+  const t1 = await as('authenticated', ids.bob, () =>
+    db.query("update public.tickets set gate_checked_in = true, gate_checked_in_at = timestamptz '2026-01-02 08:00:00+00' where id = $1 returning gate_checked_in_at", [tktId]),
+  )
+  ok(!t1.error, 'staff first check-in stored ' + (t1.error || ''))
+
+  const t2 = await as('authenticated', ids.bob, () =>
+    db.query("update public.tickets set gate_checked_in = true, gate_checked_in_at = timestamptz '2026-01-02 10:00:00+00' where id = $1 returning gate_checked_in_at", [tktId]),
+  )
+  ok(!t2.error, 'second check-in update accepted ' + (t2.error || ''))
+  const keptMs = new Date(rows(t2)[0]?.gate_checked_in_at).getTime()
+  const earlyMs = Date.parse('2026-01-02T08:00:00Z')
+  ok(keptMs === earlyMs, 'earliest gate_checked_in_at preserved (got ' + rows(t2)[0]?.gate_checked_in_at + ')')
 
   const bobScanLog = await as('authenticated', ids.bob, () =>
     db.query("insert into public.scan_logs (event_id, ticket_id, scanned_code, mode, result, scanner_user_id) values ($1, $2, $3, 'gate', 'valid', $4) returning id", [tourneyId, tktId, payload, ids.bob]),
   )
   ok(!bobScanLog.error && rows(bobScanLog).length === 1, 'assigned gate staff can write scan_logs ' + (bobScanLog.error || ''))
+
+  const carolScan = await as('authenticated', ids.carol, () =>
+    db.query("insert into public.scan_logs (event_id, scanned_code, mode, result) values ($1, 'GS|x', 'gate', 'invalid') returning id", [tourneyId]),
+  )
+  ok(!!carolScan.error, 'random authenticated user cannot write scan_logs')
+
+  const pol = await db.query("select polname, coalesce(pg_get_expr(polqual, polrelid),'') q, coalesce(pg_get_expr(polwithcheck, polrelid),'') w from pg_policy where polrelid = 'public.tickets'::regclass")
+  const blob = JSON.stringify(pol.rows)
+  ok(blob.includes('is_event_host') || blob.includes('is_accepted_event_organizer') || blob.includes('is_event_organizer'), 'tickets RLS uses host/organizer helpers')
 
   const anonGrant = await db.query("select count(*)::int n from information_schema.role_table_grants where table_schema = 'public' and table_name in ('bracket_matches','tickets','scan_logs','event_staff') and grantee = 'anon'")
   ok(anonGrant.rows[0].n === 0, 'anon has zero grants on tournament tables')

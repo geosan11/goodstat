@@ -1,5 +1,6 @@
 import { trackEvent } from './analytics'
 import { db, newId, getMeta, memberKey, setMeta, feedPostSyncPayload, type LocalFeedPost } from '../db/dexie'
+import { mergeTicketRedemptionAuthority } from './tickets'
 import { dataUrlToBlob, FEED_VIDEO_BUCKET, videoExtension } from './feedVideo'
 import { getSupabase } from './supabase'
 import type { AnalyticsEventEntry, ErrorLogEntry, SyncQueueItem, SyncTable } from './types'
@@ -422,7 +423,8 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
       const tbl = db.table(table)
       for (const r of rows) {
         const local = await tbl.get(String(r.id))
-        if (local && (local as { _dirty?: number })._dirty) continue
+        // Tickets always merge (earliest-redemption authority) even when dirty.
+        if (local && (local as { _dirty?: number })._dirty && table !== 'tickets') continue
         if (table === 'feed_posts' && local) {
           const prev = local as LocalFeedPost
           const incoming = { ...r } as Record<string, unknown>
@@ -434,6 +436,28 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
         }
         if (table === 'marketplace_listings') {
           await tbl.put({ photos: [], status: 'active', deleted_at: null, quantity: 1, ...r, sync_status: 'synced', _dirty: 0 } as never)
+          continue
+        }
+        if (table === 'tickets') {
+          const remoteTicket = {
+            gate_redemption_synced: false,
+            snack_redemption_synced: false,
+            gate_conflict: false,
+            snack_conflict: false,
+            paystack_reference: null,
+            issuance_source: 'paystack_verified',
+            issued_by: null,
+            issued_at: null,
+            audit_note: null,
+            hmac_secret: '',
+            payload_hmac: '',
+            ...r,
+          } as import('./types').EventTicket
+          const localTicket = local as (import('./types').EventTicket & { _dirty?: number }) | undefined
+          // Always apply earliest-redemption merge, even when local is dirty.
+          const merged = mergeTicketRedemptionAuthority(localTicket, remoteTicket)
+          const keepDirty = Boolean(localTicket && localTicket._dirty)
+          await tbl.put({ ...merged, _dirty: keepDirty ? 1 : 0 } as never)
           continue
         }
         await tbl.put(r as never)

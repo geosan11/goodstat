@@ -143,6 +143,7 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
       registration_id: r1.id,
       payment_status: 'paid',
       payment_reference: 'GTB-0042',
+      actorUserId: 'host-1',
     })
     expect(paid1?.payment_status).toBe('paid')
     expect(paid1?.payment_reference).toBe('GTB-0042')
@@ -276,7 +277,7 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
         jersey_size: 'L',
         preferred_position: ((i % 5) + 1) as 1 | 2 | 3 | 4 | 5,
       })
-      await updateRegistrationPaymentLocal({ registration_id: r.id, payment_status: 'paid' })
+      await updateRegistrationPaymentLocal({ registration_id: r.id, payment_status: 'paid', actorUserId: 'host-1' })
     }
 
     // 1 accepted organizer @ ₦20,000, paid manually

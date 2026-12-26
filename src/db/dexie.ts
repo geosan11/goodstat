@@ -31,11 +31,13 @@ import {
   type R16SlotRef,
 } from '../lib/bracket'
 import {
-  buildQrPayload, validatePassOffline, type OfflineValidationResult,
+  buildQrPayload, generateTicketHmacSecret, validatePassOffline, type OfflineValidationResult,
 } from '../lib/tickets'
+import type { TicketIssuanceSource } from '../lib/types'
 import {
   buildEventCode, DEFAULT_CHECKLIST_ITEMS, EVENT_COURT_MAX, EVENT_NOTES_MAX,
-  EVENT_TITLE_MAX, generateRegistrationNumber, normalizeContact, ORGANIZER_ROLE_MAX,
+  EVENT_TITLE_MAX, generateRegistrationNumber, matchesOrganizerInvite, normalizeContact, ORGANIZER_ROLE_MAX,
+  type UserIdentity,
 } from '../lib/events'
 
 export type LocalProfile = Profile & LocalFlags
@@ -1393,10 +1395,32 @@ export async function updateRegistrationPaymentLocal(input: {
   payment_status: RegistrationPaymentStatus
   payment_reference?: string | null
   payment_method?: 'manual' | 'paystack' | 'free'
+  /** Required for host-controlled paid/refunded flips (audited). */
+  actorUserId?: string | null
+  actorEmail?: string | null
+  actorHandle?: string | null
+  auditNote?: string | null
+  /** Internal: allow Paystack-verified webhook path without host check. */
+  _paystackVerified?: boolean
 }): Promise<LocalEventRegistration | null> {
   let updated: LocalEventRegistration | null = null
   const ts = nowIso()
-  await db.transaction('rw', db.event_registrations, db.sync_queue, async () => {
+  const existingProbe = await db.event_registrations.get(input.registration_id)
+  if (!existingProbe || existingProbe.deleted_at) return null
+
+  // Non-host clients cannot arbitrarily flip payment_status to paid/refunded.
+  // Only host/accepted-organizer (manual override) or verified Paystack webhook path.
+  if (input.payment_status === 'paid' || input.payment_status === 'refunded') {
+    if (!input._paystackVerified) {
+      await assertEventHostOrAcceptedOrganizer(existingProbe.event_id, {
+        userId: input.actorUserId ?? null,
+        email: input.actorEmail,
+        handle: input.actorHandle,
+      })
+    }
+  }
+
+  await db.transaction('rw', db.event_registrations, db.scan_logs, db.sync_queue, async () => {
     const existing = await db.event_registrations.get(input.registration_id)
     if (!existing || existing.deleted_at) return
     const next: LocalEventRegistration = {
@@ -1413,6 +1437,27 @@ export async function updateRegistrationPaymentLocal(input: {
     await db.event_registrations.put(next)
     await enqueue('event_registrations', 'upsert', next.id, stripLocal(next))
     updated = next
+
+    // Audit host manual payment confirmation / refund into scan_logs.
+    if (!input._paystackVerified && (input.payment_status === 'paid' || input.payment_status === 'refunded')) {
+      const audit: LocalEventScanLog = {
+        id: newId(),
+        event_id: existing.event_id,
+        ticket_id: null,
+        scanned_code: 'AUDIT|REG_PAYMENT|' + existing.id + '|' + input.payment_status + '|' + (input.auditNote ?? ''),
+        mode: 'gate',
+        result: 'valid',
+        attendee_name: existing.player_name,
+        ticket_type: 'TEAM',
+        scanner_user_id: input.actorUserId ?? null,
+        scanned_at: ts,
+        created_at: ts,
+        updated_at: ts,
+        _dirty: 1,
+      }
+      await db.scan_logs.put(audit)
+      await enqueue('scan_logs', 'upsert', audit.id, stripLocal(audit))
+    }
   })
   return updated
 }
@@ -1723,6 +1768,54 @@ export async function markStatClaimClaimedLocal(
 }
 
 
+async function assertEventHostOrAcceptedOrganizer(
+  eventId: string,
+  actor: { userId: string | null; email?: string | null; handle?: string | null },
+): Promise<void> {
+  if (!actor.userId) throw new Error('Sign in required.')
+  const event = await db.events.get(eventId)
+  if (!event || event.deleted_at) throw new Error('Event not found.')
+  if (event.host_user_id === actor.userId) return
+  const orgs = await db.event_organizers.where('event_id').equals(eventId).toArray()
+  const identity: UserIdentity = {
+    userId: actor.userId,
+    email: actor.email ?? null,
+    handle: actor.handle ?? null,
+  }
+  const ok = orgs.some(
+    (o) => !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity),
+  )
+  if (!ok) throw new Error('Only the host or an accepted co-organizer can do this.')
+}
+
+async function assertCanOfficiateBracket(
+  eventId: string,
+  actor: { userId: string | null; email?: string | null; handle?: string | null },
+): Promise<void> {
+  if (!actor.userId) throw new Error('Sign in required.')
+  try {
+    await assertEventHostOrAcceptedOrganizer(eventId, actor)
+    return
+  } catch {
+    /* fall through to table official check */
+  }
+  const identity: UserIdentity = {
+    userId: actor.userId,
+    email: actor.email ?? null,
+    handle: actor.handle ?? null,
+  }
+  const staff = await db.event_staff.where('event_id').equals(eventId).toArray()
+  const ok = staff.some(
+    (s) =>
+      !s.deleted_at &&
+      s.role === 'table_official' &&
+      ((s.staff_user_id && s.staff_user_id === actor.userId) ||
+        (identity.email && normalizeContact(s.staff_contact) === normalizeContact(identity.email)) ||
+        (identity.handle && normalizeContact(s.staff_contact) === normalizeContact(identity.handle ?? ''))),
+  )
+  if (!ok) throw new Error('Only the host, accepted co-organizer, or table official can do this.')
+}
+
 // ---------------------------------------------------------------------------
 // Tournament-day modules: 16-Team Bracket, Separate QR Tickets, Offline Scanner, Forfeit
 // ---------------------------------------------------------------------------
@@ -1732,7 +1825,15 @@ export async function generateEventBracketLocal(input: {
   eventId: string
   randomize?: boolean
   rng?: () => number
+  actorUserId?: string | null
+  actorEmail?: string | null
+  actorHandle?: string | null
 }): Promise<LocalBracketMatch[]> {
+  await assertEventHostOrAcceptedOrganizer(input.eventId, {
+    userId: input.actorUserId ?? null,
+    email: input.actorEmail,
+    handle: input.actorHandle,
+  })
   const ts = nowIso()
   let saved: LocalBracketMatch[] = []
   await db.transaction('rw', [db.event_registrations, db.bracket_matches, db.sync_queue], async () => {
@@ -1761,7 +1862,13 @@ export async function swapBracketR16SlotsLocal(
   eventId: string,
   first: R16SlotRef,
   second: R16SlotRef,
+  actor?: { userId?: string | null; email?: string | null; handle?: string | null },
 ): Promise<LocalBracketMatch[]> {
+  await assertEventHostOrAcceptedOrganizer(eventId, {
+    userId: actor?.userId ?? null,
+    email: actor?.email,
+    handle: actor?.handle,
+  })
   const ts = nowIso()
   let nextRows: LocalBracketMatch[] = []
   await db.transaction('rw', [db.bracket_matches, db.sync_queue], async () => {
@@ -1808,11 +1915,18 @@ export async function launchBracketMatchGameLocal(input: {
   actorUserId: string
   courtName: string | null
   eventTitle?: string | null
+  actorEmail?: string | null
+  actorHandle?: string | null
 }): Promise<string> {
   const existingMatch = await db.bracket_matches.get(input.matchId)
   if (!existingMatch || existingMatch.deleted_at) {
     throw new Error('Bracket match not found.')
   }
+  await assertCanOfficiateBracket(existingMatch.event_id, {
+    userId: input.actorUserId,
+    email: input.actorEmail,
+    handle: input.actorHandle,
+  })
   if (existingMatch.linked_game_id) {
     return existingMatch.linked_game_id
   }
@@ -1890,10 +2004,31 @@ export async function markBracketMatchForfeitLocal(input: {
   matchId?: string | null
   gameId?: string | null
   forfeitedSide: 'a' | 'b'
+  actorUserId?: string | null
+  actorEmail?: string | null
+  actorHandle?: string | null
 }): Promise<{ bracketUpdated: LocalBracketMatch[]; game: LocalGame | null }> {
   const ts = nowIso()
   let bracketUpdated: LocalBracketMatch[] = []
   let savedGame: LocalGame | null = null
+
+  // Resolve match first so we can authorize against its event_id before writing.
+  let preMatch: LocalBracketMatch | undefined
+  if (input.matchId) {
+    preMatch = await db.bracket_matches.get(input.matchId)
+  } else if (input.gameId) {
+    preMatch = await db.bracket_matches.where('linked_game_id').equals(input.gameId).first()
+  }
+  if (preMatch && !preMatch.deleted_at) {
+    await assertCanOfficiateBracket(preMatch.event_id, {
+      userId: input.actorUserId ?? null,
+      email: input.actorEmail,
+      handle: input.actorHandle,
+    })
+  } else if (!preMatch) {
+    // No linked bracket match — still require an actor id for the game-only forfeit path.
+    if (!input.actorUserId) throw new Error('Only the host, accepted co-organizer, or table official can do this.')
+  }
 
   await db.transaction('rw', [db.bracket_matches, db.games, db.sync_queue], async () => {
     let match: LocalBracketMatch | undefined
@@ -1963,16 +2098,48 @@ export async function issueEventTicketLocal(input: {
   ticket_type: TicketPassType
   has_snack_pack?: boolean
   amount_ngn: number
-  payment_status?: RegistrationPaymentStatus
   payment_method?: 'manual' | 'paystack' | 'free'
   payment_reference?: string | null
   ticket_id?: string
+  /** Required: verified Paystack path OR audited host manual override. */
+  issuance_source: TicketIssuanceSource
+  issued_by?: string | null
+  audit_note?: string | null
+  paystack_reference?: string | null
+  actorEmail?: string | null
+  actorHandle?: string | null
 }): Promise<LocalEventTicket> {
   const name = input.attendee_name.trim()
   if (!name) throw new Error('Attendee name is required.')
+
+  if (input.issuance_source === 'host_manual_override') {
+    await assertEventHostOrAcceptedOrganizer(input.event_id, {
+      userId: input.issued_by ?? null,
+      email: input.actorEmail,
+      handle: input.actorHandle,
+    })
+  } else if (input.issuance_source === 'paystack_verified') {
+    const ref = (input.paystack_reference ?? input.payment_reference ?? '').trim()
+    if (!ref) throw new Error('Verified Paystack reference is required to issue a ticket.')
+  } else {
+    throw new Error('Tickets can only be issued via verified Paystack or host manual override.')
+  }
+
+  // Spectator / snack tickets MUST never write into event_registrations.
+  if (input.ticket_type !== 'TEAM' && input.registration_id) {
+    // Allow linking a Fuel Pack addon to a team registration id for convenience,
+    // but never create/update event_registrations from this path.
+  }
+
   const ts = nowIso()
   const id = input.ticket_id ?? newId()
-  const payload = buildQrPayload(input.event_id, id, input.ticket_type)
+  const hmacSecret = generateTicketHmacSecret()
+  const built = buildQrPayload(input.event_id, id, input.ticket_type, hmacSecret)
+  const paystackRef =
+    input.issuance_source === 'paystack_verified'
+      ? (input.paystack_reference ?? input.payment_reference ?? '').trim() || null
+      : (input.paystack_reference?.trim() || null)
+
   const row: LocalEventTicket = {
     id,
     event_id: input.event_id,
@@ -1983,30 +2150,58 @@ export async function issueEventTicketLocal(input: {
     ticket_type: input.ticket_type,
     has_snack_pack: Boolean(input.has_snack_pack || input.ticket_type === 'SNACK_PACK'),
     amount_ngn: Math.max(0, Math.round(input.amount_ngn || 0)),
-    payment_status: input.payment_status ?? 'paid',
-    payment_method: input.payment_method ?? 'paystack',
-    payment_reference: input.payment_reference?.trim() || null,
-    payload,
+    payment_status: 'paid',
+    payment_method: input.payment_method ?? (input.issuance_source === 'paystack_verified' ? 'paystack' : 'manual'),
+    payment_reference: input.payment_reference?.trim() || paystackRef,
+    paystack_reference: paystackRef,
+    issuance_source: input.issuance_source,
+    issued_by: input.issued_by ?? null,
+    issued_at: ts,
+    audit_note: input.audit_note?.trim() || null,
+    hmac_secret: hmacSecret,
+    payload_hmac: built.payloadHmac,
+    payload: built.payload,
     gate_checked_in: false,
     gate_checked_in_at: null,
     snack_redeemed: false,
     snack_redeemed_at: null,
+    gate_redemption_synced: false,
+    snack_redemption_synced: false,
+    gate_conflict: false,
+    snack_conflict: false,
     deleted_at: null,
     created_at: ts,
     updated_at: ts,
     _dirty: 1,
   }
-  await db.transaction('rw', [db.tickets, db.sync_queue], async () => {
+
+  await db.transaction('rw', [db.tickets, db.scan_logs, db.sync_queue], async () => {
     await db.tickets.put(row)
     await enqueue('tickets', 'upsert', row.id, stripLocal(row))
+
+    if (input.issuance_source === 'host_manual_override') {
+      const audit: LocalEventScanLog = {
+        id: newId(),
+        event_id: input.event_id,
+        ticket_id: row.id,
+        scanned_code: 'AUDIT|TICKET_ISSUE|' + row.id + '|' + row.ticket_type + '|' + (input.audit_note ?? ''),
+        mode: 'gate',
+        result: 'valid',
+        attendee_name: row.attendee_name,
+        ticket_type: row.ticket_type,
+        scanner_user_id: input.issued_by ?? null,
+        scanned_at: ts,
+        created_at: ts,
+        updated_at: ts,
+        _dirty: 1,
+      }
+      await db.scan_logs.put(audit)
+      await enqueue('scan_logs', 'upsert', audit.id, stripLocal(audit))
+    }
   })
   return row
 }
 
-/**
- * Offline-first QR scan validation & redemption against local Dexie tickets.
- * Never requires internet; queues ticket update and scan log for Supabase sync.
- */
 export async function redeemEventTicketLocal(input: {
   eventId: string
   code: string
@@ -2034,6 +2229,10 @@ export async function redeemEventTicketLocal(input: {
         gate_checked_in_at: input.mode === 'gate' ? ts : prev.gate_checked_in_at,
         snack_redeemed: input.mode === 'snack' ? true : prev.snack_redeemed,
         snack_redeemed_at: input.mode === 'snack' ? ts : prev.snack_redeemed_at,
+        gate_redemption_synced: input.mode === 'gate' ? false : prev.gate_redemption_synced,
+        snack_redemption_synced: input.mode === 'snack' ? false : prev.snack_redemption_synced,
+        gate_conflict: input.mode === 'gate' ? false : prev.gate_conflict,
+        snack_conflict: input.mode === 'snack' ? false : prev.snack_conflict,
         updated_at: ts,
         _dirty: 1,
       }

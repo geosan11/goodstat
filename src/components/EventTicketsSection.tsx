@@ -10,7 +10,7 @@ import {
   TICKET_TIER_LABELS,
   TOURNAMENT_PRIZE_POT_SHARE,
 } from '../lib/tickets'
-import { formatNaira, initiateEventPaystackCheckout, isPaystackConfigured } from '../lib/events'
+import { formatNaira, initiateEventPaystackCheckout } from '../lib/events'
 import { addEventStaffLocal, issueEventTicketLocal, removeEventStaffLocal } from '../db/dexie'
 import type {
   BracketMatch,
@@ -83,26 +83,20 @@ export function EventTicketsSection({
     setBusy(true)
     setNotice(null)
     try {
+      // Tickets are ONLY created after verified Paystack success or host manual override.
+      // Checkout opens Paystack; webhook / verified callback issues the HMAC pass.
       const intent = initiateEventPaystackCheckout({
         registrationNumber: event.event_code + '-TKT',
         amountNgn: totalSpectatorPrice,
         email: userEmail,
       })
-      const created = await issueEventTicketLocal({
-        event_id: event.id,
-        user_id: actorUserId,
-        attendee_name: effectiveName,
-        attendee_email: userEmail,
-        ticket_type: tier,
-        has_snack_pack: includeSnack,
-        amount_ngn: totalSpectatorPrice,
-        payment_status: 'paid',
-        payment_method: isPaystackConfigured() ? 'paystack' : 'manual',
-        payment_reference: intent.reference,
-      })
-      setNotice('Pass issued: ' + created.payload)
+      setNotice(
+        intent.mode === 'paystack_ready'
+          ? intent.message + ' Your QR pass appears here only after Paystack verifies payment (or the host issues it manually).'
+          : intent.message,
+      )
     } catch (ex) {
-      setNotice(ex instanceof Error ? ex.message : 'Could not issue ticket.')
+      setNotice(ex instanceof Error ? ex.message : 'Could not start checkout.')
     } finally {
       setBusy(false)
     }
@@ -118,22 +112,47 @@ export function EventTicketsSection({
         amountNgn: SNACK_PACK_PRICE_NGN,
         email: userEmail,
       })
+      setNotice(
+        intent.mode === 'paystack_ready'
+          ? intent.message + ' Fuel Pack pass appears only after Paystack verifies payment (or the host issues it manually).'
+          : intent.message,
+      )
+    } catch (ex) {
+      setNotice(ex instanceof Error ? ex.message : 'Could not start Fuel Pack checkout.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleHostManualIssue(ticketType: 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK') {
+    if (!isHost || !effectiveName.trim()) return
+    setBusy(true)
+    setNotice(null)
+    try {
+      const amount =
+        ticketType === 'SPECTATOR_VIP' ? SPECTATOR_VIP_PRICE_NGN
+          : ticketType === 'SPECTATOR_REG' ? SPECTATOR_REG_PRICE_NGN
+            : ticketType === 'SNACK_PACK' ? SNACK_PACK_PRICE_NGN
+              : 0
+      const withSnack = (ticketType === 'SPECTATOR_REG' || ticketType === 'SPECTATOR_VIP') && includeSnack
       const created = await issueEventTicketLocal({
         event_id: event.id,
-        user_id: actorUserId,
-        registration_id: ownRegistrationId,
+        user_id: actorUserId || null,
+        registration_id: ticketType === 'SNACK_PACK' ? ownRegistrationId : null,
         attendee_name: effectiveName,
         attendee_email: userEmail,
-        ticket_type: 'SNACK_PACK',
-        has_snack_pack: true,
-        amount_ngn: SNACK_PACK_PRICE_NGN,
-        payment_status: 'paid',
-        payment_method: isPaystackConfigured() ? 'paystack' : 'manual',
-        payment_reference: intent.reference,
+        ticket_type: ticketType,
+        has_snack_pack: ticketType === 'SNACK_PACK' || withSnack,
+        amount_ngn: amount + (withSnack ? SNACK_PACK_PRICE_NGN : 0),
+        payment_method: 'manual',
+        payment_reference: 'HOST-' + Date.now().toString(36).toUpperCase(),
+        issuance_source: 'host_manual_override',
+        issued_by: actorUserId,
+        audit_note: 'Host manual cash/transfer override',
       })
-      setNotice('Player Fuel Pack pass issued: ' + created.payload)
+      setNotice('Host issued pass: ' + created.payload)
     } catch (ex) {
-      setNotice(ex instanceof Error ? ex.message : 'Could not add Fuel Pack.')
+      setNotice(ex instanceof Error ? ex.message : 'Could not issue ticket.')
     } finally {
       setBusy(false)
     }
@@ -265,6 +284,26 @@ export function EventTicketsSection({
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {isHost && (
+        <div className="card space-y-2" data-testid="host-manual-issue">
+          <span className="overline">Host Manual Pass Issue</span>
+          <p className="text-xs text-muted">
+            Use only after verifying cash/transfer. Creates an audited HMAC QR pass (never self-minted by buyers).
+          </p>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
+              Issue REG ₦{SPECTATOR_REG_PRICE_NGN.toLocaleString('en-NG')}
+            </button>
+            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
+              Issue VIP ₦{SPECTATOR_VIP_PRICE_NGN.toLocaleString('en-NG')}
+            </button>
+            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
+              Issue Fuel Pack ₦{SNACK_PACK_PRICE_NGN.toLocaleString('en-NG')}
+            </button>
+          </div>
         </div>
       )}
 

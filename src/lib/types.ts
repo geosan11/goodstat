@@ -472,10 +472,11 @@ export interface BracketMatch {
 }
 
 export type TicketPassType = 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
+export type TicketIssuanceSource = 'paystack_verified' | 'host_manual_override'
 
 /**
  * Separate tournament ticket / QR pass (never consumes Team Registration slots or appears in Roster).
- * QR payload format: GS|<eventId>|<ticketId>|<type>
+ * QR payload format: GS|<eventId>|<ticketId>|<type>|<hmac>
  */
 export interface EventTicket {
   id: string
@@ -490,18 +491,34 @@ export interface EventTicket {
   payment_status: RegistrationPaymentStatus
   payment_method: 'manual' | 'paystack' | 'free'
   payment_reference: string | null
+  /** Verified Paystack charge reference when issuance_source = paystack_verified. */
+  paystack_reference: string | null
+  issuance_source: TicketIssuanceSource
+  issued_by: string | null
+  issued_at: string | null
+  audit_note: string | null
+  /** Per-ticket secret used to verify the offline HMAC tag in the QR payload. */
+  hmac_secret: string
+  /** Hex HMAC-SHA256 of GS|<eventId>|<ticketId>|<type> with hmac_secret. */
+  payload_hmac: string
   payload: string
   gate_checked_in: boolean
   gate_checked_in_at: string | null
   snack_redeemed: boolean
   snack_redeemed_at: string | null
+  /** True once an authoritative server-side gate redemption has been pulled/synced. */
+  gate_redemption_synced: boolean
+  snack_redemption_synced: boolean
+  /** True if a later local redemption lost to an earlier server-side write. */
+  gate_conflict: boolean
+  snack_conflict: boolean
   deleted_at: string | null
   created_at: string
   updated_at: string
 }
 
 export type ScanMode = 'gate' | 'snack'
-export type ScanOutcome = 'valid' | 'already_used' | 'invalid' | 'not_eligible'
+export type ScanOutcome = 'valid' | 'already_used' | 'already_redeemed_synced' | 'invalid' | 'hmac_mismatch' | 'not_eligible'
 
 export interface EventScanLog {
   id: string

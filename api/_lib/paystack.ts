@@ -538,6 +538,17 @@ export interface WebhookProfileRow {
   organizer_event_credits?: number | null
 }
 
+export interface EventTicketWebhookMeta {
+  event_id: string
+  ticket_type: 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
+  attendee_name: string
+  attendee_email?: string | null
+  amount_ngn: number
+  has_snack_pack?: boolean
+  registration_id?: string | null
+  user_id?: string | null
+}
+
 export interface WebhookStore {
   /** Atomically claims event_key in paystack_webhook_events. Returns false if already processed. */
   claimWebhookEvent?(entry: { event_key: string; reference: string | null; event: string; user_id: string | null }): Promise<boolean>
@@ -547,6 +558,10 @@ export interface WebhookStore {
   getProfile(userId: string): Promise<WebhookProfileRow | null>
   updateProfile(userId: string, patch: Record<string, unknown>): Promise<string | null>
   logActivationEvent(userId: string, update: ExtractedWebhookUpdate): Promise<void>
+  /** Issue a verified tournament ticket after charge.success (HMAC payload generated server-side). */
+  issueVerifiedEventTicket?(input: EventTicketWebhookMeta & { paystack_reference: string }): Promise<{ ticket_id: string } | null>
+  /** Mark a team registration paid after verified Paystack charge (does not rely on client flips). */
+  markRegistrationPaidVerified?(input: { registration_id: string; paystack_reference: string }): Promise<boolean>
 }
 
 function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string): WebhookStore {
@@ -600,6 +615,64 @@ function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string)
         properties: { source: 'paystack_webhook', event: update.event, plan_code: update.plan_code, group: update.group },
       })
     },
+    async issueVerifiedEventTicket(input) {
+      const { randomBytes, createHmac } = await import('node:crypto')
+      const ticketId = crypto.randomUUID()
+      const hmacSecret = randomBytes(16).toString('hex')
+      const message = 'GS|' + input.event_id + '|' + ticketId + '|' + input.ticket_type
+      const payloadHmac = createHmac('sha256', hmacSecret).update(message).digest('hex')
+      const payload = message + '|' + payloadHmac
+      const row = {
+        id: ticketId,
+        event_id: input.event_id,
+        user_id: input.user_id ?? null,
+        registration_id: input.registration_id ?? null,
+        attendee_name: input.attendee_name,
+        attendee_email: input.attendee_email ?? null,
+        ticket_type: input.ticket_type,
+        has_snack_pack: Boolean(input.has_snack_pack || input.ticket_type === 'SNACK_PACK'),
+        amount_ngn: Math.max(0, Math.round(input.amount_ngn || 0)),
+        payment_status: 'paid',
+        payment_method: 'paystack',
+        payment_reference: input.paystack_reference,
+        paystack_reference: input.paystack_reference,
+        issuance_source: 'paystack_verified',
+        issued_by: null,
+        issued_at: new Date().toISOString(),
+        audit_note: 'paystack charge.success',
+        hmac_secret: hmacSecret,
+        payload_hmac: payloadHmac,
+        payload,
+        gate_checked_in: false,
+        snack_redeemed: false,
+        gate_redemption_synced: false,
+        snack_redemption_synced: false,
+        gate_conflict: false,
+        snack_conflict: false,
+      }
+      const { error } = await sb.from('tickets').upsert(row, { onConflict: 'paystack_reference' }).select('id').maybeSingle()
+      // Fallback: plain insert if unique on paystack_reference is absent
+      if (error) {
+        const ins = await sb.from('tickets').insert(row).select('id').maybeSingle()
+        if (ins.error) return null
+        return { ticket_id: String(ins.data?.id ?? ticketId) }
+      }
+      return { ticket_id: ticketId }
+    },
+    async markRegistrationPaidVerified(input) {
+      const { error } = await sb
+        .from('event_registrations')
+        .update({
+          payment_status: 'paid',
+          payment_method: 'paystack',
+          payment_reference: input.paystack_reference,
+          paid_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', input.registration_id)
+        .neq('payment_status', 'refunded')
+      return !error
+    },
   }
 }
 
@@ -645,6 +718,60 @@ export async function processPaystackWebhook(input: {
 
   const update = extractWebhookUpdate(payload, input.env)
   if (!update) {
+    // Still allow verified event_ticket charges that carry no subscription plan_code.
+    const meta = (payload?.data?.metadata ?? {}) as Record<string, unknown>
+    if (
+      payload?.event === 'charge.success' &&
+      meta.product === 'event_ticket' &&
+      typeof payload.data?.reference === 'string'
+    ) {
+      let storeEarly = input.store
+      if (!storeEarly) {
+        const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
+        const serviceRoleKey = input.env.SUPABASE_SERVICE_ROLE_KEY
+        if (!supabaseUrl || !serviceRoleKey) {
+          return { status: 503, body: { error: 'Supabase service role credentials are not configured.' } }
+        }
+        storeEarly = createSupabaseWebhookStore(supabaseUrl, serviceRoleKey)
+      }
+      if (storeEarly.issueVerifiedEventTicket) {
+        const eventId = typeof meta.event_id === 'string' ? meta.event_id : ''
+        const ticketType = typeof meta.ticket_type === 'string' ? meta.ticket_type : ''
+        const attendeeName = typeof meta.attendee_name === 'string' ? meta.attendee_name : ''
+        const amountNgn = typeof meta.amount_ngn === 'number' ? meta.amount_ngn : Math.round((payload.data?.amount ?? 0) / 100)
+        const validTypes = ['TEAM', 'SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
+        const reference = payload.data.reference.trim()
+        if (eventId && attendeeName && validTypes.includes(ticketType)) {
+          if (storeEarly.claimWebhookEvent) {
+            const claimed = await storeEarly.claimWebhookEvent({
+              event_key: 'charge.success:' + reference + ':event_ticket',
+              reference,
+              event: 'charge.success',
+              user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
+            })
+            if (!claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
+          }
+          const issued = await storeEarly.issueVerifiedEventTicket({
+            event_id: eventId,
+            ticket_type: ticketType as 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK',
+            attendee_name: attendeeName,
+            attendee_email: typeof meta.attendee_email === 'string' ? meta.attendee_email : (payload.data?.customer?.email ?? null),
+            amount_ngn: amountNgn,
+            has_snack_pack: Boolean(meta.has_snack_pack),
+            registration_id: typeof meta.registration_id === 'string' ? meta.registration_id : null,
+            user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
+            paystack_reference: reference,
+          })
+          if (ticketType === 'TEAM' && typeof meta.registration_id === 'string' && storeEarly.markRegistrationPaidVerified) {
+            await storeEarly.markRegistrationPaidVerified({
+              registration_id: meta.registration_id,
+              paystack_reference: reference,
+            })
+          }
+          return { status: 200, body: { received: true, updated: true, ticket_id: issued?.ticket_id ?? null } }
+        }
+      }
+    }
     return { status: 200, body: { received: true, ignored: true } }
   }
 
@@ -763,6 +890,42 @@ export async function processPaystackWebhook(input: {
     } catch { /* non-fatal */ }
   }
 
+  // Tournament ticket issuance (verified Paystack only) — metadata.product = 'event_ticket'
+  let ticketIssued: string | null = null
+  try {
+    const meta = (payload.data?.metadata ?? {}) as Record<string, unknown>
+    const product = typeof meta.product === 'string' ? meta.product : ''
+    if (update.event === 'charge.success' && product === 'event_ticket' && update.reference && store.issueVerifiedEventTicket) {
+      const eventId = typeof meta.event_id === 'string' ? meta.event_id : ''
+      const ticketType = typeof meta.ticket_type === 'string' ? meta.ticket_type : ''
+      const attendeeName = typeof meta.attendee_name === 'string' ? meta.attendee_name : ''
+      const amountNgn = typeof meta.amount_ngn === 'number' ? meta.amount_ngn : Math.round((payload.data?.amount ?? 0) / 100)
+      const validTypes = ['TEAM', 'SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
+      if (eventId && attendeeName && validTypes.includes(ticketType)) {
+        const issued = await store.issueVerifiedEventTicket({
+          event_id: eventId,
+          ticket_type: ticketType as 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK',
+          attendee_name: attendeeName,
+          attendee_email: typeof meta.attendee_email === 'string' ? meta.attendee_email : update.email,
+          amount_ngn: amountNgn,
+          has_snack_pack: Boolean(meta.has_snack_pack),
+          registration_id: typeof meta.registration_id === 'string' ? meta.registration_id : null,
+          user_id: typeof meta.user_id === 'string' ? meta.user_id : targetUserId,
+          paystack_reference: update.reference,
+        })
+        ticketIssued = issued?.ticket_id ?? null
+        if (ticketType === 'TEAM' && typeof meta.registration_id === 'string' && store.markRegistrationPaidVerified) {
+          await store.markRegistrationPaidVerified({
+            registration_id: meta.registration_id,
+            paystack_reference: update.reference,
+          })
+        }
+      }
+    }
+  } catch {
+    /* ticket issuance must not fail the subscription webhook ack */
+  }
+
   return {
     status: 200,
     body: {
@@ -774,6 +937,7 @@ export async function processPaystackWebhook(input: {
       subscription_status: update.subscription_status,
       organizer_status: update.organizer_status,
       organizer_event_credits_delta: update.organizer_event_credits_delta,
+      ticket_id: ticketIssued,
     },
   }
 }

@@ -66,7 +66,7 @@ export function EventBracketTab({
     setError(null)
     setBusy(true)
     try {
-      await generateEventBracketLocal({ eventId: event.id, randomize })
+      await generateEventBracketLocal({ eventId: event.id, randomize, actorUserId })
       setSwapMode(false)
       setSwapFirst(null)
     } catch (e) {
@@ -89,7 +89,7 @@ export function EventBracketTab({
     setError(null)
     setBusy(true)
     try {
-      await swapBracketR16SlotsLocal(event.id, swapFirst, { matchIndex, side })
+      await swapBracketR16SlotsLocal(event.id, swapFirst, { matchIndex, side }, { userId: actorUserId })
       setSwapFirst(null)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not swap slots.')
@@ -137,7 +137,7 @@ export function EventBracketTab({
     setError(null)
     setBusy(true)
     try {
-      await markBracketMatchForfeitLocal({ matchId: match.id, forfeitedSide })
+      await markBracketMatchForfeitLocal({ matchId: match.id, forfeitedSide, actorUserId })
       setForfeitConfirm(null)
       setSelectedMatchId(null)
     } catch (e) {

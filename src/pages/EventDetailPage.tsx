@@ -679,6 +679,10 @@ export function EventDetailPage() {
                                 payment_status: 'paid',
                                 payment_method: 'manual',
                                 payment_reference: payRegRef,
+                                actorUserId: uid,
+                                actorEmail: user?.email ?? null,
+                                actorHandle: profile?.handle ?? null,
+                                auditNote: 'Host marked team registration paid',
                               })
                               if (!eventTickets.some((t) => !t.deleted_at && t.registration_id === reg.id && t.ticket_type === 'TEAM')) {
                                 await issueEventTicketLocal({
@@ -688,9 +692,13 @@ export function EventDetailPage() {
                                   attendee_name: reg.player_name,
                                   ticket_type: 'TEAM',
                                   amount_ngn: reg.amount_ngn,
-                                  payment_status: 'paid',
                                   payment_method: 'manual',
                                   payment_reference: payRegRef || reg.registration_number,
+                                  issuance_source: 'host_manual_override',
+                                  issued_by: uid,
+                                  audit_note: 'Host marked team registration paid',
+                                  actorEmail: user?.email ?? null,
+                                  actorHandle: profile?.handle ?? null,
                                 })
                               }
                               setPayingRegId(null)
@@ -716,7 +724,7 @@ export function EventDetailPage() {
                       <div className="flex justify-end">
                         <button
                           type="button"
-                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded' })}
+                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded', actorUserId: uid, actorEmail: user?.email ?? null, actorHandle: profile?.handle ?? null, auditNote: 'Host marked refunded' })}
                           className="text-[11px] font-semibold text-muted hover:text-danger"
                         >
                           Mark refunded
