@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { handleNetlifyPaystackInitialize } from './paystack-initialize.js'
+import { handleNetlifyPaystackInitialize } from '../functions/paystack-initialize.js'
 
 describe('Netlify Function: paystack-initialize', () => {
   const env = {

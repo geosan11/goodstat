@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { handleNetlifyPaystackWebhook } from './paystack-webhook.js'
+import { handleNetlifyPaystackWebhook } from '../functions/paystack-webhook.js'
 import type { WebhookProfileRow, WebhookStore } from '../../api/_lib/paystack.js'
 
 const SECRET = 'sk_test_webhook_secret'
