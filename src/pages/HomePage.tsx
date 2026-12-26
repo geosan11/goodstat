@@ -6,7 +6,6 @@ import { STARTERS_PER_SIDE } from '../lib/roster'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
 import { useAuth } from '../auth/AuthProvider'
 import { canCreateGame, partitionGameHistory } from '../lib/plans'
-import { UpgradeCard } from '../components/UpgradeCard'
 import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
@@ -55,7 +54,7 @@ export function HomePage() {
 
 
   const allowedToCreate = canCreateGame(games.length, profile)
-  const { visible, lockedCount } = partitionGameHistory(games, profile)
+  const { visible } = partitionGameHistory(games, profile)
   const teamNameById = new Map(teams.map((t) => [t.id, t.name]))
 
   async function createFromSetup(setup: GameSetupResult) {
@@ -236,14 +235,6 @@ export function HomePage() {
             )
           })}
         </ul>
-      )}
-
-      {lockedCount > 0 && (
-        <UpgradeCard
-          compact
-          title={lockedCount + ' older ' + (lockedCount === 1 ? 'game' : 'games') + ' in your history'}
-          description="Full game history is unlocked with goodStat Pro (₦2,000/month)."
-        />
       )}
 
       <GameSetupModal

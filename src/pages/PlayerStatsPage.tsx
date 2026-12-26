@@ -10,6 +10,7 @@ import { FollowButton } from '../components/FollowButton'
 import { ShareCardSheet } from '../components/ShareCardSheet'
 import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
 import type { FeedPost } from '../lib/types'
+import { isHooperProActive } from '../lib/plans'
 import {
   computePlayerProfileStats,
   computePlayerShowcase,
@@ -475,6 +476,8 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   }
 
   const h = data.header
+  const matchedProfile = h.userId ? (profiles ?? []).find((pr) => pr.id === h.userId) ?? null : null
+  const isVerifiedHooper = isHooperProActive(matchedProfile)
   const c = data.career
   const sh = c.shooting
   const subtitle = [
@@ -615,6 +618,15 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                         <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
                         {showcase.playstyle.label}
                       </span>
+                      {isVerifiedHooper && (
+                        <span
+                          data-testid="verified-hooper-badge"
+                          title="Hooper Pro member"
+                          className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-fill px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-white"
+                        >
+                          ✓ Verified Hooper
+                        </span>
+                      )}
                     </div>
                     {(subtitle || h.currentTeamName) && (
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted" data-testid="player-team-strip">

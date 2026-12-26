@@ -3,6 +3,13 @@
 export type Position = 'PG' | 'SG' | 'SF' | 'PF' | 'C'
 export type PlanTier = 'free' | 'pro'
 export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
+export type OrganizerStatus = 'free' | 'active' | 'past_due' | 'canceled'
+export type PlanOfferCode =
+  | 'hooper_pro_monthly'
+  | 'hooper_pro_quarterly'
+  | 'hooper_pro_yearly'
+  | 'organizer_event_pass'
+  | 'organizer_pro_monthly'
 export type TeamRole = 'owner' | 'member'
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
 export type GameStatus = 'scheduled' | 'live' | 'completed'
@@ -47,6 +54,11 @@ export interface Profile {
   paystack_customer_code: string | null
   paystack_subscription_code: string | null
   subscription_updated_at: string | null
+  plan_code?: PlanOfferCode | string | null
+  pro_expires_at?: string | null
+  organizer_status?: OrganizerStatus | null
+  organizer_expires_at?: string | null
+  organizer_event_credits?: number | null
   created_at: string
   updated_at: string
 }

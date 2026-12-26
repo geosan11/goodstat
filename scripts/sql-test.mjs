@@ -1056,5 +1056,42 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!delUnclaimed.error && rows(delUnclaimed).length === 1, 'creator can revoke unclaimed token')
 }
 
+
+// ---------------------------------------------------------------------------
+// Migration 0016: Freemium tiers (Free + Hooper Pro + Organizer Pass/Pro)
+// ---------------------------------------------------------------------------
+{
+  const sql16 = readFileSync('supabase/migrations/0016_freemium_tiers.sql', 'utf8')
+  await db.exec(sql16)
+  await db.exec(sql16)
+  ok(true, 'migration 0016_freemium_tiers applies twice cleanly (idempotent)')
+
+  // Authenticated user cannot self-grant organizer_status or organizer_event_credits
+  const selfOrg = await as('authenticated', ids.alice, () =>
+    db.query("update public.profiles set organizer_status = 'active', organizer_event_credits = 5 where id = $1", [ids.alice])
+  )
+  ok(!!selfOrg.error, 'authenticated user cannot self-grant organizer_status or organizer_event_credits')
+
+  const selfPlanCode = await as('authenticated', ids.alice, () =>
+    db.query("update public.profiles set plan_code = 'hooper_pro_yearly', pro_expires_at = now() + interval '365 days' where id = $1", [ids.alice])
+  )
+  ok(!!selfPlanCode.error, 'authenticated user cannot self-grant plan_code or pro_expires_at')
+
+  // Service role CAN update Freemium billing columns (Paystack webhook)
+  const webhookGrant = await as('service_role', null, () =>
+    db.query(
+      "update public.profiles set plan_tier = 'pro', subscription_status = 'active', plan_code = 'hooper_pro_yearly', pro_expires_at = now() + interval '365 days', organizer_status = 'active', organizer_event_credits = 2 where id = $1 returning plan_code, organizer_status, organizer_event_credits",
+      [ids.alice],
+    ),
+  )
+  ok(
+    !webhookGrant.error &&
+      rows(webhookGrant)[0]?.plan_code === 'hooper_pro_yearly' &&
+      rows(webhookGrant)[0]?.organizer_status === 'active' &&
+      rows(webhookGrant)[0]?.organizer_event_credits === 2,
+    'service_role webhook can activate Hooper Pro + Organizer Pass columns ' + (webhookGrant.error || ''),
+  )
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

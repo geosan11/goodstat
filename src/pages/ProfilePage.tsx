@@ -4,8 +4,8 @@ import { Link } from 'react-router-dom'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
-import { isProActive, subscriptionLabel } from '../lib/plans'
-import { UpgradeCard } from '../components/UpgradeCard'
+import { isHooperProActive, isOrganizerActive, planSummaryLabel } from '../lib/plans'
+import { UpgradeSheet } from '../components/UpgradeSheet'
 import type { Position } from '../lib/types'
 import { HeightInputs } from '../components/HeightInputs'
 import { AvatarPicker } from '../components/AvatarPicker'
@@ -140,7 +140,9 @@ export function ProfilePage() {
   }
 
   const isEmpty = !profile || (!profile.handle && !profile.display_name)
-  const pro = isProActive(profile)
+  const pro = isHooperProActive(profile)
+  const organizer = isOrganizerActive(profile)
+  const [upgradeOpen, setUpgradeOpen] = useState(false)
   const c = careerStats?.career
 
   return (
@@ -245,20 +247,34 @@ export function ProfilePage() {
         {msg && <p role="status" className="text-xs font-semibold">{msg}</p>}
       </form>
 
-      {pro ? (
-        <div className="card flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-bold text-ok">Plan: {subscriptionLabel(profile?.subscription_status)}</p>
-            <p className="text-[11px] text-muted">Unlimited pickup &amp; team games and full history unlocked.</p>
+      <div className="card flex flex-wrap items-center justify-between gap-3" data-testid="profile-billing-card">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <p className={'text-xs font-extrabold ' + (pro || organizer ? 'text-ok' : 'text-fg')}>
+              Plan: {planSummaryLabel(profile)}
+            </p>
+            {pro && (
+              <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand">
+                Verified Hooper
+              </span>
+            )}
           </div>
+          <p className="mt-0.5 text-[11px] text-muted">
+            {pro || organizer
+              ? 'Active paid perks unlocked alongside free unlimited pickup tracking.'
+              : 'Unlimited pickup Quick-Log, full game history & 9:16 Share Cards are Free forever.'}
+          </p>
         </div>
-      ) : (
-        <UpgradeCard
-          compact
-          title={'Plan: ' + subscriptionLabel(profile?.subscription_status)}
-          description="Free tier includes 2 test games. Upgrade to Pro (₦2,000/month via Paystack) for unlimited games and full history."
-        />
-      )}
+        <button
+          type="button"
+          data-testid="open-upgrade-sheet-btn"
+          onClick={() => setUpgradeOpen(true)}
+          className="btn-brand min-h-9 shrink-0 px-3.5 text-xs font-black"
+        >
+          {pro && organizer ? 'Manage Plans' : 'View Plans & Upgrade'}
+        </button>
+      </div>
+      <UpgradeSheet open={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
 
       {/* Progressive disclosure for secondary settings so /profile stays calm and scannable */}
       <details className="card group" data-testid="profile-alerts-disclosure">
