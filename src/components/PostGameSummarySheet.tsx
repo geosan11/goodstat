@@ -38,7 +38,7 @@ export function PostGameSummarySheet({
       ariaLabel="Game complete highlights"
       testId="postgame-celebration-sheet"
       containerClassName="flex items-end justify-center sm:items-center sm:p-4"
-      panelClassName="w-full max-w-md overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
+      panelClassName="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
     >
       <div className="h-1.5 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]" />
       <div className="space-y-3.5 bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] p-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] sm:pb-5">
@@ -118,7 +118,7 @@ export function PostGameSummarySheet({
           >
             Share 9:16 Card
           </button>
-          <div className="flex items-center gap-2">
+          <div className="flex items-stretch gap-2">
             {firstClaimable && onSendClaimLink && (
               <button
                 type="button"

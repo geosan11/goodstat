@@ -1,5 +1,5 @@
 import { boxScores } from './stats'
-import type { FeedPost, Game, GameEvent, GamePlayer } from './types'
+import type { FeedPost, Game, GameEvent, GamePlayer, Profile } from './types'
 
 export interface HotCourtPulse {
   courtName: string
@@ -32,6 +32,7 @@ export function computeFeedPulse(input: {
   gamePlayers: GamePlayer[]
   gameEvents: GameEvent[]
   posts: FeedPost[]
+  profiles?: Profile[]
   now?: number
 }): FeedPulseData {
   const now = input.now ?? Date.now()
@@ -103,12 +104,17 @@ export function computeFeedPulse(input: {
     for (const p of gp) {
       const box = boxes.get(p.id)
       if (!box || (box.pts === 0 && box.fga === 0)) continue
-      const name = p.guest_name?.trim() || 'Player'
+      const profileName = p.user_id
+        ? input.profiles?.find((pr) => pr.id === p.user_id)?.display_name?.trim()
+        : ''
+      const name = p.guest_name?.trim() || profileName || 'Player'
       const playerKey = p.user_id ? 'u:' + p.user_id : 'n:' + name.toLowerCase()
       let row = acc.get(playerKey)
       if (!row) {
         row = { playerKey, name, pts: 0, fgm: 0, fga: 0, games: new Set() }
         acc.set(playerKey, row)
+      } else if (row.name === 'Player' && name !== 'Player') {
+        row.name = name
       }
       row.pts += box.pts
       row.fgm += box.fgm

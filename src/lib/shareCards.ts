@@ -487,7 +487,7 @@ export function renderPlayerShareCard(
   ctx.font = `600 24px ${FONT_STACK}`
   ctx.fillStyle = p.muted
   const dateLabel = formatShareDate(input.gameDate)
-  const metaSub = input.gameTitle ? `${input.gameTitle}  ·  ${dateLabel}` : dateLabel
+  const metaSub = [input.gameTitle, dateLabel].filter(Boolean).join('  ·  ')
   const subFit = fitText(ctx, metaSub, SHARE_CARD_WIDTH - 176, 24, 18, 600)
   ctx.font = `600 ${subFit.size}px ${FONT_STACK}`
   ctx.fillText(subFit.text, 88, metaY + 38)
@@ -726,7 +726,7 @@ export function renderGameRecapShareCard(
   ctx.textBaseline = 'middle'
   ctx.font = `800 26px ${FONT_STACK}`
   ctx.fillStyle = p.accentText
-  ctx.fillText(input.gameStatus === 'live' ? 'LIVE SCORE' : 'FINAL SCORE', SHARE_CARD_WIDTH / 2, boardY + 62)
+  ctx.fillText(input.gameStatus === 'live' ? 'LIVE SCORE' : input.gameStatus === 'scheduled' ? 'SCHEDULED' : 'FINAL SCORE', SHARE_CARD_WIDTH / 2, boardY + 62)
 
   const leftCenter = 88 + innerW * 0.25
   const rightCenter = 88 + innerW * 0.75
@@ -914,6 +914,6 @@ export function buildShareCaption(
   }
   const top = recapInput.topPerformers[0]
   const topLine = top ? ` Top scorer: ${top.name} (${top.pts} PTS, ${top.reb} REB, ${top.ast} AST).` : ''
-  const prefix = recapInput.gameStatus === 'live' ? 'LIVE' : 'FINAL'
+  const prefix = recapInput.gameStatus === 'live' ? 'LIVE' : recapInput.gameStatus === 'scheduled' ? 'SCHEDULED' : 'FINAL'
   return `${prefix} at ${recapInput.courtName}: ${recapInput.homeLabel} ${recapInput.homeScore}–${recapInput.awayScore} ${recapInput.awayLabel}.${topLine} Logged on goodStat: ${GOODSTAT_SHARE_URL}`
 }

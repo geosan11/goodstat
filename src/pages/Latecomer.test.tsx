@@ -31,7 +31,7 @@ describe('Latecomer: + Add player after the game begins', () => {
       </AuthProvider>,
     )
     await screen.findByTestId('mini-court-lineup')
-    expect(screen.getByTestId('add-latecomer')).toBeInTheDocument() // ready
+    expect(await screen.findByTestId('add-latecomer')).toBeInTheDocument() // ready
     await user.click(screen.getByTestId('game-start'))
     await screen.findByTestId('game-pause')
     const before = (await db.games.get(g.id))!

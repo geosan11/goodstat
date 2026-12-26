@@ -24,8 +24,8 @@ const RESULT_WORD = { W: 'Win', L: 'Loss', T: 'Tie' } as const
 
 function StatCell({ value, label }: { value: number | string; label: string }) {
   return (
-    <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap px-1 tabular-nums">
-      <span className="text-[11px] font-black text-fg">{value}</span>
+    <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap px-0.5 tabular-nums min-[390px]:px-1">
+      <span className="text-[10px] font-black text-fg min-[390px]:text-[11px]">{value}</span>
       <span className="text-[10px] font-bold tracking-wide text-muted">{label}</span>
     </span>
   )
@@ -55,7 +55,7 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
       {/* Center: stat capsule + rating */}
       <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5">
         <div
-          className="inline-flex max-w-full items-center divide-x divide-line rounded-full border border-line bg-surface-2/60 px-1 py-0.5"
+          className="inline-flex max-w-full min-w-0 items-center overflow-hidden divide-x divide-line rounded-full border border-line bg-surface-2/60 px-0.5 py-0.5 min-[390px]:px-1"
           data-testid="player-match-stats"
         >
           <StatCell value={s.pts} label="PTS" />

@@ -93,7 +93,7 @@ export function StoriesStrip() {
               <Circle ring={isLive ? 'live' : 'plain'}>
                 <span className="flex flex-col items-center leading-none">
                   <span className="text-[13px] font-black tabular-nums">{g.home_score}–{g.away_score}</span>
-                  <span className={'mt-1 text-[9px] font-bold uppercase tracking-wide ' + (isLive ? 'text-brand-muted' : 'text-muted')}>
+                  <span className={'mt-1 text-[10px] font-bold uppercase tracking-wide ' + (isLive ? 'text-brand-muted' : 'text-muted')}>
                     {isLive ? 'Live' : g.status === 'completed' ? 'Final' : 'Later'}
                   </span>
                 </span>

@@ -236,14 +236,9 @@ export function seasonPlayers(players: GamePlayer[], events: GameEvent[]): Seaso
       boxes = boxScores(byGame.get(p.game_id) ?? [], ids)
       boxesByGame.set(p.game_id, boxes)
     }
+    // lineFromBox already carries ft_miss / fg2_miss / fg3_miss from the box score.
+    // Do not re-add misses from raw events here, or every miss is counted twice.
     const line = lineFromBox(boxes.get(p.id) ?? emptyBox(p.id))
-    // Misses are not part of BoxScore; add them from the raw events for this player.
-    for (const e of byGame.get(p.game_id) ?? []) {
-      if (e.game_player_id !== p.id) continue
-      if (e.event_type === 'ft_miss') line.ft_miss++
-      else if (e.event_type === 'fg2_miss') line.fg2_miss++
-      else if (e.event_type === 'fg3_miss') line.fg3_miss++
-    }
     let s = out.get(key)
     if (!s) {
       s = { key, name: name || 'Player', avatarUrl: p.avatar_url ?? null, games: 0, total: emptyLine(), gameIds: new Set() }

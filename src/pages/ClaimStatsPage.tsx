@@ -205,8 +205,8 @@ export function ClaimStatsPage() {
               { label: 'BLK', value: s.blk, sub: null },
               { label: 'FG%', value: fgPctText, sub: null },
             ].map((cell) => (
-              <div key={cell.label} className="rounded-xl border border-line bg-surface-2 px-1.5 py-2.5">
-                <p className="text-lg font-black tabular-nums text-fg">{cell.value}</p>
+              <div key={cell.label} className="min-w-0 rounded-xl border border-line bg-surface-2 px-1 py-2.5">
+                <p className="whitespace-nowrap text-[15px] font-black tabular-nums text-fg sm:text-lg">{cell.value}</p>
                 <p className="text-[10px] font-bold uppercase tracking-wider text-muted">{cell.label}</p>
                 {cell.sub && (
                   <p className="mt-0.5 whitespace-nowrap text-[10px] font-bold tabular-nums text-brand">{cell.sub}</p>

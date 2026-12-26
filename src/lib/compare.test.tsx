@@ -141,6 +141,25 @@ describe('compare aggregation', () => {
     expect(tot.flatMap((s) => s.rows).find((r) => r.key === 'gp')!.right.text).toBe('2')
     expect(tot.flatMap((s) => s.rows).find((r) => r.key === 'tov')!.lowerIsBetter).toBe(true)
   })
+
+  it('does not double-count missed shots in season player comparison', () => {
+    const now = ''
+    const p = (id: string, game: string, name: string): GamePlayer => ({ id, game_id: game, user_id: null, guest_name: name, side: 'home', jersey_number: null, created_at: now, updated_at: now })
+    const e = (id: string, game: string, pid: string, t: EventType): GameEvent => ({ id, client_id: id, game_id: game, game_player_id: pid, recorded_by: 'u', event_type: t, period: null, occurred_at: now, voided: false, created_at: now, updated_at: now })
+    const players = [p('a1', 'g1', 'Tunde')]
+    const events = [
+      e('1', 'g1', 'a1', 'fg2_made'),
+      e('2', 'g1', 'a1', 'fg2_made'),
+      e('3', 'g1', 'a1', 'fg2_miss'),
+    ]
+    const tunde = seasonPlayers(players, events).find((s) => s.key === 'n:tunde')!
+    expect(tunde.total.fg2).toBe(2)
+    expect(tunde.total.fg2_miss).toBe(1)
+    const fga = tunde.total.fg2 + tunde.total.fg3 + tunde.total.fg2_miss + tunde.total.fg3_miss
+    expect(fga).toBe(3)
+    const rows = seasonCompareSections(tunde, tunde, 'totals').flatMap((s) => s.rows)
+    expect(rows.find((r) => r.key === 'fg_pct')!.left.text).toBe('66.7% (2/3)')
+  })
 })
 
 describe('Game stats tabs: Team vs Team and Player vs Player', () => {

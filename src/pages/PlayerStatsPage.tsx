@@ -566,7 +566,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
       </div>
 
       <div
-        className="relative -mx-2 overflow-x-hidden px-2 transition-[height] duration-300 ease-out"
+        className="relative -mx-2 overflow-x-hidden transition-[height] duration-300 ease-out"
         style={{ height: paneHeight }}
         data-testid="profile-swipe-viewport"
         data-pane={pane}
@@ -584,7 +584,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             data-testid="profile-overview-pane"
             aria-hidden={!overviewActive}
             inert={!overviewActive ? true : undefined}
-            className="w-1/2 shrink-0 space-y-3 px-0.5 pb-4"
+            className="w-1/2 shrink-0 space-y-3 px-2 pb-4"
           >
             <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
               <div
@@ -684,7 +684,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
             data-testid="profile-stats-pane"
             aria-hidden={overviewActive}
             inert={overviewActive ? true : undefined}
-            className="w-1/2 shrink-0 space-y-3 px-0.5 pb-4"
+            className="w-1/2 shrink-0 space-y-3 px-2 pb-4"
           >
             <div className="flex items-center justify-between gap-2 px-0.5">
               <p className="min-w-0 truncate text-sm font-black text-fg">{h.displayName}</p>

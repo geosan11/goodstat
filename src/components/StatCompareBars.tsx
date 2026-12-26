@@ -77,7 +77,7 @@ function StatRow({ row }: { row: CompareRow }) {
         <span className={'text-left ' + valCls('left')} data-testid="compare-left-value">{row.left.text}</span>
         <span className="max-w-[11rem] text-center text-xs font-bold text-fg">
           {row.label}
-          {row.hint && <span className="block text-[9px] font-semibold text-muted">{row.hint}</span>}
+          {row.hint && <span className="block text-[10px] font-semibold text-muted">{row.hint}</span>}
         </span>
         <span className={'text-right ' + valCls('right')} data-testid="compare-right-value">{row.right.text}</span>
       </div>

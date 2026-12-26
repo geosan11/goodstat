@@ -356,7 +356,7 @@ export function FeedPage() {
                     {confirmDelete === p.id ? (
                       <span className="flex items-center gap-2">
                         <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(null)}>Cancel</button>
-                        <button type="button" className="btn-ghost h-8 min-h-0 px-2.5 text-xs text-live" onClick={() => void remove(p.id)}>Delete post</button>
+                        <button type="button" className="btn-ghost min-h-9 px-2.5 text-xs text-live" onClick={() => void remove(p.id)}>Delete post</button>
                       </span>
                     ) : (
                       <button type="button" className="min-h-9 px-2 text-xs font-bold text-muted underline" onClick={() => setConfirmDelete(p.id)}

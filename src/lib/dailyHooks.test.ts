@@ -162,4 +162,22 @@ describe('P0/P1 QA fixes & daily-visit hooks', () => {
     expect(summary?.careerHighs.some((c) => c.includes('6 PTS'))).toBe(true)
     expect(summary?.careerHighs.some((c) => c.includes('1 REB'))).toBe(true)
   })
+
+  it('resolves a signed-in Top Performer from profile.display_name when guest_name is null', () => {
+    const now = Date.parse('2026-12-26T10:00:00.000Z')
+    const games = [
+      { id: 'g1', title: 'Run 1', status: 'completed', played_at: '2026-12-25T10:00:00.000Z', court_id: 'c1', court_name: 'Rowe Park' },
+    ] as unknown as Game[]
+    const gamePlayers: GamePlayer[] = [
+      { ...mkPlayer('p1', 'g1', '', 'u-signed'), guest_name: null },
+    ]
+    const gameEvents: GameEvent[] = [
+      mkEvent('e1', 'g1', 'p1', 'fg3_made'),
+      mkEvent('e2', 'g1', 'p1', 'fg2_made'),
+    ]
+    const profiles = [{ id: 'u-signed', display_name: 'Sanni George', handle: 'sannigeorge' }] as unknown as import('./types').Profile[]
+    const pulse = computeFeedPulse({ games, gamePlayers, gameEvents, posts: [], profiles, now })
+    expect(pulse.topMover?.name).toBe('Sanni George')
+    expect(pulse.topMover?.playerKey).toBe('u:u-signed')
+  })
 })

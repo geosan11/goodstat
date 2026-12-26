@@ -11,10 +11,11 @@ export function FeedCourtPulse() {
   const gamePlayers = useLiveQuery(() => db.game_players.toArray(), [], [])
   const gameEvents = useLiveQuery(() => db.game_events.toArray(), [], [])
   const posts = useLiveQuery(() => db.feed_posts.toArray(), [], [])
+  const profiles = useLiveQuery(() => db.profiles.toArray(), [], [])
 
   const pulse = useMemo(
-    () => computeFeedPulse({ games, gamePlayers, gameEvents, posts }),
-    [games, gamePlayers, gameEvents, posts],
+    () => computeFeedPulse({ games, gamePlayers, gameEvents, posts, profiles }),
+    [games, gamePlayers, gameEvents, posts, profiles],
   )
 
   const hot = pulse.hotCourts[0] ?? null

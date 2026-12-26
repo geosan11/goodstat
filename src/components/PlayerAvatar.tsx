@@ -6,7 +6,7 @@ import { initials } from '../lib/roster'
 export type AvatarSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl'
 
 const SIZES: Record<AvatarSize, string> = {
-  xs: 'h-6 w-6 text-[9px]',
+  xs: 'h-6 w-6 text-[10px]',
   sm: 'h-7 w-7 text-[10px]',
   md: 'h-9 w-9 text-xs',
   lg: 'h-12 w-12 text-sm',

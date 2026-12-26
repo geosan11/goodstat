@@ -119,7 +119,7 @@ export function LineupBar({ players, events, activePlayerId, homeLabel, awayLabe
                       className="relative flex h-12 w-12 items-center justify-center rounded-l-xl"
                     >
                       <PlayerAvatar player={p} size="h-9 w-9" />
-                      <span aria-hidden className="absolute -bottom-0 right-0 rounded-full bg-bg px-0.5 text-[9px] font-black leading-none text-fg ring-1 ring-line">⇄</span>
+                      <span aria-hidden className="absolute -bottom-0 right-0 rounded-full bg-bg px-0.5 text-[10px] font-black leading-none text-fg ring-1 ring-line">⇄</span>
                     </button>
                     <button
                       type="button"

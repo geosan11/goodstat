@@ -4,6 +4,7 @@ import {
   buildPlayerCardInput,
   buildShareCaption,
   buildWhatsAppShareUrl,
+  formatShareDate,
   canvasToPngBlob,
   canvasToPngFile,
   computeGameMvpId,
@@ -251,12 +252,50 @@ describe('shareCards canvas renderer & helpers', () => {
       fillText: vi.fn((t: string) => { texts.push(t) }),
       fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: 'left', textBaseline: 'alphabetic',
     } as unknown as CanvasRenderingContext2D
-    vi.spyOn(canvas, 'getContext').mockReturnValue(ctx)
+    vi.spyOn(canvas, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
 
     renderPlayerShareCard(canvas, input)
     expect(texts.some((t) => t.includes('2 OR · 1 DF'))).toBe(true)
     expect(texts.some((t) => t.includes('FG 3/5 (60.0%)'))).toBe(true)
     expect(texts.some((t) => t.includes('3PT 2/3'))).toBe(true)
     expect(texts.some((t) => t.includes('FT 0/1'))).toBe(true)
+  })
+
+  it('stamps scheduled recap cards and captions as SCHEDULED, and never leaves a trailing date separator', () => {
+    const scheduled = { ...sampleGame, status: 'scheduled' as const, played_at: '' }
+    const recap = buildGameRecapInput({
+      game: scheduled,
+      players: samplePlayers,
+      events: sampleEvents,
+      homeLabel: 'Mainland',
+      awayLabel: 'Island',
+    })
+    expect(recap.gameStatus).toBe('scheduled')
+    const canvas = document.createElement('canvas')
+    const { ctx, texts } = makeMockCtx()
+    vi.spyOn(canvas, 'getContext').mockReturnValue(ctx as unknown as CanvasRenderingContext2D)
+    renderGameRecapShareCard(canvas, recap)
+    expect(texts.some((t) => t === 'SCHEDULED')).toBe(true)
+    expect(texts.some((t) => t.includes('FINAL'))).toBe(false)
+
+    const caption = buildShareCaption('recap', null, recap)
+    expect(caption.startsWith('SCHEDULED')).toBe(true)
+    expect(caption).not.toContain('FINAL')
+
+    const player = buildPlayerCardInput({
+      game: { ...sampleGame, title: 'Saturday Run', played_at: '' },
+      player: samplePlayers[0],
+      players: samplePlayers,
+      events: sampleEvents,
+      homeLabel: 'Mainland',
+      awayLabel: 'Island',
+    })
+    expect(formatShareDate(player.gameDate)).toBe('')
+    const pCanvas = document.createElement('canvas')
+    const mock = makeMockCtx()
+    vi.spyOn(pCanvas, 'getContext').mockReturnValue(mock.ctx as unknown as CanvasRenderingContext2D)
+    renderPlayerShareCard(pCanvas, player)
+    expect(mock.texts.some((t) => t.includes('Saturday Run') && /·\s*$/.test(t.trim()))).toBe(false)
+    expect(mock.texts.some((t) => t.includes('undefined'))).toBe(false)
   })
 })
