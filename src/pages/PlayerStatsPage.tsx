@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { gamePosition } from '../lib/gamePosition'
 import { db, getLocalUserId } from '../db/dexie'
@@ -11,6 +11,8 @@ import { ShareCardSheet } from '../components/ShareCardSheet'
 import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
 import type { FeedPost } from '../lib/types'
 import { isHooperProActive } from '../lib/plans'
+import { evaluateAchievements, readStoredAchievements } from '../lib/achievements'
+import { AchievementsGridSection, AchievementsSummaryCard } from '../components/AchievementsSection'
 import {
   computePlayerProfileStats,
   computePlayerShowcase,
@@ -378,6 +380,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const params = useParams<{ playerId: string }>()
   const [searchParams, setSearchParams] = useSearchParams()
   const navigate = useNavigate()
+  const location = useLocation()
   const { user } = useAuth()
   const [selfId, setSelfId] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setSelfId) }, [user?.id])
@@ -431,6 +434,35 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   }, [loading, key, games, players, events, teams, profiles, members])
 
   const showcase = useMemo(() => (data ? computePlayerShowcase(data) : null), [data])
+
+  const achievementData = useMemo(() => {
+    if (loading || !key) return null
+    const stored = readStoredAchievements(key).unlocked
+    return evaluateAchievements({
+      playerKey: key,
+      games: games!,
+      players: players!,
+      events: events!,
+      profiles: profiles!,
+      storedUnlocks: stored,
+    })
+  }, [loading, key, games, players, events, profiles])
+
+  const openAchievements = () => {
+    if (pane !== 'stats') setPane('stats')
+    window.setTimeout(() => {
+      document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 120)
+  }
+
+  useEffect(() => {
+    if (pane === 'stats' && location.hash === '#achievements') {
+      const id = window.setTimeout(() => {
+        document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }, 120)
+      return () => window.clearTimeout(id)
+    }
+  }, [pane, location.hash])
 
   const goBack = () => {
     if (window.history.length > 1) navigate(-1)
@@ -667,6 +699,15 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               </div>
             </section>
 
+            {achievementData && (
+              <AchievementsSummaryCard
+                achievements={achievementData.achievements}
+                unlockedCount={achievementData.unlockedCount}
+                totalCount={achievementData.totalCount}
+                onViewAll={openAchievements}
+              />
+            )}
+
             <section className="space-y-2" data-testid="profile-posts" aria-label="Posts">
               <div className="flex items-center justify-between gap-2 px-0.5">
                 <h2 className="overline">Posts</h2>
@@ -775,6 +816,14 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               <CareerTab data={data} />
             ) : (
               <CourtsTab data={data} />
+            )}
+
+            {achievementData && (
+              <AchievementsGridSection
+                achievements={achievementData.achievements}
+                unlockedCount={achievementData.unlockedCount}
+                totalCount={achievementData.totalCount}
+              />
             )}
           </div>
         </div>

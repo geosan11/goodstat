@@ -15,7 +15,7 @@ import { LiveNowStrip } from '../components/LiveAlerts'
 import { FollowButton } from '../components/FollowButton'
 import type { Side } from '../lib/types'
 import { CustomSelect } from '../components/CustomSelect'
-import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
+import { CourtPickerField, customCourtChoice, type CourtChoice } from '../components/CourtPickerSheet'
 import { findLagosCourtByName } from '../data/lagosCourts'
 
 export function HomePage() {
@@ -26,8 +26,13 @@ export function HomePage() {
     try { return localStorage.getItem('goodstat-onboarded') === '1' } catch { return true }
   })
   useEffect(() => {
-    const wantsStart = location.hash === '#start-game' || Boolean((location.state as { startGame?: boolean } | null)?.startGame)
+    const navState = location.state as { startGame?: boolean; courtName?: string } | null
+    const wantsStart = location.hash === '#start-game' || Boolean(navState?.startGame)
     if (!wantsStart) return
+    if (navState?.courtName) {
+      setCourtChoice(customCourtChoice(navState.courtName))
+      setCourtMissing(false)
+    }
     if (!onboarded) {
       setOnboarded(true)
       try { localStorage.setItem('goodstat-onboarded', '1') } catch { /* ignore */ }

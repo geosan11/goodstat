@@ -6,8 +6,8 @@ import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { StandingsTable, type PlayerCategory, type StandingsRow } from '../components/StandingsTable'
 import {
-  ALL_COURTS, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, listCourts,
-  sortPlayerStandingsByStat, type PlayerStatKey,
+  ALL_COURTS, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, filterGamesByTimeRange, listCourts,
+  sortPlayerStandingsByFgPct, sortPlayerStandingsByStat, type PlayerStatKey, type StandingsTimeRange,
 } from '../lib/standings'
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
@@ -21,7 +21,13 @@ const TABS: { key: Tab; label: string }[] = [
   { key: 'teams', label: 'Teams' },
 ]
 
-const isStat = (c: PlayerCategory): c is PlayerStatKey => c !== 'overall' && c !== 'form'
+const TIME_RANGES: { key: StandingsTimeRange; label: string }[] = [
+  { key: 'all', label: 'All time' },
+  { key: '30d', label: '30d' },
+  { key: '7d', label: '7d' },
+]
+
+const isStat = (c: PlayerCategory): c is PlayerStatKey => c !== 'overall' && c !== 'form' && c !== 'fgPct'
 
 /** Standings & Leaderboards: players per court, courts, and teams. All computed from local Dexie data. */
 export function StandingsPage() {
@@ -38,26 +44,41 @@ export function StandingsPage() {
   const [tab, setTab] = useState<Tab>('players')
   const [court, setCourt] = useState<string>(ALL_COURTS)
   const [category, setCategory] = useState<PlayerCategory>('overall')
+  const [timeRange, setTimeRange] = useState<StandingsTimeRange>('all')
+  const [playerQuery, setPlayerQuery] = useState('')
   const [teamMode, setTeamMode] = useState<'overall' | 'form'>('overall')
 
   const loading = !games || !players || !events || !teams || !profiles
-  const courts = useMemo(() => listCourts(games ?? []), [games])
+  const scopedGames = useMemo(() => filterGamesByTimeRange(games ?? [], timeRange), [games, timeRange])
+  const courts = useMemo(() => listCourts(scopedGames), [scopedGames])
   const activeCourt = court === ALL_COURTS || courts.includes(court) ? court : ALL_COURTS
 
-  const playerRows = useMemo(() => {
-    const base = computeCourtPlayerStandings(games ?? [], players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
-    const sorted = isStat(category) ? sortPlayerStandingsByStat(base, category) : base
+  const allPlayerRows = useMemo(() => {
+    const base = computeCourtPlayerStandings(scopedGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
+    const sorted =
+      category === 'fgPct'
+        ? sortPlayerStandingsByFgPct(base)
+        : isStat(category)
+          ? sortPlayerStandingsByStat(base, category)
+          : base
     const profileById = new Map((profiles ?? []).map((pr) => [pr.id, pr]))
     return sorted.map((p): StandingsRow => {
-      const uid = p.key.startsWith('u:') ? p.key.slice(2) : null
-      const verified = uid ? isHooperProActive(profileById.get(uid) ?? null) : false
+      const pid = p.key.startsWith('u:') ? p.key.slice(2) : null
+      const verified = pid ? isHooperProActive(profileById.get(pid) ?? null) : false
       return {
         id: p.key, name: p.name, avatarUrl: p.avatarUrl, verified, mp: p.mp, w: p.w, l: p.l, pct: p.pct, form: p.form,
         statTotal: isStat(category) ? p.stats[category].total : undefined,
         statAvg: isStat(category) ? p.stats[category].avg : undefined,
+        fgm: p.fgm, fga: p.fga, fgPct: p.fgPct,
       }
     })
-  }, [games, players, events, profiles, activeCourt, category])
+  }, [scopedGames, players, events, profiles, activeCourt, category])
+
+  const playerRows = useMemo(() => {
+    const q = playerQuery.trim().toLowerCase()
+    if (!q) return allPlayerRows
+    return allPlayerRows.filter((r) => r.name.toLowerCase().includes(q))
+  }, [allPlayerRows, playerQuery])
 
   const courtRows = useMemo(() => computeCourtStandings(games ?? [], players ?? [], events ?? []).map((c): StandingsRow => ({
     id: 'c:' + c.court, name: c.court, mp: c.mp, players: c.players, avgPts: c.avgPts,
@@ -99,7 +120,7 @@ export function StandingsPage() {
         <p className="text-sm text-muted">Loading standings…</p>
       ) : !hasCompleted && tab === 'courts' ? (
         <div className="space-y-3" role="tabpanel">
-          <CourtsDirectory />
+          <CourtsDirectory games={games ?? []} players={players ?? []} events={events ?? []} profiles={profiles ?? []} />
         </div>
       ) : !hasCompleted ? (
         <div className="card text-center" data-testid="standings-empty">
@@ -109,20 +130,49 @@ export function StandingsPage() {
         </div>
       ) : tab === 'players' ? (
         <div className="space-y-3" role="tabpanel">
-          <div className="flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label="Court">
-            {[ALL_COURTS, ...courts].map((c) => (
-              <button
-                key={c}
-                type="button"
-                aria-pressed={activeCourt === c}
-                onClick={() => setCourt(c)}
-                className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold transition-colors '
-                  + (activeCourt === c ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
-              >
-                {c}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto pb-1 [scrollbar-width:none]" role="group" aria-label="Court">
+              {[ALL_COURTS, ...courts].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={activeCourt === c}
+                  onClick={() => setCourt(c)}
+                  className={'min-h-9 shrink-0 rounded-full border px-3 text-xs font-bold transition-colors '
+                    + (activeCourt === c ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
+                >
+                  {c}
+                </button>
+              ))}
+            </div>
+            <div className="inline-flex shrink-0 rounded-full bg-surface-2 p-0.5" role="group" aria-label="Time range">
+              {TIME_RANGES.map((tr) => (
+                <button
+                  key={tr.key}
+                  type="button"
+                  aria-pressed={timeRange === tr.key}
+                  onClick={() => setTimeRange(tr.key)}
+                  className={'h-7 rounded-full px-2.5 text-[11px] font-bold transition-colors '
+                    + (timeRange === tr.key ? 'bg-[#6e0d25] text-white shadow-sm' : 'text-muted hover:text-fg')}
+                >
+                  {tr.label}
+                </button>
+              ))}
+            </div>
           </div>
+
+          {allPlayerRows.length > 5 && (
+            <input
+              type="search"
+              value={playerQuery}
+              onChange={(e) => setPlayerQuery(e.target.value)}
+              placeholder="Filter players by name"
+              aria-label="Filter players"
+              data-testid="standings-player-search"
+              className="input min-h-10 w-full text-sm"
+            />
+          )}
+
           {activeCourt !== ALL_COURTS && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="court-filter-follow">
               <span className="min-w-0 truncate text-xs font-bold">{activeCourt}</span>
@@ -136,12 +186,13 @@ export function StandingsPage() {
             category={category}
             onCategoryChange={setCategory}
             highlightId={uid ? 'u:' + uid : null}
-            emptyText="No players recorded in completed games at this court yet."
+            snapshotScope={timeRange}
+            emptyText={playerQuery.trim() ? 'No player matches your search.' : 'No players recorded in completed games at this court yet.'}
           />
         </div>
       ) : tab === 'courts' ? (
         <div className="space-y-3" role="tabpanel">
-          <CourtsDirectory />
+          <CourtsDirectory games={games ?? []} players={players ?? []} events={events ?? []} profiles={profiles ?? []} />
           <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
           {courtRows.length > 0 && (
             <details className="card group !py-2.5" data-testid="standings-follow-courts">

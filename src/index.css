@@ -503,3 +503,33 @@ html.theme-wiping *::after {
 .cs-option-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cs-option-sub { font-size: 0.6875rem; font-weight: 500; color: var(--muted); }
 .cs-check { flex: none; color: var(--brand); }
+
+/* Leaderboard rank-change pulses & celebration popup animations */
+@keyframes rank-pulse-up {
+  0% { background-color: rgba(16, 185, 129, 0.22); }
+  100% { background-color: transparent; }
+}
+@keyframes rank-pulse-down {
+  0% { background-color: rgba(244, 63, 94, 0.2); }
+  100% { background-color: transparent; }
+}
+@keyframes celebration-in {
+  0% { opacity: 0; transform: translateY(14px) scale(0.97); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes rank-arrow-bounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.rank-pulse-up { animation: rank-pulse-up 1.2s ease-out; }
+.rank-pulse-down { animation: rank-pulse-down 1.2s ease-out; }
+.celebration-enter { animation: celebration-in 260ms cubic-bezier(0.22, 1, 0.36, 1); }
+.rank-arrow-bounce { display: inline-block; animation: rank-arrow-bounce 1s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .rank-pulse-up,
+  .rank-pulse-down,
+  .celebration-enter,
+  .rank-arrow-bounce {
+    animation: none !important;
+  }
+}

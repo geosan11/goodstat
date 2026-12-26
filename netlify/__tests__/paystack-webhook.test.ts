@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
-import { handleNetlifyPaystackWebhook } from '../functions/paystack-webhook.js'
+import { config, handleNetlifyPaystackWebhook } from '../functions/paystack-webhook.js'
 import type { WebhookProfileRow, WebhookStore } from '../../api/_lib/paystack.js'
 
 const SECRET = 'sk_test_webhook_secret'
@@ -191,5 +191,11 @@ describe('Netlify Function: paystack-webhook', () => {
     expect(resStack.status).toBe(200)
     // 2027-01-25 + 90 days = 2027-04-25T10:00:00.000Z
     expect(memStack.patches[0]?.pro_expires_at).toBe('2027-04-25T10:00:00.000Z')
+  })
+})
+
+describe('Netlify Paystack Webhook v2 config', () => {
+  it('exports the /api/paystack/webhook path', () => {
+    expect(config.path).toBe('/api/paystack/webhook')
   })
 })

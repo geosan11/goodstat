@@ -1,5 +1,9 @@
 import { processPaystackInitialize, type PaystackEnv } from '../../api/_lib/paystack.js'
 
+export const config = {
+  path: '/api/paystack/initialize',
+}
+
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
     status,

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { handleNetlifyPaystackInitialize } from '../functions/paystack-initialize.js'
+import { config, handleNetlifyPaystackInitialize } from '../functions/paystack-initialize.js'
 
 describe('Netlify Function: paystack-initialize', () => {
   const env = {
@@ -61,5 +61,11 @@ describe('Netlify Function: paystack-initialize', () => {
       plan_code: 'organizer_event_pass',
       amount_kobo: 1_000_000,
     })
+  })
+})
+
+describe('Netlify Paystack Initialize v2 config', () => {
+  it('exports the /api/paystack/initialize path', () => {
+    expect(config.path).toBe('/api/paystack/initialize')
   })
 })

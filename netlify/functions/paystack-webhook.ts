@@ -1,5 +1,9 @@
 import { processPaystackWebhook, type PaystackEnv, type WebhookStore } from '../../api/_lib/paystack.js'
 
+export const config = {
+  path: '/api/paystack/webhook',
+}
+
 function jsonResponse(status: number, body: Record<string, unknown>): Response {
   return new Response(JSON.stringify(body), {
     status,

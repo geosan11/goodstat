@@ -9,6 +9,8 @@ import { ThemeToggle } from './ThemeToggle'
 import { BrandLockup } from './BrandMark'
 import { focusStartGame } from '../lib/startGame'
 import { LiveAlertBanner } from './LiveAlerts'
+import { CelebrationToast } from './CelebrationToast'
+import { CelebrationWatcher } from './CelebrationWatcher'
 
 type IconProps = { className?: string }
 const svgProps = {
@@ -144,6 +146,8 @@ export function Layout() {
       </header>
       {!configured && <SetupBanner />}
       <LiveAlertBanner />
+      <CelebrationWatcher />
+      <CelebrationToast />
       <PwaInstallPrompt />
 
       <div className="flex flex-1 flex-col lg:grid lg:grid-cols-[220px_1fr] lg:items-start lg:gap-8 lg:px-6">

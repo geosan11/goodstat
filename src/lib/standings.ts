@@ -40,6 +40,10 @@ export interface CourtPlayerStanding {
   pct: number
   totalPts: number
   ppg: number
+  fgm: number
+  fga: number
+  /** Field goal percentage (0-100, 1 decimal), or null when 0 FGA. */
+  fgPct: number | null
   stats: Record<PlayerStatKey, StatTotalAvg>
   /** Last 5 decided games, oldest first (newest last). */
   form: FormResult[]
@@ -76,11 +80,14 @@ const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensiti
 
 /** Flashscore-style win percentage: 0.733, 1.000, 0.000. */
 /** Court Players leaderboard category pills (kept out of the component file so fast refresh stays clean). */
-export const PLAYER_CATEGORIES: { key: 'overall' | 'form' | PlayerStatKey; label: string }[] = [
+export type LeaderboardCategory = 'overall' | 'form' | 'fgPct' | PlayerStatKey
+
+export const PLAYER_CATEGORIES: { key: LeaderboardCategory; label: string }[] = [
   { key: 'overall', label: 'Overall' },
   { key: 'pts', label: 'Pts' },
   { key: 'ast', label: 'Ast' },
   { key: 'reb', label: 'Reb' },
+  { key: 'fgPct', label: 'FG%' },
   { key: 'ft', label: 'Ft' },
   { key: 'threePt', label: '3Pt' },
   { key: 'stl', label: 'Stl' },
@@ -202,6 +209,8 @@ export function computeCourtPlayerStandings(
     key: string; userId: string | null; name: string; avatarUrl: string | null
     mp: number; w: number; l: number; ties: number
     totals: Record<PlayerStatKey, number>
+    fgm: number
+    fga: number
     decided: FormResult[]
   }
   const acc = new Map<string, Acc>()
@@ -223,7 +232,7 @@ export function computeCourtPlayerStandings(
           key, userId: p.user_id ?? null,
           name: guest || profileName(prof as Profile | undefined) || 'Player',
           avatarUrl: p.avatar_url ?? prof?.avatar_url ?? null,
-          mp: 0, w: 0, l: 0, ties: 0, totals: emptyTotals(), decided: [],
+          mp: 0, w: 0, l: 0, ties: 0, totals: emptyTotals(), fgm: 0, fga: 0, decided: [],
         }
         acc.set(key, a)
       }
@@ -243,6 +252,8 @@ export function computeCourtPlayerStandings(
       a.totals.blk += b.reduce((s, x) => s + x.blk, 0)
       a.totals.tov += b.reduce((s, x) => s + x.tov, 0)
       a.totals.pf += b.reduce((s, x) => s + x.pf, 0)
+      a.fgm += b.reduce((s, x) => s + x.fgm, 0)
+      a.fga += b.reduce((s, x) => s + x.fga, 0)
       const r = resultFor(p.side, c)
       if (r === 'W') { a.w += 1; a.decided.push('W') }
       else if (r === 'L') { a.l += 1; a.decided.push('L') }
@@ -255,7 +266,7 @@ export function computeCourtPlayerStandings(
     return {
       key: a.key, userId: a.userId, name: a.name, avatarUrl: a.avatarUrl,
       mp: a.mp, w: a.w, l: a.l, ties: a.ties, pct: winPct(a.w, a.l),
-      totalPts: a.totals.pts, ppg: stats.pts.avg, stats,
+      totalPts: a.totals.pts, ppg: stats.pts.avg, fgm: a.fgm, fga: a.fga, fgPct: a.fga === 0 ? null : round1((a.fgm / a.fga) * 100), stats,
       form: a.decided.slice(-5),
     }
   }).sort((x, y) => y.pct - x.pct || y.w - x.w || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key))
@@ -345,4 +356,99 @@ export function computeTeamStandings(
     pct: winPct(a.w, a.l), ptsFor: a.pf, ptsAgainst: a.pa, diff: a.pf - a.pa,
     form: a.decided.slice(-5),
   })).sort((x, y) => y.pct - x.pct || y.w - x.w || y.diff - x.diff || byName(x.name, y.name))
+}
+
+
+/** Re-rank players by field-goal percentage (players with 0 FGA sort last), then FGM desc, PPG desc. */
+export function sortPlayerStandingsByFgPct(rows: CourtPlayerStanding[]): CourtPlayerStanding[] {
+  return [...rows].sort((x, y) => {
+    const xp = x.fgPct ?? -1
+    const yp = y.fgPct ?? -1
+    return yp - xp || y.fgm - x.fgm || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key)
+  })
+}
+
+export type StandingsTimeRange = 'all' | '30d' | '7d'
+
+/** Filter games by recency relative to nowMs (all / last 30 days / last 7 days). */
+export function filterGamesByTimeRange<G extends StandingsGame>(
+  games: G[],
+  range: StandingsTimeRange,
+  nowMs = Date.now(),
+): G[] {
+  if (range === 'all') return games
+  const days = range === '7d' ? 7 : 30
+  const cutoff = nowMs - days * 24 * 60 * 60 * 1000
+  return games.filter((g) => playedTime(g) >= cutoff)
+}
+
+export interface CourtActivity {
+  courtKey: string
+  court: string
+  completedGames: number
+  liveGames: number
+  uniquePlayers: number
+  avgPts: number
+  lastPlayedAt: string | null
+  kingOfCourt: CourtPlayerStanding | null
+  topPerformers: CourtPlayerStanding[]
+}
+
+/**
+ * Computes real per-court activity and top performers (King of the Court) keyed by courtKey().
+ * Only real local games are counted — courts with zero completed games have kingOfCourt: null.
+ */
+export function computeCourtActivityMap(
+  games: StandingsGame[],
+  gamePlayers: StandingsPlayer[],
+  events: StandingsEvent[],
+  options: CourtPlayerOptions = {},
+): Map<string, CourtActivity> {
+  const standings = computeCourtStandings(games, gamePlayers, events)
+  const liveCount = new Map<string, number>()
+  const liveLabel = new Map<string, string>()
+
+  for (const g of games) {
+    if (g.status === 'live') {
+      const k = courtKey(g.court_name)
+      liveCount.set(k, (liveCount.get(k) ?? 0) + 1)
+      if (!liveLabel.has(k)) liveLabel.set(k, courtLabel(g.court_name))
+    }
+  }
+
+  const map = new Map<string, CourtActivity>()
+  for (const s of standings) {
+    const k = courtKey(s.court)
+    const players = computeCourtPlayerStandings(games, gamePlayers, events, s.court, options)
+    map.set(k, {
+      courtKey: k,
+      court: s.court,
+      completedGames: s.mp,
+      liveGames: liveCount.get(k) ?? 0,
+      uniquePlayers: s.players,
+      avgPts: s.avgPts,
+      lastPlayedAt: s.lastPlayedAt,
+      kingOfCourt: players[0] ?? null,
+      topPerformers: players.slice(0, 3),
+    })
+  }
+
+  // Also include courts that currently only have a live game
+  for (const [k, count] of liveCount.entries()) {
+    if (!map.has(k)) {
+      map.set(k, {
+        courtKey: k,
+        court: liveLabel.get(k) ?? UNLISTED_COURT,
+        completedGames: 0,
+        liveGames: count,
+        uniquePlayers: 0,
+        avgPts: 0,
+        lastPlayedAt: null,
+        kingOfCourt: null,
+        topPerformers: [],
+      })
+    }
+  }
+
+  return map
 }
