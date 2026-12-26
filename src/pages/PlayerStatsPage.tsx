@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type TouchEvent } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { gamePosition } from '../lib/gamePosition'
@@ -8,6 +8,8 @@ import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
 import { BackButton } from '../components/BackButton'
 import { FollowButton } from '../components/FollowButton'
 import { ShareCardSheet } from '../components/ShareCardSheet'
+import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
+import type { FeedPost } from '../lib/types'
 import {
   computePlayerProfileStats,
   computePlayerShowcase,
@@ -292,6 +294,75 @@ function EfficiencyCell({
   )
 }
 
+
+type Pane = 'overview' | 'stats'
+
+const FEED_CATEGORY_LABEL: Record<string, string> = {
+  court_info: 'Court info',
+  run_alert: 'Run alert',
+  game_recap: 'Game recap',
+  general: 'General',
+}
+
+function timeAgo(iso: string) {
+  const diff = Date.now() - Date.parse(iso)
+  const m = Math.round(diff / 60000)
+  if (m < 1) return 'Just now'
+  if (m < 60) return m + 'm'
+  const h = Math.round(m / 60)
+  if (h < 24) return h + 'h'
+  const d = Math.round(h / 24)
+  if (d < 7) return d + 'd'
+  return new Date(iso).toLocaleDateString()
+}
+
+function normName(s: string | null | undefined) {
+  return (s ?? '').trim().toLowerCase().replace(/^@/, '')
+}
+
+/** Posts authored by this player. Linked accounts match author_id; guests match author_name. */
+export function postsForPlayer(posts: FeedPost[], userId: string | null, displayName: string, handle: string | null): FeedPost[] {
+  const live = posts.filter((p) => !p.deleted_at)
+  if (userId) return live.filter((p) => p.author_id === userId)
+  const name = normName(displayName)
+  const h = normName(handle)
+  if (!name && !h) return []
+  return live.filter((p) => {
+    const an = normName(p.author_name)
+    return Boolean(an) && (an === name || (h !== '' && an === h))
+  })
+}
+
+function PlayerPostCard({ post }: { post: FeedPost }) {
+  const hasVideo = post.video_duration_sec != null || Boolean(post.video_url)
+  return (
+    <article className="card space-y-2" data-testid="profile-post">
+      <div className="flex items-center justify-between gap-2">
+        <p className="min-w-0 truncate text-[11px] text-muted">
+          {timeAgo(post.created_at)}{post.court_name ? ' · ' + post.court_name : ''}
+        </p>
+        <span className="shrink-0 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand-muted">
+          {FEED_CATEGORY_LABEL[post.category] ?? 'General'}
+        </span>
+      </div>
+      {post.body ? <p className="whitespace-pre-wrap break-words text-[13px] leading-snug text-fg">{post.body}</p> : null}
+      {hasVideo && <FeedVideoPlayer post={post} />}
+      {post.game_id && (
+        <Link
+          to={'/games/' + post.game_id}
+          className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2"
+        >
+          <span className="min-w-0">
+            <span className="overline block">{post.game_status === 'live' ? 'Live card' : post.game_status === 'completed' ? 'Final' : 'Game'}</span>
+            <span className="block truncate text-xs font-bold">{post.game_title ?? 'Game'}</span>
+          </span>
+          <span className="shrink-0 text-sm font-black tabular-nums">{post.game_home_score ?? 0} – {post.game_away_score ?? 0}</span>
+        </Link>
+      )}
+    </article>
+  )
+}
+
 export interface PlayerStatsPageProps {
   /** Optional explicit player key ('u:<id>', 'n:<name>', id or name). Defaults to :playerId, then the current user. */
   playerKey?: string
@@ -317,7 +388,8 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
   const [tab, setTab] = useState<Tab>('matches')
   const [shareOpen, setShareOpen] = useState(false)
-
+  const [pane, setPane] = useState<Pane>('overview')
+  const feedPosts = useLiveQuery(() => db.feed_posts.orderBy('created_at').reverse().toArray(), [], [])
   let routeKey = params.playerId
   if (routeKey) { try { routeKey = decodeURIComponent(routeKey) } catch { /* already decoded / literal % */ } }
   const explicitKey = playerKey ?? routeKey
@@ -340,6 +412,40 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
     if (window.history.length > 1) navigate(-1)
     else navigate('/')
   }
+
+  const overviewRef = useRef<HTMLDivElement>(null)
+  const statsRef = useRef<HTMLDivElement>(null)
+  const [paneHeight, setPaneHeight] = useState<number | undefined>(undefined)
+  const touchStart = useRef<{ x: number; y: number } | null>(null)
+
+  useLayoutEffect(() => {
+    const el = pane === 'overview' ? overviewRef.current : statsRef.current
+    if (!el) return
+    const update = () => setPaneHeight(el.offsetHeight)
+    update()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [pane, tab, feedPosts, data, showcase])
+
+  function onTouchStart(e: TouchEvent) {
+    const t = e.touches[0]
+    if (!t) return
+    touchStart.current = { x: t.clientX, y: t.clientY }
+  }
+  function onTouchEnd(e: TouchEvent) {
+    const start = touchStart.current
+    touchStart.current = null
+    const t = e.changedTouches[0]
+    if (!start || !t) return
+    const dx = t.clientX - start.x
+    const dy = t.clientY - start.y
+    if (Math.abs(dy) > Math.abs(dx)) return
+    if (dx <= -50) setPane('stats')
+    else if (dx >= 50) setPane('overview')
+  }
+
 
   if (loading || !data || !showcase) {
     return <p className="text-sm text-muted" data-testid="player-stats-loading">Loading player stats…</p>
@@ -367,6 +473,9 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const latestGamePlayer = latestGamePlayers.find(
     (p) => (h.userId && p.user_id === h.userId) || (p.guest_name?.trim().toLowerCase() === h.displayName.trim().toLowerCase()),
   ) ?? latestGamePlayers[0] ?? null
+
+  const playerPosts = postsForPlayer(feedPosts ?? [], h.userId, h.displayName, h.handle)
+  const overviewActive = pane === 'overview'
 
   return (
     <div className="space-y-3" data-testid="player-stats-page">
@@ -406,132 +515,245 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
         </div>
       </div>
 
-      {/* Hero Showcase Card */}
-      <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
-        <div
-          aria-hidden
-          className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
-        />
-        <div className="bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] px-3.5 pt-3 pb-2.5">
-          <div className="flex items-center gap-3">
-            {h.avatarUrl ? (
-              <img src={h.avatarUrl} alt="" className="h-12 w-12 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
-            ) : (
-              <span
-                aria-hidden
-                data-testid="player-avatar-fallback"
-                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-base font-black text-white shadow-sm"
-              >
-                {initials(h.displayName)}
-              </span>
-            )}
-            <div className="min-w-0 flex-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <h1 className="min-w-0 truncate text-lg font-black leading-tight tracking-tight text-fg sm:text-xl">{h.displayName}</h1>
-                <span
-                  data-testid="player-playstyle-tag"
-                  title={showcase.playstyle.detail}
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
-                >
-                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
-                  {showcase.playstyle.label}
-                </span>
-              </div>
-              {(subtitle || h.currentTeamName) && (
-                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted" data-testid="player-team-strip">
-                  {subtitle && <span className="truncate">{subtitle}</span>}
-                  {h.currentTeamName && (
-                    <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-fg/80">
-                      <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
-                      <span className="truncate">{h.currentTeamName}</span>
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="mt-2.5">
-            <TickMeter
-              label={meterIsRating ? 'Rating' : 'Win %'}
-              value={meterValue}
-              fraction={meterFraction}
-              neutral={c.gamesPlayed === 0}
-            />
-          </div>
-          {!data.found && <p className="mt-1.5 text-xs text-muted">No profile or completed games found for this player.</p>}
+      <div className="flex items-center justify-between gap-2" data-testid="profile-pane-switcher">
+        <div className="inline-flex rounded-full bg-surface-2 p-0.5" aria-label="Profile screens">
+          <button
+            type="button"
+            aria-pressed={overviewActive}
+            data-testid="profile-pane-overview"
+            onClick={() => setPane('overview')}
+            className={'h-8 rounded-full px-3 text-[11px] font-bold transition-colors ' + (overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+          >
+            Overview
+          </button>
+          <button
+            type="button"
+            aria-pressed={!overviewActive}
+            data-testid="profile-pane-stats"
+            onClick={() => setPane('stats')}
+            className={'h-8 rounded-full px-3 text-[11px] font-bold transition-colors ' + (!overviewActive ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')}
+          >
+            Full Stats
+          </button>
         </div>
-
-        {/* Hero PPG · RPG · APG Strip + Record chip */}
-        <div className="border-t border-line" data-testid="player-kpis">
-          <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
-            <span className="tabular-nums">
-              {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
-            </span>
-            {showcase.hasTrend && (
-              <span data-testid="player-trend-window" className="rounded-full bg-surface-2 px-2 py-0.5 text-[9px] font-extrabold text-fg/80">
-                Last {showcase.recentWindow} vs career
-              </span>
-            )}
-          </div>
-          <div className="grid grid-cols-3 divide-x divide-line pb-1">
-            <HeroStatCell value={fmt1(c.averages.pts)} label="PPG" trend={showcase.trends.ppg} testId="trend-ppg" />
-            <HeroStatCell value={fmt1(c.averages.reb)} label="RPG" />
-            <HeroStatCell value={fmt1(c.averages.ast)} label="APG" />
-          </div>
+        <div className="flex items-center gap-1.5" aria-hidden data-testid="profile-pane-dots">
+          <span className={'h-1.5 rounded-full transition-all ' + (overviewActive ? 'w-4 bg-brand' : 'w-1.5 bg-line')} />
+          <span className={'h-1.5 rounded-full transition-all ' + (!overviewActive ? 'w-4 bg-brand' : 'w-1.5 bg-line')} />
         </div>
-
-        {/* Compact FG% · 3P% · FT% Efficiency Bar with Last-5 Trend Arrows */}
-        <div
-          className="grid grid-cols-3 divide-x divide-line border-t border-line bg-surface-2/45"
-          data-testid="player-efficiency-bar"
-        >
-          <EfficiencyCell label="FG%" pct={sh.fgPct} made={sh.fgm} att={sh.fga} trend={showcase.trends.fgPct} testId="trend-fg" />
-          <EfficiencyCell label="3P%" pct={sh.tpPct} made={sh.tpm} att={sh.tpa} trend={showcase.trends.threePct} testId="trend-3p" />
-          <EfficiencyCell label="FT%" pct={sh.ftPct} made={sh.ftm} att={sh.fta} trend={showcase.trends.ftPct} testId="trend-ft" />
-        </div>
-      </section>
-
-      <div className="flex border-b border-line" role="tablist" aria-label="Player stats sections">
-        {TABS.map((t) => {
-          const active = tab === t.key
-          return (
-            <button
-              key={t.key}
-              type="button"
-              role="tab"
-              id={`player-tab-${t.key}`}
-              aria-selected={active}
-              onClick={() => setTab(t.key)}
-              className={'relative h-9 flex-1 px-2 text-xs font-extrabold uppercase tracking-[0.08em] transition-colors '
-                + (active ? 'text-brand' : 'text-muted hover:text-fg')}
-            >
-              {t.label}
-              {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[2.5px] rounded-full bg-brand" />}
-            </button>
-          )
-        })}
       </div>
 
-      {tab === 'matches' ? (
-        <div role="tabpanel" aria-label="Matches">
-          {data.matches.length === 0 ? (
-            <div className="card text-center" data-testid="player-matches-empty">
-              <p className="text-sm font-bold">No completed games yet</p>
-              <p className="mt-1 text-xs text-muted">Finished games this player took part in will show up here with their stats.</p>
-              <Link to="/" className="btn mt-3 inline-flex items-center justify-center">Go to games</Link>
+      <div
+        className="relative overflow-x-hidden transition-[height] duration-300 ease-out"
+        style={{ height: paneHeight }}
+        data-testid="profile-swipe-viewport"
+        data-pane={pane}
+        onTouchStart={onTouchStart}
+        onTouchEnd={onTouchEnd}
+      >
+        <div
+          className="flex w-[200%] items-start transition-transform duration-300 ease-out"
+          data-testid="profile-swipe-track"
+          style={{ transform: overviewActive ? 'translateX(0%)' : 'translateX(-50%)' }}
+        >
+          {/* Screen 1 — Overview */}
+          <div
+            ref={overviewRef}
+            data-testid="profile-overview-pane"
+            aria-hidden={!overviewActive}
+            inert={!overviewActive ? true : undefined}
+            className="w-1/2 shrink-0 space-y-3"
+          >
+            <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
+              <div
+                aria-hidden
+                className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
+              />
+              <div className="bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] px-3.5 pt-3 pb-3">
+                <div className="flex items-center gap-3">
+                  {h.avatarUrl ? (
+                    <img src={h.avatarUrl} alt="" className="h-14 w-14 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
+                  ) : (
+                    <span
+                      aria-hidden
+                      data-testid="player-avatar-fallback"
+                      className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-lg font-black text-white shadow-sm"
+                    >
+                      {initials(h.displayName)}
+                    </span>
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <h1 className="min-w-0 truncate text-lg font-black leading-tight tracking-tight text-fg sm:text-xl">{h.displayName}</h1>
+                      <span
+                        data-testid="player-playstyle-tag"
+                        title={showcase.playstyle.detail}
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
+                      >
+                        <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+                        {showcase.playstyle.label}
+                      </span>
+                    </div>
+                    {(subtitle || h.currentTeamName) && (
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted" data-testid="player-team-strip">
+                        {subtitle && <span>{subtitle}</span>}
+                        {h.currentTeamName && (
+                          <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-fg/80">
+                            <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+                            <span className="truncate">{h.currentTeamName}</span>
+                          </span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                </div>
+                {!data.found && <p className="mt-1.5 text-xs text-muted">No profile or completed games found for this player.</p>}
+              </div>
+
+              <div className="border-t border-line" data-testid="player-kpis">
+                <div className="flex items-center justify-between gap-2 px-3.5 pt-2">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted tabular-nums">
+                    {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="View full stats"
+                    data-testid="profile-more-stats-btn"
+                    onClick={() => setPane('stats')}
+                    className="inline-flex h-8 shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2.5 text-[11px] font-extrabold text-brand"
+                  >
+                    More →
+                  </button>
+                </div>
+                <div className="grid grid-cols-3 divide-x divide-line pb-1">
+                  <HeroStatCell value={fmt1(c.averages.pts)} label="PPG" />
+                  <HeroStatCell value={fmt1(c.averages.reb)} label="RPG" />
+                  <HeroStatCell value={fmt1(c.averages.ast)} label="APG" />
+                </div>
+              </div>
+            </section>
+
+            <section className="space-y-2" data-testid="profile-posts" aria-label="Posts">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="overline">Posts</h2>
+                <span className="text-[11px] font-bold tabular-nums text-muted">{playerPosts.length}</span>
+              </div>
+              {playerPosts.length === 0 ? (
+                <div className="card text-center" data-testid="profile-posts-empty">
+                  <p className="text-sm font-bold">No posts yet</p>
+                  <p className="mt-1 text-xs text-muted">Court updates, run alerts and 15s highlight clips will show up here.</p>
+                  {isSelf && (
+                    <Link to="/feed" className="mt-2 inline-flex h-8 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg">
+                      Go to Feed
+                    </Link>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  {playerPosts.map((p) => <PlayerPostCard key={p.id} post={p} />)}
+                </div>
+              )}
+            </section>
+          </div>
+
+          {/* Screen 2 — Full Stats */}
+          <div
+            ref={statsRef}
+            data-testid="profile-stats-pane"
+            aria-hidden={overviewActive}
+            inert={overviewActive ? true : undefined}
+            className="w-1/2 shrink-0 space-y-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <button
+                type="button"
+                data-testid="profile-back-overview"
+                onClick={() => setPane('overview')}
+                className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-fg"
+              >
+                ← Overview
+              </button>
+              <p className="min-w-0 truncate text-sm font-black text-fg">{h.displayName}</p>
+              <span className="shrink-0 rounded-full bg-surface-2 px-2 py-1 text-[10px] font-bold tabular-nums text-muted" data-testid="profile-stats-record">
+                {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
+              </span>
             </div>
-          ) : (
-            <div className="card !p-0 divide-y divide-line overflow-hidden" data-testid="player-match-list">
-              {data.matches.map((m) => <PlayerMatchLogRow key={m.gameId} match={m} />)}
+
+            <section className="card !p-0 overflow-hidden" data-testid="profile-full-stats-card">
+              <div className="px-3.5 py-2.5">
+                <TickMeter
+                  label={meterIsRating ? 'Rating' : 'Win %'}
+                  value={meterValue}
+                  fraction={meterFraction}
+                  neutral={c.gamesPlayed === 0}
+                />
+              </div>
+              <div className="flex items-center justify-between gap-2 border-t border-line px-3.5 pt-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
+                <span className="tabular-nums">
+                  {fmt1(c.averages.pts)} PPG · {fmt1(c.averages.reb)} RPG · {fmt1(c.averages.ast)} APG
+                </span>
+                {showcase.hasTrend && (
+                  <span data-testid="player-trend-window" className="rounded-full bg-surface-2 px-2 py-0.5 text-[9px] font-extrabold text-fg/80">
+                    Last {showcase.recentWindow} vs career
+                  </span>
+                )}
+              </div>
+              <div className="flex justify-end px-3.5 pb-1.5">
+                <TrendBadge trend={showcase.trends.ppg} testId="trend-ppg" />
+              </div>
+              <div
+                className="grid grid-cols-3 divide-x divide-line border-t border-line bg-surface-2/45"
+                data-testid="player-efficiency-bar"
+              >
+                <EfficiencyCell label="FG%" pct={sh.fgPct} made={sh.fgm} att={sh.fga} trend={showcase.trends.fgPct} testId="trend-fg" />
+                <EfficiencyCell label="3P%" pct={sh.tpPct} made={sh.tpm} att={sh.tpa} trend={showcase.trends.threePct} testId="trend-3p" />
+                <EfficiencyCell label="FT%" pct={sh.ftPct} made={sh.ftm} att={sh.fta} trend={showcase.trends.ftPct} testId="trend-ft" />
+              </div>
+            </section>
+
+            <div className="flex border-b border-line" role="tablist" aria-label="Player stats sections">
+              {TABS.map((t) => {
+                const active = tab === t.key
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    id={`player-tab-${t.key}`}
+                    aria-selected={active}
+                    onClick={() => setTab(t.key)}
+                    className={'relative h-9 flex-1 px-2 text-xs font-extrabold uppercase tracking-[0.08em] transition-colors '
+                      + (active ? 'text-brand' : 'text-muted hover:text-fg')}
+                  >
+                    {t.label}
+                    {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[2.5px] rounded-full bg-brand" />}
+                  </button>
+                )
+              })}
             </div>
-          )}
+
+            {tab === 'matches' ? (
+              <div role="tabpanel" aria-label="Matches">
+                {data.matches.length === 0 ? (
+                  <div className="card text-center" data-testid="player-matches-empty">
+                    <p className="text-sm font-bold">No completed games yet</p>
+                    <p className="mt-1 text-xs text-muted">Finished games this player took part in will show up here with their stats.</p>
+                    <Link to="/" className="btn mt-3 inline-flex items-center justify-center">Go to games</Link>
+                  </div>
+                ) : (
+                  <div className="card !p-0 divide-y divide-line overflow-hidden" data-testid="player-match-list">
+                    {data.matches.map((m) => <PlayerMatchLogRow key={m.gameId} match={m} />)}
+                  </div>
+                )}
+              </div>
+            ) : tab === 'career' ? (
+              <CareerTab data={data} />
+            ) : (
+              <CourtsTab data={data} />
+            )}
+          </div>
         </div>
-      ) : tab === 'career' ? (
-        <CareerTab data={data} />
-      ) : (
-        <CourtsTab data={data} />
-      )}
+      </div>
+
       {latestGameObj && latestGamePlayer && (
         <ShareCardSheet
           open={shareOpen}

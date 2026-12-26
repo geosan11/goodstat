@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from '../auth/AuthProvider'
@@ -72,6 +72,7 @@ describe('PlayerStatsPage', () => {
     expect(kpis).toHaveTextContent('1-1')
     expect(kpis).toHaveTextContent('10.0') // PPG (14 + 6) / 2
 
+    await userEvent.click(screen.getByTestId('profile-more-stats-btn'))
     expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Matches', 'Career', 'Courts'])
     expect(screen.getByRole('tab', { name: 'Matches' })).toHaveAttribute('aria-selected', 'true')
 
@@ -98,6 +99,7 @@ describe('PlayerStatsPage', () => {
     await seed()
     renderAt('/players/' + encodeURIComponent('n:ann'))
     await screen.findByTestId('player-stats-header')
+    await userEvent.click(screen.getByTestId('profile-pane-stats'))
 
     await userEvent.click(screen.getByRole('tab', { name: 'Career' }))
     expect(screen.queryByTestId('player-match-row')).toBeNull()
@@ -163,6 +165,7 @@ describe('PlayerStatsPage', () => {
 
     renderAt('/players/' + encodeURIComponent('n:tunde'))
     await screen.findByTestId('player-stats-header')
+    await userEvent.click(screen.getByTestId('profile-pane-stats'))
     await userEvent.click(screen.getByRole('tab', { name: 'Career' }))
 
     const splits = screen.getByTestId('career-shooting-splits')
@@ -205,20 +208,82 @@ describe('PlayerStatsPage', () => {
     renderAt('/players/' + encodeURIComponent('n:sanni'))
     const header = await screen.findByTestId('player-stats-header')
     expect(within(header).getByTestId('player-playstyle-tag')).toHaveTextContent('Sniper')
-    expect(within(header).getByTestId('player-trend-window')).toHaveTextContent('Last 5 vs career')
+    await userEvent.click(screen.getByTestId('profile-more-stats-btn'))
+    expect(screen.getByTestId('player-trend-window')).toHaveTextContent('Last 5 vs career')
 
     const kpis = within(header).getByTestId('player-kpis')
     expect(kpis).toHaveTextContent('PPG')
     expect(kpis).toHaveTextContent('RPG')
     expect(kpis).toHaveTextContent('APG')
-    expect(within(kpis).getByTestId('trend-ppg')).toHaveAttribute('data-direction', 'up')
+    expect(screen.getByTestId('trend-ppg')).toHaveAttribute('data-direction', 'up')
 
-    const eff = within(header).getByTestId('player-efficiency-bar')
+    const eff = screen.getByTestId('player-efficiency-bar')
     expect(eff).toHaveTextContent('FG%')
     expect(eff).toHaveTextContent('3P%')
     expect(eff).toHaveTextContent('FT%')
     expect(within(eff).getByTestId('trend-fg')).toHaveAttribute('data-direction', 'up')
     expect(within(eff).getByTestId('trend-3p')).toHaveAttribute('data-direction', 'up')
     expect(within(eff).getByTestId('trend-ft')).toHaveAttribute('data-direction', 'down')
+  })
+  it('lands on Overview with identity, headline stats, More, and posts, then slides to Full Stats and back', async () => {
+    await seed()
+    const uid = await getLocalUserId(null)
+    await db.feed_posts.add({
+      id: 'post-ann', author_id: uid, author_name: 'Ann', body: 'Rowe Park run tonight',
+      category: 'run_alert', court_name: 'Rowe Park', game_id: null, game_title: null,
+      game_home_score: null, game_away_score: null, game_status: null, deleted_at: null,
+      created_at: ts(12), updated_at: ts(12),
+    })
+
+    renderAt('/players/' + encodeURIComponent('n:ann'))
+    const overview = await screen.findByTestId('profile-overview-pane')
+    expect(within(overview).getByRole('heading', { level: 1 })).toHaveTextContent('Ann')
+    expect(within(overview).getByTestId('player-kpis')).toHaveTextContent('PPG')
+    expect(within(overview).getByTestId('player-kpis')).toHaveTextContent('RPG')
+    expect(within(overview).getByTestId('player-kpis')).toHaveTextContent('APG')
+    expect(screen.getByTestId('profile-more-stats-btn')).toHaveAttribute('aria-label', 'View full stats')
+    expect(screen.getByTestId('profile-swipe-viewport')).toHaveAttribute('data-pane', 'overview')
+    expect(screen.getByTestId('profile-posts')).toHaveTextContent('Posts')
+    // Guest Ann matches the post by author_name.
+    expect(await screen.findByTestId('profile-post')).toHaveTextContent('Rowe Park run tonight')
+
+    await userEvent.click(screen.getByTestId('profile-more-stats-btn'))
+    expect(screen.getByTestId('profile-swipe-viewport')).toHaveAttribute('data-pane', 'stats')
+    expect(screen.getByTestId('profile-swipe-track')).toHaveStyle({ transform: 'translateX(-50%)' })
+    expect(screen.getByTestId('player-meter')).toBeInTheDocument()
+    expect(screen.getByTestId('player-efficiency-bar')).toHaveTextContent('FG%')
+    expect(screen.getByRole('tab', { name: 'Matches' })).toBeInTheDocument()
+
+    await userEvent.click(screen.getByTestId('profile-back-overview'))
+    expect(screen.getByTestId('profile-swipe-viewport')).toHaveAttribute('data-pane', 'overview')
+    expect(screen.getByTestId('profile-swipe-track')).toHaveStyle({ transform: 'translateX(0%)' })
+  })
+
+  it('swipes left to Full Stats and right back to Overview, ignoring vertical scrolls', async () => {
+    await seed()
+    renderAt('/players/' + encodeURIComponent('n:ann'))
+    const viewport = await screen.findByTestId('profile-swipe-viewport')
+
+    const swipe = (fromX: number, toX: number, fromY: number, toY: number) => {
+      act(() => {
+        fireEvent.touchStart(viewport, { touches: [{ clientX: fromX, clientY: fromY }] })
+        fireEvent.touchEnd(viewport, { changedTouches: [{ clientX: toX, clientY: toY }] })
+      })
+    }
+
+    swipe(220, 210, 100, 260) // mostly vertical: ignored
+    expect(viewport).toHaveAttribute('data-pane', 'overview')
+
+    swipe(240, 120, 180, 186) // left past 50px
+    expect(viewport).toHaveAttribute('data-pane', 'stats')
+
+    swipe(80, 200, 180, 184) // right past 50px
+    expect(viewport).toHaveAttribute('data-pane', 'overview')
+  })
+
+  it('shows a clean empty posts state', async () => {
+    await seed()
+    renderAt('/players/' + encodeURIComponent('n:cy'))
+    expect(await screen.findByTestId('profile-posts-empty')).toHaveTextContent('No posts yet')
   })
 })
