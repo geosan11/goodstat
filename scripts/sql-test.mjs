@@ -1091,6 +1091,22 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
       rows(webhookGrant)[0]?.organizer_event_credits === 2,
     'service_role webhook can activate Hooper Pro + Organizer Pass columns ' + (webhookGrant.error || ''),
   )
+
+  // paystack_webhook_events: blocked for anon & authenticated, allowed for service_role with PK dedup
+  const authEvtIns = await as('authenticated', ids.alice, () =>
+    db.query("insert into public.paystack_webhook_events (event_key, reference, event, user_id) values ('charge.success:ref_1', 'ref_1', 'charge.success', $1)", [ids.alice]),
+  )
+  ok(!!authEvtIns.error, 'authenticated user cannot write to paystack_webhook_events')
+
+  const srEvt1 = await as('service_role', null, () =>
+    db.query("insert into public.paystack_webhook_events (event_key, reference, event, user_id) values ('charge.success:ref_1', 'ref_1', 'charge.success', $1) returning event_key", [ids.alice]),
+  )
+  ok(!srEvt1.error && rows(srEvt1).length === 1, 'service_role can insert webhook event key')
+
+  const srEvtDup = await as('service_role', null, () =>
+    db.query("insert into public.paystack_webhook_events (event_key, reference, event, user_id) values ('charge.success:ref_1', 'ref_1', 'charge.success', $1) on conflict (event_key) do nothing returning event_key", [ids.alice]),
+  )
+  ok(!srEvtDup.error && rows(srEvtDup).length === 0, 'duplicate webhook event_key is safely deduplicated by PK')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

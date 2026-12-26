@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
@@ -107,6 +107,11 @@ export function ProfilePage() {
       paystack_customer_code: profile?.paystack_customer_code ?? null,
       paystack_subscription_code: profile?.paystack_subscription_code ?? null,
       subscription_updated_at: profile?.subscription_updated_at ?? null,
+      plan_code: profile?.plan_code ?? null,
+      pro_expires_at: profile?.pro_expires_at ?? null,
+      organizer_status: profile?.organizer_status ?? 'free',
+      organizer_expires_at: profile?.organizer_expires_at ?? null,
+      organizer_event_credits: profile?.organizer_event_credits ?? 0,
       created_at: profile?.created_at ?? ts,
       updated_at: ts,
     })
@@ -143,6 +148,22 @@ export function ProfilePage() {
   const pro = isHooperProActive(profile)
   const organizer = isOrganizerActive(profile)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [billingCallbackMsg, setBillingCallbackMsg] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (searchParams.get('billing') !== 'callback') return
+    setBillingCallbackMsg('Confirming your upgrade — your plan updates automatically once Paystack completes.')
+    if (user) {
+      void syncNow(undefined, { userId: user.id }).catch(() => { /* retry on next focus */ })
+    }
+    const next = new URLSearchParams(searchParams)
+    next.delete('billing')
+    next.delete('plan')
+    next.delete('reference')
+    next.delete('trxref')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, user])
   const c = careerStats?.career
 
   return (
@@ -246,6 +267,20 @@ export function ProfilePage() {
         <button className="btn w-full" type="submit" disabled={saving || !uid}>{saving ? 'Saving…' : 'Save profile'}</button>
         {msg && <p role="status" className="text-xs font-semibold">{msg}</p>}
       </form>
+
+      {billingCallbackMsg && (
+        <div role="status" data-testid="billing-callback-banner" className="flex items-center justify-between gap-2 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
+          <span>{billingCallbackMsg}</span>
+          <button
+            type="button"
+            onClick={() => setBillingCallbackMsg(null)}
+            aria-label="Dismiss upgrade confirmation notice"
+            className="shrink-0 rounded-full px-2 py-0.5 text-[11px] font-black text-brand"
+          >
+            ✕
+          </button>
+        </div>
+      )}
 
       <div className="card flex flex-wrap items-center justify-between gap-3" data-testid="profile-billing-card">
         <div className="min-w-0 flex-1">

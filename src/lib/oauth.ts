@@ -127,9 +127,12 @@ export async function seedProfileFromIdentity(user: User): Promise<boolean> {
     const row: LocalProfile = { ...base, ...patch, updated_at: new Date().toISOString(), _dirty: 1 }
     const {
       _dirty: _d, plan_tier: _pt, subscription_status: _ss, paystack_customer_code: _pcc,
-      paystack_subscription_code: _psc, subscription_updated_at: _sua, ...editable
+      paystack_subscription_code: _psc, subscription_updated_at: _sua,
+      plan_code: _pc, pro_expires_at: _pea, organizer_status: _os,
+      organizer_expires_at: _oea, organizer_event_credits: _oec, ...editable
     } = row
     void _d; void _pt; void _ss; void _pcc; void _psc; void _sua
+    void _pc; void _pea; void _os; void _oea; void _oec
     await db.profiles.put(row)
     await db.sync_queue.add({
       table: 'profiles', op: 'upsert', record_id: row.id, payload: editable,

@@ -54,7 +54,7 @@ const charge = {
   data: {
     amount: 200_000, currency: 'NGN', created_at: '2026-12-22T12:00:00Z',
     customer: { email: 'h@test.com', customer_code: 'CUS_1' },
-    metadata: { user_id: '11111111-1111-1111-1111-111111111111' },
+    metadata: { user_id: '11111111-1111-1111-1111-111111111111', plan_code: 'hooper_pro_monthly' },
   },
 }
 

@@ -12,6 +12,7 @@ export interface StandingsRow {
   id: string
   name: string
   avatarUrl?: string | null
+  verified?: boolean
   mp: number
   w?: number
   l?: number
@@ -175,6 +176,16 @@ export function StandingsTable({
                   <>
                     <RowAvatar row={row} variant={variant} />
                     <span className="truncate text-sm font-semibold leading-snug [overflow-wrap:anywhere]">{row.name}</span>
+                    {row.verified && (
+                      <span
+                        data-testid="standings-verified-badge"
+                        title="Verified Hooper (Hooper Pro)"
+                        aria-label="Verified Hooper"
+                        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-brand-fill text-[10px] font-black text-white"
+                      >
+                        ✓
+                      </span>
+                    )}
                     {highlighted && <span className="sr-only">(you)</span>}
                   </>
                 )

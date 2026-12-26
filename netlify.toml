@@ -10,11 +10,13 @@
   from = "/api/paystack/initialize"
   to = "/.netlify/functions/paystack-initialize"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/api/paystack/webhook"
   to = "/.netlify/functions/paystack-webhook"
   status = 200
+  force = true
 
 [[redirects]]
   from = "/*"

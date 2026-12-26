@@ -2,11 +2,11 @@
 
 Offline-first stats for pickup basketball. Local stats only: no NBA scores or external feeds.
 
-Phase 3 ready: PWA shell with install prompts & first-run onboarding, hardened Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, atomic Undo), live client-side box score, owner-only team invites & member removal, Paystack ₦2,000/month recurring checkout + hardened webhook, lightweight error & analytics tracking, and full unit + PGlite RLS + Playwright E2E test coverage.
+Phase 3 ready: PWA shell with install prompts & first-run onboarding, hardened Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, atomic Undo), live client-side box score, owner-only team invites & member removal, NGN Freemium tiers (Free forever core tracking + Hooper Pro & Organizer Pass) + hardened Paystack Netlify Functions, lightweight error & analytics tracking, and full unit + PGlite RLS + Playwright E2E test coverage.
 
 ## Stack
 React 19 · TypeScript · Vite · Tailwind CSS 4 · vite-plugin-pwa · Dexie.js · Supabase
-(Auth + Postgres + RLS + Active-game Realtime) · Vercel (SPA + Serverless Functions) · Paystack (₦2,000/mo)
+(Auth + Postgres + RLS + Active-game Realtime) · Netlify (SPA + Functions) · Paystack (NGN Freemium)
 
 ## Run locally
 ```bash
@@ -50,7 +50,7 @@ Copy and share this message in your court WhatsApp group:
   email; the player accepts or declines (`team_invites`).
 - Pickup games have `team_id = null`; team games attach `team_id` via the optional selector.
 - Offline-first: atomic local Dexie writes with client UUIDs, queued batched sync with exponential backoff, incremental pulls by `updated_at`, Realtime subscribed only while viewing a live game, stats aggregated on the client, zero global polling.
-- Free tier can log up to 2 test games; unlimited games and full history require Pro (₦2,000/month via Paystack).
+- Core pickup Quick-Log, unlimited game history, 2-screen Player Card & 9:16 Share Cards are Free forever; Hooper Pro (from ₦1,500/mo) and Organizer Pass (₦10,000/event or ₦15,000/mo) unlock pro analytics & paid tournament tools via Paystack.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md), [docs/PAYSTACK_SETUP.md](docs/PAYSTACK_SETUP.md), [docs/TESTING.md](docs/TESTING.md), the beta playbook [docs/BETA.md](docs/BETA.md), and the [roadmap](docs/ROADMAP.md) (Phase 5 shipped, Phases 6–8 deferred).
 

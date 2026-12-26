@@ -82,3 +82,16 @@ begin
 end;
 $$;
 revoke all on function public.force_free_billing_on_insert() from public, anon, authenticated;
+
+-- Idempotency table for Paystack webhook deliveries (service-role only; prevents retry double-credits).
+create table if not exists public.paystack_webhook_events (
+  event_key text primary key,
+  reference text,
+  event text not null,
+  user_id uuid references auth.users(id) on delete set null,
+  processed_at timestamptz not null default now()
+);
+
+alter table public.paystack_webhook_events enable row level security;
+revoke all on table public.paystack_webhook_events from public, anon, authenticated;
+grant all on table public.paystack_webhook_events to service_role;

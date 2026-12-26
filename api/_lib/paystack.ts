@@ -61,7 +61,23 @@ export const PLAN_CATALOG: Record<PlanOfferCode, ServerPlanOffer> = {
   },
 }
 
-/** Resolves a client-supplied plan_code strictly against the server-side catalog. */
+export interface PaystackEnv {
+  PAYSTACK_SECRET_KEY?: string
+  PAYSTACK_PLAN_CODE?: string
+  PAYSTACK_PLAN_HOOPER_MONTHLY?: string
+  PAYSTACK_PLAN_ORGANIZER_MONTHLY?: string
+  SUPABASE_URL?: string
+  VITE_SUPABASE_URL?: string
+  SUPABASE_SERVICE_ROLE_KEY?: string
+  VITE_SUPABASE_ANON_KEY?: string
+  APP_URL?: string
+  URL?: string
+  DEPLOY_PRIME_URL?: string
+  VERCEL_URL?: string
+  NODE_ENV?: string
+}
+
+/** Resolves a client-supplied plan_code strictly against the server-side catalog (defaults to hooper_pro_monthly for initialize). */
 export function resolvePlanOffer(raw: unknown): ServerPlanOffer | null {
   if (raw === undefined || raw === null || raw === '') {
     return PLAN_CATALOG.hooper_pro_monthly
@@ -69,6 +85,31 @@ export function resolvePlanOffer(raw: unknown): ServerPlanOffer | null {
   if (typeof raw !== 'string') return null
   const key = raw.trim() as PlanOfferCode
   return Object.prototype.hasOwnProperty.call(PLAN_CATALOG, key) ? PLAN_CATALOG[key] : null
+}
+
+/** Strictly resolves a webhook's plan offer from metadata.plan_code OR Paystack's data.plan.plan_code env mapping. Never silently defaults. */
+export function resolveWebhookPlanOffer(
+  metadataPlanCode: unknown,
+  paystackPlanCode: unknown,
+  env?: Pick<PaystackEnv, 'PAYSTACK_PLAN_HOOPER_MONTHLY' | 'PAYSTACK_PLAN_ORGANIZER_MONTHLY' | 'PAYSTACK_PLAN_CODE'>,
+): ServerPlanOffer | null {
+  if (typeof metadataPlanCode === 'string' && metadataPlanCode.trim()) {
+    const key = metadataPlanCode.trim() as PlanOfferCode
+    return Object.prototype.hasOwnProperty.call(PLAN_CATALOG, key) ? PLAN_CATALOG[key] : null
+  }
+  if (typeof paystackPlanCode === 'string' && paystackPlanCode.trim()) {
+    const psCode = paystackPlanCode.trim()
+    if (env?.PAYSTACK_PLAN_ORGANIZER_MONTHLY && psCode === env.PAYSTACK_PLAN_ORGANIZER_MONTHLY) {
+      return PLAN_CATALOG.organizer_pro_monthly
+    }
+    if (
+      (env?.PAYSTACK_PLAN_HOOPER_MONTHLY && psCode === env.PAYSTACK_PLAN_HOOPER_MONTHLY) ||
+      (env?.PAYSTACK_PLAN_CODE && psCode === env.PAYSTACK_PLAN_CODE)
+    ) {
+      return PLAN_CATALOG.hooper_pro_monthly
+    }
+  }
+  return null
 }
 
 /**
@@ -113,6 +154,8 @@ export function mapPaystackEventToStatus(event: string): SubscriptionStatus | nu
 export interface PaystackWebhookPayload {
   event?: string
   data?: {
+    id?: string | number
+    reference?: string
     amount?: number
     currency?: string
     paid_at?: string
@@ -136,8 +179,12 @@ export interface PaystackWebhookPayload {
 
 export interface ExtractedWebhookUpdate {
   event: string
+  event_key: string
+  reference: string | null
   group: 'hooper_pro' | 'organizer'
   plan_code: PlanOfferCode
+  billing_mode: 'recurring' | 'one_time'
+  duration_days: number | null
   subscription_status: SubscriptionStatus
   plan_tier: 'free' | 'pro'
   pro_expires_at: string | null
@@ -151,31 +198,36 @@ export interface ExtractedWebhookUpdate {
   event_timestamp: string | null
 }
 
-function addDaysIso(baseIso: string, days: number): string {
-  const baseMs = Date.parse(baseIso)
-  const start = Number.isNaN(baseMs) ? Date.now() : baseMs
-  return new Date(start + days * 86_400_000).toISOString()
+function addDaysFromMs(baseMs: number, days: number): string {
+  return new Date(baseMs + days * 86_400_000).toISOString()
 }
 
 /**
  * Extracts and validates a billing update from a Paystack webhook payload.
- * Rejects wrong-currency or underpaid charge.success events so unrelated charges
- * cannot activate Hooper Pro or Organizer passes.
+ * Strictly requires a recognized plan_code (via metadata.plan_code or data.plan.plan_code)
+ * and strict NGN currency + finite amount >= offer.amountKobo on charge.success.
  */
-export function extractWebhookUpdate(payload: PaystackWebhookPayload): ExtractedWebhookUpdate | null {
+export function extractWebhookUpdate(
+  payload: PaystackWebhookPayload,
+  env?: Pick<PaystackEnv, 'PAYSTACK_PLAN_HOOPER_MONTHLY' | 'PAYSTACK_PLAN_ORGANIZER_MONTHLY' | 'PAYSTACK_PLAN_CODE'>,
+): ExtractedWebhookUpdate | null {
   const event = typeof payload?.event === 'string' ? payload.event : ''
   const status = mapPaystackEventToStatus(event)
   if (!status) return null
 
   const data = payload.data ?? {}
 
-  if (typeof data.currency === 'string' && data.currency.trim().toUpperCase() !== PAYSTACK_CURRENCY) {
-    return null
-  }
+  const offer = resolveWebhookPlanOffer(data.metadata?.plan_code, data.plan?.plan_code, env)
+  if (!offer) return null
 
-  const offer = resolvePlanOffer(data.metadata?.plan_code) ?? PLAN_CATALOG.hooper_pro_monthly
-
-  if (event === 'charge.success' && typeof data.amount === 'number' && data.amount < offer.amountKobo) {
+  if (event === 'charge.success') {
+    if (typeof data.currency !== 'string' || data.currency.trim().toUpperCase() !== PAYSTACK_CURRENCY) {
+      return null
+    }
+    if (typeof data.amount !== 'number' || !Number.isFinite(data.amount) || data.amount < offer.amountKobo) {
+      return null
+    }
+  } else if (typeof data.currency === 'string' && data.currency.trim().toUpperCase() !== PAYSTACK_CURRENCY) {
     return null
   }
 
@@ -183,27 +235,37 @@ export function extractWebhookUpdate(payload: PaystackWebhookPayload): Extracted
   const email = typeof data.customer?.email === 'string' && data.customer.email.trim() ? data.customer.email.trim().toLowerCase() : null
   const customerCode = typeof data.customer?.customer_code === 'string' && data.customer.customer_code.trim() ? data.customer.customer_code.trim() : null
   const subscriptionCode = typeof data.subscription_code === 'string' && data.subscription_code.trim() ? data.subscription_code.trim() : null
+  const reference = typeof data.reference === 'string' && data.reference.trim() ? data.reference.trim() : null
   const rawTs = data.paid_at ?? data.created_at ?? data.createdAt
   const eventTimestamp = typeof rawTs === 'string' && !Number.isNaN(Date.parse(rawTs)) ? new Date(rawTs).toISOString() : null
-  const anchorIso = eventTimestamp ?? new Date().toISOString()
+  const anchorMs = eventTimestamp ? Date.parse(eventTimestamp) : Date.now()
+
+  const idPart = reference ?? (data.id !== undefined ? String(data.id) : null) ?? subscriptionCode ?? userId ?? email ?? 'anon'
+  const eventKey = reference
+    ? `${event}:${reference}`
+    : `${event}:${idPart}:${eventTimestamp ?? 'no_ts'}:${offer.code}`
 
   const isOrganizer = offer.group === 'organizer'
   const isEventPass = offer.code === 'organizer_event_pass'
 
   const proExpiresAt =
     !isOrganizer && status === 'active' && offer.billingMode === 'one_time' && offer.durationDays
-      ? addDaysIso(anchorIso, offer.durationDays)
+      ? addDaysFromMs(anchorMs, offer.durationDays)
       : null
 
   const organizerExpiresAt =
-    isOrganizer && !isEventPass && status === 'active' && offer.durationDays
-      ? addDaysIso(anchorIso, offer.durationDays)
+    isOrganizer && !isEventPass && status === 'active' && offer.billingMode === 'one_time' && offer.durationDays
+      ? addDaysFromMs(anchorMs, offer.durationDays)
       : null
 
   return {
     event,
+    event_key: eventKey,
+    reference,
     group: offer.group,
     plan_code: offer.code,
+    billing_mode: offer.billingMode,
+    duration_days: offer.durationDays,
     subscription_status: status,
     plan_tier: !isOrganizer && status === 'active' ? 'pro' : 'free',
     pro_expires_at: proExpiresAt,
@@ -220,7 +282,7 @@ export function extractWebhookUpdate(payload: PaystackWebhookPayload): Extracted
 
 /**
  * Guard against out-of-order webhook deliveries: if the profile already has a
- * newer subscription_updated_at timestamp than the incoming event, ignore it.
+ * strictly newer subscription_updated_at timestamp than the incoming event, ignore it.
  */
 export function shouldApplyWebhookUpdate(
   currentUpdatedAt: string | null | undefined,
@@ -231,6 +293,48 @@ export function shouldApplyWebhookUpdate(
   const incMs = Date.parse(incomingEventTimestamp)
   if (Number.isNaN(curMs) || Number.isNaN(incMs)) return true
   return incMs >= curMs
+}
+
+function normalizeOrigin(raw: string | undefined): string | null {
+  if (!raw || !raw.trim()) return null
+  const val = raw.trim()
+  const withScheme = /^https?:\/\//i.test(val) ? val : 'https://' + val
+  try {
+    return new URL(withScheme).origin
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Validates callback_url against configured app origins (and localhost in non-production)
+ * to prevent open redirects via Paystack checkout initialization.
+ */
+export function sanitizeCallbackUrl(rawCallbackUrl: unknown, env?: PaystackEnv): string | undefined {
+  const allowedOrigins = new Set<string>()
+  for (const candidate of [env?.APP_URL, env?.URL, env?.DEPLOY_PRIME_URL, env?.VERCEL_URL]) {
+    const origin = normalizeOrigin(candidate)
+    if (origin) allowedOrigins.add(origin)
+  }
+
+  const isProd = env?.NODE_ENV === 'production'
+  const fallbackOrigin = [...allowedOrigins][0]
+
+  if (typeof rawCallbackUrl === 'string' && rawCallbackUrl.trim()) {
+    try {
+      const parsed = new URL(rawCallbackUrl.trim())
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1'
+        if (allowedOrigins.has(parsed.origin) || (!isProd && isLocal)) {
+          return parsed.toString()
+        }
+      }
+    } catch {
+      // fall through to safe fallback
+    }
+  }
+
+  return fallbackOrigin ? fallbackOrigin + '/profile?billing=callback' : undefined
 }
 
 export interface InitValidationResult {
@@ -257,6 +361,7 @@ export function validateInitializeRequest(input: {
   supabaseKey?: string
   planCode?: unknown
   callbackUrl?: unknown
+  env?: PaystackEnv
 }): InitValidationResult | InitValidationError {
   if (input.method !== 'POST') {
     return { ok: false, status: 405, code: 'METHOD_NOT_ALLOWED', error: 'Use POST.' }
@@ -293,10 +398,7 @@ export function validateInitializeRequest(input: {
     return { ok: false, status: 401, code: 'UNAUTHORIZED', error: 'Missing Authorization Bearer token.' }
   }
 
-  let callbackUrl: string | undefined
-  if (typeof input.callbackUrl === 'string' && /^https?:\/\//.test(input.callbackUrl)) {
-    callbackUrl = input.callbackUrl
-  }
+  const callbackUrl = sanitizeCallbackUrl(input.callbackUrl, input.env)
 
   // Attach recurring Paystack plan code when configured; cleanly falls back to one-time charge otherwise.
   let resolvedPlanCode: string | undefined
@@ -320,17 +422,6 @@ export function validateInitializeRequest(input: {
 export interface HandlerHttpResult {
   status: number
   body: Record<string, unknown>
-}
-
-export interface PaystackEnv {
-  PAYSTACK_SECRET_KEY?: string
-  PAYSTACK_PLAN_CODE?: string
-  PAYSTACK_PLAN_HOOPER_MONTHLY?: string
-  PAYSTACK_PLAN_ORGANIZER_MONTHLY?: string
-  SUPABASE_URL?: string
-  VITE_SUPABASE_URL?: string
-  SUPABASE_SERVICE_ROLE_KEY?: string
-  VITE_SUPABASE_ANON_KEY?: string
 }
 
 /**
@@ -362,6 +453,7 @@ export async function processPaystackInitialize(input: {
     supabaseKey,
     planCode: input.body.plan_code,
     callbackUrl: input.body.callback_url,
+    env: input.env,
   })
   if (!check.ok) {
     return { status: check.status, body: { code: check.code, error: check.error } }
@@ -447,6 +539,8 @@ export interface WebhookProfileRow {
 }
 
 export interface WebhookStore {
+  /** Atomically claims event_key in paystack_webhook_events. Returns false if already processed. */
+  claimWebhookEvent?(entry: { event_key: string; reference: string | null; event: string; user_id: string | null }): Promise<boolean>
   findUserIdBySubscriptionCode(code: string): Promise<string | null>
   findUserIdByCustomerCode(code: string): Promise<string | null>
   findUserIdByEmail(email: string): Promise<string | null>
@@ -458,6 +552,14 @@ export interface WebhookStore {
 function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string): WebhookStore {
   const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
   return {
+    async claimWebhookEvent(entry) {
+      const { error } = await sb.from('paystack_webhook_events').insert(entry)
+      if (!error) return true
+      // Postgres unique_violation (23505) means this exact webhook event was already processed
+      if ((error as { code?: string }).code === '23505') return false
+      // If table hasn't been migrated yet, allow fallback timestamp check instead of crashing
+      return true
+    },
     async findUserIdBySubscriptionCode(code) {
       const { data } = await sb.from('profiles').select('id').eq('paystack_subscription_code', code).maybeSingle()
       return data?.id ? String(data.id) : null
@@ -467,9 +569,17 @@ function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string)
       return data?.id ? String(data.id) : null
     },
     async findUserIdByEmail(email) {
-      const { data } = await sb.auth.admin.listUsers({ page: 1, perPage: 1000 })
-      const match = data?.users?.find((u) => u.email?.toLowerCase() === email)
-      return match?.id ?? null
+      const target = email.toLowerCase()
+      const perPage = 1000
+      for (let page = 1; page <= 50; page++) {
+        const { data, error } = await sb.auth.admin.listUsers({ page, perPage })
+        if (error) return null
+        const users = data?.users ?? []
+        const match = users.find((u) => u.email?.toLowerCase() === target)
+        if (match?.id) return match.id
+        if (users.length < perPage) break
+      }
+      return null
     },
     async getProfile(userId) {
       const { data } = await sb
@@ -493,9 +603,17 @@ function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string)
   }
 }
 
+function sameTimestamp(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a || !b) return false
+  const ma = Date.parse(a)
+  const mb = Date.parse(b)
+  return !Number.isNaN(ma) && !Number.isNaN(mb) && ma === mb
+}
+
 /**
  * Framework-agnostic Paystack webhook processor shared by Netlify Functions and Vercel API routes.
- * Preserves HMAC-SHA512 raw-body signature verification, out-of-order protection, and idempotency.
+ * Preserves HMAC-SHA512 raw-body signature verification, paystack_webhook_events idempotency,
+ * out-of-order protection, and stacking/clearing of expiry timestamps.
  */
 export async function processPaystackWebhook(input: {
   method?: string
@@ -525,7 +643,7 @@ export async function processPaystackWebhook(input: {
     return { status: 400, body: { error: 'Invalid JSON payload.' } }
   }
 
-  const update = extractWebhookUpdate(payload)
+  const update = extractWebhookUpdate(payload, input.env)
   if (!update) {
     return { status: 200, body: { received: true, ignored: true } }
   }
@@ -555,11 +673,25 @@ export async function processPaystackWebhook(input: {
     return { status: 200, body: { received: true, updated: false, reason: 'user_not_found' } }
   }
 
+  // Atomic idempotency claim via paystack_webhook_events (prevents retry double-credits & races)
+  if (store.claimWebhookEvent) {
+    const claimed = await store.claimWebhookEvent({
+      event_key: update.event_key,
+      reference: update.reference,
+      event: update.event,
+      user_id: targetUserId,
+    })
+    if (!claimed) {
+      return { status: 200, body: { received: true, updated: false, duplicate: true } }
+    }
+  }
+
   const current = await store.getProfile(targetUserId)
   if (current && !shouldApplyWebhookUpdate(current.subscription_updated_at, update.event_timestamp)) {
     return { status: 200, body: { received: true, updated: false, reason: 'stale_event' } }
   }
 
+  const anchorMs = update.event_timestamp ? Date.parse(update.event_timestamp) : Date.now()
   const patch: Record<string, unknown> = {
     subscription_updated_at: update.event_timestamp ?? new Date().toISOString(),
   }
@@ -567,11 +699,24 @@ export async function processPaystackWebhook(input: {
   if (update.paystack_subscription_code) patch.paystack_subscription_code = update.paystack_subscription_code
 
   if (update.group === 'hooper_pro') {
+    let nextProExpiresAt: string | null | undefined = undefined
+    if (update.subscription_status === 'active') {
+      if (update.billing_mode === 'recurring') {
+        // Clear any stale expired one-time pass timestamp when activating recurring Hooper Pro
+        nextProExpiresAt = null
+      } else if (update.duration_days) {
+        // Stack remaining paid days when renewing an active one-time pass
+        const existingMs = current?.pro_expires_at ? Date.parse(current.pro_expires_at) : Number.NaN
+        const baseMs = !Number.isNaN(existingMs) && existingMs > anchorMs ? existingMs : anchorMs
+        nextProExpiresAt = addDaysFromMs(baseMs, update.duration_days)
+      }
+    }
+
     const isDuplicate =
       current &&
+      sameTimestamp(current.subscription_updated_at, update.event_timestamp) &&
       current.subscription_status === update.subscription_status &&
       current.plan_code === update.plan_code &&
-      (!update.pro_expires_at || current.pro_expires_at === update.pro_expires_at) &&
       (!update.paystack_customer_code || current.paystack_customer_code === update.paystack_customer_code) &&
       (!update.paystack_subscription_code || current.paystack_subscription_code === update.paystack_subscription_code)
     if (isDuplicate) {
@@ -580,18 +725,22 @@ export async function processPaystackWebhook(input: {
     patch.subscription_status = update.subscription_status
     patch.plan_tier = update.plan_tier
     patch.plan_code = update.plan_code
-    if (update.pro_expires_at) patch.pro_expires_at = update.pro_expires_at
+    if (nextProExpiresAt !== undefined) {
+      patch.pro_expires_at = nextProExpiresAt
+    }
   } else {
     // Organizer tier updates
     if (update.organizer_event_credits_delta > 0) {
-      // Idempotency guard for exact same timestamp replay on one-time event pass
-      if (current && update.event_timestamp && current.subscription_updated_at === update.event_timestamp) {
+      if (current && sameTimestamp(current.subscription_updated_at, update.event_timestamp)) {
         return { status: 200, body: { received: true, updated: false, duplicate: true } }
       }
       patch.organizer_event_credits = (current?.organizer_event_credits ?? 0) + update.organizer_event_credits_delta
     }
     if (update.organizer_status) {
       patch.organizer_status = update.organizer_status
+      if (update.organizer_status === 'active' && update.billing_mode === 'recurring') {
+        patch.organizer_expires_at = null
+      }
     }
     if (update.organizer_expires_at) {
       patch.organizer_expires_at = update.organizer_expires_at

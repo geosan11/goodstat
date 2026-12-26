@@ -1,3 +1,4 @@
+import { isHooperProActive } from '../lib/plans'
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -46,11 +47,16 @@ export function StandingsPage() {
   const playerRows = useMemo(() => {
     const base = computeCourtPlayerStandings(games ?? [], players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
     const sorted = isStat(category) ? sortPlayerStandingsByStat(base, category) : base
-    return sorted.map((p): StandingsRow => ({
-      id: p.key, name: p.name, avatarUrl: p.avatarUrl, mp: p.mp, w: p.w, l: p.l, pct: p.pct, form: p.form,
-      statTotal: isStat(category) ? p.stats[category].total : undefined,
-      statAvg: isStat(category) ? p.stats[category].avg : undefined,
-    }))
+    const profileById = new Map((profiles ?? []).map((pr) => [pr.id, pr]))
+    return sorted.map((p): StandingsRow => {
+      const uid = p.key.startsWith('u:') ? p.key.slice(2) : null
+      const verified = uid ? isHooperProActive(profileById.get(uid) ?? null) : false
+      return {
+        id: p.key, name: p.name, avatarUrl: p.avatarUrl, verified, mp: p.mp, w: p.w, l: p.l, pct: p.pct, form: p.form,
+        statTotal: isStat(category) ? p.stats[category].total : undefined,
+        statAvg: isStat(category) ? p.stats[category].avg : undefined,
+      }
+    })
   }, [games, players, events, profiles, activeCourt, category])
 
   const courtRows = useMemo(() => computeCourtStandings(games ?? [], players ?? [], events ?? []).map((c): StandingsRow => ({

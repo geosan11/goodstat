@@ -13,7 +13,13 @@ function makeMemoryStore(initial: WebhookProfileRow): { store: WebhookStore; pat
   const row: Record<string, unknown> = { ...initial }
   const patches: Record<string, unknown>[] = []
   const state = { activations: 0 }
+  const claimedKeys = new Set<string>()
   const store: WebhookStore = {
+    async claimWebhookEvent(entry) {
+      if (claimedKeys.has(entry.event_key)) return false
+      claimedKeys.add(entry.event_key)
+      return true
+    },
     async findUserIdBySubscriptionCode() { return null },
     async findUserIdByCustomerCode() { return null },
     async findUserIdByEmail() { return null },
@@ -96,5 +102,94 @@ describe('Netlify Function: paystack-webhook', () => {
     expect(res2.status).toBe(200)
     expect(await res2.json()).toMatchObject({ duplicate: true, updated: false })
     expect(mem.patches).toHaveLength(1)
+  })
+
+  it('never double-credits organizer_event_credits across retries even with Postgres +00:00 vs JS .000Z timestamp format', async () => {
+    const mem = makeMemoryStore({
+      id: 'u-org',
+      subscription_status: 'free',
+      organizer_event_credits: 0,
+      subscription_updated_at: '2026-12-26T12:00:00+00:00',
+    })
+    const raw = JSON.stringify({
+      event: 'charge.success',
+      data: {
+        reference: 'ref_org_pass_1',
+        amount: 1_000_000,
+        currency: 'NGN',
+        paid_at: '2026-12-26T12:00:00.000Z',
+        metadata: { user_id: 'u-org', plan_code: 'organizer_event_pass' },
+      },
+    })
+    const req = new Request('https://goodstat.netlify.app/api/paystack/webhook', {
+      method: 'POST',
+      headers: { 'x-paystack-signature': sign(raw) },
+      body: raw,
+    })
+    const res = await handleNetlifyPaystackWebhook(req, env, mem.store)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toMatchObject({ duplicate: true, updated: false })
+    expect(mem.patches).toHaveLength(0)
+  })
+
+  it('clears stale pro_expires_at when activating recurring hooper_pro_monthly and stacks one-time pass renewals', async () => {
+    // 1. Recurring monthly clears previously expired one-time pro_expires_at
+    const memRec = makeMemoryStore({
+      id: 'u-rec',
+      subscription_status: 'free',
+      pro_expires_at: '2026-11-01T00:00:00.000Z',
+    })
+    const rawRec = JSON.stringify({
+      event: 'charge.success',
+      data: {
+        reference: 'ref_rec_1',
+        amount: 150_000,
+        currency: 'NGN',
+        paid_at: '2026-12-26T10:00:00.000Z',
+        metadata: { user_id: 'u-rec', plan_code: 'hooper_pro_monthly' },
+      },
+    })
+    const resRec = await handleNetlifyPaystackWebhook(
+      new Request('https://goodstat.netlify.app/api/paystack/webhook', {
+        method: 'POST',
+        headers: { 'x-paystack-signature': sign(rawRec) },
+        body: rawRec,
+      }),
+      env,
+      memRec.store,
+    )
+    expect(resRec.status).toBe(200)
+    expect(memRec.patches[0]).toMatchObject({ subscription_status: 'active', plan_tier: 'pro', pro_expires_at: null })
+
+    // 2. One-time quarterly renewal stacks +90 days onto remaining active pass
+    const memStack = makeMemoryStore({
+      id: 'u-stack',
+      subscription_status: 'active',
+      plan_code: 'hooper_pro_quarterly',
+      pro_expires_at: '2027-01-25T10:00:00.000Z',
+      subscription_updated_at: '2026-10-27T10:00:00.000Z',
+    })
+    const rawStack = JSON.stringify({
+      event: 'charge.success',
+      data: {
+        reference: 'ref_stack_2',
+        amount: 400_000,
+        currency: 'NGN',
+        paid_at: '2026-12-26T10:00:00.000Z',
+        metadata: { user_id: 'u-stack', plan_code: 'hooper_pro_quarterly' },
+      },
+    })
+    const resStack = await handleNetlifyPaystackWebhook(
+      new Request('https://goodstat.netlify.app/api/paystack/webhook', {
+        method: 'POST',
+        headers: { 'x-paystack-signature': sign(rawStack) },
+        body: rawStack,
+      }),
+      env,
+      memStack.store,
+    )
+    expect(resStack.status).toBe(200)
+    // 2027-01-25 + 90 days = 2027-04-25T10:00:00.000Z
+    expect(memStack.patches[0]?.pro_expires_at).toBe('2027-04-25T10:00:00.000Z')
   })
 })

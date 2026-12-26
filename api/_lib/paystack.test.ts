@@ -5,6 +5,7 @@ import {
   mapPaystackEventToStatus,
   PLAN_CATALOG,
   resolvePlanOffer,
+  sanitizeCallbackUrl,
   shouldApplyWebhookUpdate,
   validateInitializeRequest,
   verifyPaystackSignature,
@@ -106,7 +107,7 @@ describe('Paystack 5-offer NGN catalog & webhook extraction', () => {
       organizer_status: 'active',
       organizer_event_credits_delta: 0,
     })
-    expect(orgPro?.organizer_expires_at).toBe('2027-01-25T10:00:00.000Z')
+    expect(orgPro?.organizer_expires_at).toBeNull()
   })
 
   it('rejects wrong-currency or underpaid charge.success events', () => {
@@ -122,6 +123,60 @@ describe('Paystack 5-offer NGN catalog & webhook extraction', () => {
       event: 'charge.success',
       data: { amount: 500_000, currency: 'NGN', metadata: { user_id: 'u-1', plan_code: 'organizer_event_pass' } },
     })).toBeNull()
+  })
+
+
+  it('ignores charges with missing or unknown plan_code (no unsafe hooper_pro_monthly fallback)', () => {
+    expect(extractWebhookUpdate({
+      event: 'charge.success',
+      data: { amount: 200_000, currency: 'NGN', metadata: { user_id: 'u-1' } },
+    })).toBeNull()
+    expect(extractWebhookUpdate({
+      event: 'charge.success',
+      data: { amount: 200_000, currency: 'NGN', metadata: { user_id: 'u-1', plan_code: 'unrelated_merch' } },
+    })).toBeNull()
+  })
+
+  it('routes organizer_pro_monthly subscription.disable via data.plan.plan_code to organizer_status', () => {
+    const u = extractWebhookUpdate(
+      {
+        event: 'subscription.disable',
+        data: {
+          subscription_code: 'SUB_ORG_1',
+          plan: { plan_code: 'PLN_ORG_15000' },
+          created_at: '2026-12-27T10:00:00.000Z',
+        },
+      },
+      { PAYSTACK_PLAN_ORGANIZER_MONTHLY: 'PLN_ORG_15000', PAYSTACK_PLAN_HOOPER_MONTHLY: 'PLN_HOOPER_1500' },
+    )
+    expect(u).toMatchObject({
+      group: 'organizer',
+      plan_code: 'organizer_pro_monthly',
+      organizer_status: 'canceled',
+    })
+  })
+
+  it('rejects charge.success when amount or currency is missing or non-numeric', () => {
+    expect(extractWebhookUpdate({
+      event: 'charge.success',
+      data: { currency: 'NGN', metadata: { user_id: 'u-1', plan_code: 'hooper_pro_monthly' } },
+    })).toBeNull()
+    expect(extractWebhookUpdate({
+      event: 'charge.success',
+      data: { amount: 150_000, metadata: { user_id: 'u-1', plan_code: 'hooper_pro_monthly' } },
+    })).toBeNull()
+    expect(extractWebhookUpdate({
+      event: 'charge.success',
+      data: { amount: Number.NaN, currency: 'NGN', metadata: { user_id: 'u-1', plan_code: 'hooper_pro_monthly' } },
+    })).toBeNull()
+  })
+
+  it('restricts callback_url to allowlisted origins to prevent open redirects', () => {
+    const env = { APP_URL: 'https://goodstat.netlify.app', NODE_ENV: 'production' }
+    expect(sanitizeCallbackUrl('https://goodstat.netlify.app/profile?billing=callback', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
+    expect(sanitizeCallbackUrl('https://evil.example/phish', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
+    expect(sanitizeCallbackUrl('http://localhost:5173/profile', { NODE_ENV: 'development' })).toBe('http://localhost:5173/profile')
+    expect(sanitizeCallbackUrl('http://localhost:5173/profile', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
   })
 
   it('blocks stale out-of-order webhooks when profile has a newer subscription_updated_at', () => {

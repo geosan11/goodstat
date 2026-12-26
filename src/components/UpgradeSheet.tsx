@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuth } from '../auth/AuthProvider'
 import {
   PLAN_OFFERS,
@@ -28,6 +28,14 @@ export function UpgradeSheet({ open, onClose, initialTab = 'hooper_pro' }: Upgra
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notConfigured, setNotConfigured] = useState(false)
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab)
+      setError(null)
+      setNotConfigured(false)
+    }
+  }, [open, initialTab])
 
   if (!open) return null
 

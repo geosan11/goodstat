@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { db, saveProfileLocal } from '../db/dexie'
 import {
   canCreateGame,
   getPlanOffer,
@@ -76,5 +77,45 @@ describe('Freemium tiers (Free + Hooper Pro + Organizer Pass) & Paystack catalog
       }),
     )
     fetchSpy.mockRestore()
+  })
+
+  it('saveProfileLocal strips all 10 server-managed billing columns from sync_queue while preserving them locally', async () => {
+    await db.delete()
+    await db.open()
+    await saveProfileLocal({
+      id: 'u-billing-strip',
+      handle: 'hooper',
+      display_name: 'Sanni',
+      position: 'SG',
+      height_cm: 185,
+      jersey_number: 7,
+      bio: null,
+      avatar_url: null,
+      plan_tier: 'pro',
+      subscription_status: 'active',
+      paystack_customer_code: 'CUS_1',
+      paystack_subscription_code: 'SUB_1',
+      subscription_updated_at: '2026-12-26T10:00:00.000Z',
+      plan_code: 'hooper_pro_yearly',
+      pro_expires_at: '2027-12-26T10:00:00.000Z',
+      organizer_status: 'active',
+      organizer_expires_at: '2027-01-25T10:00:00.000Z',
+      organizer_event_credits: 2,
+      created_at: '2026-12-01T00:00:00.000Z',
+      updated_at: '2026-12-26T10:00:00.000Z',
+    })
+    const local = await db.profiles.get('u-billing-strip')
+    expect(local?.plan_code).toBe('hooper_pro_yearly')
+    expect(local?.organizer_event_credits).toBe(2)
+
+    const queued = await db.sync_queue.where('table').equals('profiles').toArray()
+    expect(queued).toHaveLength(1)
+    const payload = queued[0].payload as Record<string, unknown>
+    for (const col of [
+      'plan_tier', 'subscription_status', 'paystack_customer_code', 'paystack_subscription_code', 'subscription_updated_at',
+      'plan_code', 'pro_expires_at', 'organizer_status', 'organizer_expires_at', 'organizer_event_credits',
+    ]) {
+      expect(payload).not.toHaveProperty(col)
+    }
   })
 })

@@ -174,10 +174,9 @@ test.describe('Goodstat E2E critical paths', () => {
             await page.getByRole('link', { name: '← Games' }).click()
     }
 
-    // 3rd game is gated behind Pro (₦2,000/mo)
-    await expect(page.getByText('Free test game limit reached')).toBeVisible()
-    await expect(page.getByTestId('upgrade-card')).toBeVisible()
-    await expect(page.getByRole('button', { name: /Upgrade to Pro/ })).toBeVisible()
+    // Core pickup game creation & full history stay Free forever (never gated past 2 games)
+    await expect(page.getByText('Free test game limit reached')).toHaveCount(0)
+    await expect(page.getByRole('button', { name: /Create game/ })).toBeEnabled()
   })
 
   test('6. Mobile layout check (no horizontal overflow and thumb-friendly tap targets >= 44px)', async ({ page }) => {

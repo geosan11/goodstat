@@ -210,9 +210,15 @@ export async function saveProfileLocal(profile: LocalProfile) {
     paystack_customer_code: _pcc,
     paystack_subscription_code: _psc,
     subscription_updated_at: _sua,
+    plan_code: _pc,
+    pro_expires_at: _pea,
+    organizer_status: _os,
+    organizer_expires_at: _oea,
+    organizer_event_credits: _oec,
     ...editable
   } = row
   void _d; void _pt; void _ss; void _pcc; void _psc; void _sua
+  void _pc; void _pea; void _os; void _oea; void _oec
   await db.transaction('rw', db.profiles, db.sync_queue, async () => {
     await db.profiles.put(row)
     await enqueue('profiles', 'upsert', row.id, editable)
