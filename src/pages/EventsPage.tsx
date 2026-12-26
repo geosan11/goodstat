@@ -121,7 +121,7 @@ export function EventsPage() {
   }
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <BackButton to="/" />
@@ -131,7 +131,7 @@ export function EventsPage() {
           type="button"
           onClick={() => setCreateOpen((v) => !v)}
           data-testid="toggle-create-event"
-          className="btn-brand inline-flex min-h-11 shrink-0 items-center gap-1.5 !rounded-full px-4 py-2 text-xs"
+          className="btn-brand inline-flex h-9 min-h-0 shrink-0 items-center gap-1.5 !rounded-full px-3.5 text-xs"
         >
           {createOpen ? 'Close' : '+ Launch Event'}
         </button>
@@ -155,7 +155,7 @@ export function EventsPage() {
           <label className="block text-xs font-semibold text-muted">
             Event title
             <input
-              className="input mt-1 min-h-11 text-sm font-normal"
+              className="input mt-1 min-h-10 text-sm font-normal"
               placeholder="e.g. goodStat Lagos Launch Cup"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
@@ -176,7 +176,7 @@ export function EventsPage() {
             Date &amp; time
             <input
               type="datetime-local"
-              className="input mt-1 min-h-11 text-sm font-normal"
+              className="input mt-1 min-h-10 text-sm font-normal"
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
               required
@@ -190,7 +190,7 @@ export function EventsPage() {
                 type="number"
                 min={0}
                 step={500}
-                className="input mt-1 min-h-11 text-sm font-normal tabular-nums"
+                className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
                 value={fee}
                 onChange={(e) => setFee(e.target.value)}
               />
@@ -201,7 +201,7 @@ export function EventsPage() {
                 type="number"
                 min={2}
                 max={500}
-                className="input mt-1 min-h-11 text-sm font-normal tabular-nums"
+                className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
                 value={maxPlayers}
                 onChange={(e) => setMaxPlayers(e.target.value)}
               />
@@ -211,7 +211,7 @@ export function EventsPage() {
           <button
             type="button"
             onClick={() => setShowOptional((v) => !v)}
-            className="flex min-h-11 items-center py-2.5 text-xs font-bold text-brand hover:underline"
+            className="flex h-8 items-center text-xs font-bold text-brand hover:underline"
           >
             {showOptional ? '− Hide jersey & payment details' : '+ Jersey, gear & transfer details (optional)'}
           </button>
@@ -242,7 +242,7 @@ export function EventsPage() {
 
           {err && <p className="text-xs font-semibold text-live">{err}</p>}
 
-          <button type="submit" disabled={creating} className="btn min-h-12 w-full text-sm">
+          <button type="submit" disabled={creating} className="btn h-11 min-h-0 w-full text-sm">
             {creating ? 'Creating…' : 'Create Event & Open Registration'}
           </button>
         </form>
@@ -262,7 +262,7 @@ export function EventsPage() {
             aria-selected={filter === val}
             onClick={() => setFilter(val)}
             className={
-              'min-h-11 rounded-full px-3.5 text-xs font-bold transition-colors ' +
+              'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
               (filter === val
                 ? 'bg-brand-fill text-white'
                 : 'border border-line bg-surface text-muted hover:text-fg')

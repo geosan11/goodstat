@@ -41,22 +41,21 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
       aria-label={label}
       data-testid="player-match-row"
       data-result={match.result}
-      className="flex items-center gap-3 px-4 py-3.5 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
+      className="flex items-center gap-2.5 px-3 py-2 transition-colors hover:bg-surface-2 focus-visible:bg-surface-2"
     >
       {/* Left: date + stacked matchup */}
-      {/* Date sits above the matchup on phones so side names keep their width; inline from sm up. */}
-      <div className="flex w-[5.75rem] shrink-0 flex-col items-start gap-0.5 leading-tight sm:w-[9.5rem] sm:flex-row sm:items-center sm:gap-2">
-        <span className="shrink-0 text-[10px] font-semibold tabular-nums text-muted sm:w-[2.4rem] sm:text-[11px]">{match.dateLabel}</span>
+      <div className="flex w-[5.5rem] shrink-0 flex-col items-start gap-0.5 leading-tight sm:w-[9rem] sm:flex-row sm:items-center sm:gap-2">
+        <span className="shrink-0 text-[10px] font-semibold tabular-nums text-muted sm:w-[2.4rem]">{match.dateLabel}</span>
         <span className="flex w-full min-w-0 flex-col leading-tight sm:w-auto sm:flex-1">
-          <span className="truncate text-sm font-semibold text-fg">{match.playerSideLabel}</span>
-          <span className="truncate text-xs font-medium text-muted">{match.opponentSideLabel}</span>
+          <span className="truncate text-xs font-semibold text-fg">{match.playerSideLabel}</span>
+          <span className="truncate text-[11px] font-medium text-muted">{match.opponentSideLabel}</span>
         </span>
       </div>
 
       {/* Center: stat capsule + rating */}
-      <div className="flex min-w-0 flex-1 flex-col items-center gap-1">
+      <div className="flex min-w-0 flex-1 flex-col items-center gap-0.5">
         <div
-          className="inline-flex max-w-full items-center divide-x divide-line rounded-full border border-line bg-surface-2/60 px-1 py-1"
+          className="inline-flex max-w-full items-center divide-x divide-line rounded-full border border-line bg-surface-2/60 px-1 py-0.5"
           data-testid="player-match-stats"
         >
           <StatCell value={s.pts} label="PTS" />
@@ -68,24 +67,24 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
           {match.elapsedLabel && (
             <span className="text-[10px] font-semibold tabular-nums text-muted" data-testid="player-match-elapsed">{match.elapsedLabel}</span>
           )}
-        <span
-          className={'inline-flex min-w-[2.4rem] items-center justify-center rounded-md px-1.5 py-[1px] text-[11px] font-black tabular-nums ' + ratingPillClass(match.rating)}
-          data-testid="player-match-rating"
-          title={match.rating === null ? 'No stats logged for this player in this game' : 'Game rating (from efficiency)'}
-        >
-          {match.rating === null ? '–' : match.rating.toFixed(1)}
-        </span>
+          <span
+            className={'inline-flex min-w-[2.2rem] items-center justify-center rounded-md px-1.5 py-[1px] text-[10px] font-black tabular-nums ' + ratingPillClass(match.rating)}
+            data-testid="player-match-rating"
+            title={match.rating === null ? 'No stats logged for this player in this game' : 'Game rating (from efficiency)'}
+          >
+            {match.rating === null ? '–' : match.rating.toFixed(1)}
+          </span>
         </span>
       </div>
 
       {/* Right: stacked score + result badge */}
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-1.5">
         <span className="flex flex-col items-end leading-tight tabular-nums">
-          <span className="text-[13px] font-black text-fg">{match.playerSideScore}</span>
-          <span className="text-[12px] font-medium text-muted">{match.opponentSideScore}</span>
+          <span className="text-xs font-black text-fg">{match.playerSideScore}</span>
+          <span className="text-[11px] font-medium text-muted">{match.opponentSideScore}</span>
         </span>
         <span
-          className={'inline-flex h-6 w-6 items-center justify-center rounded-md text-[11px] font-black ' + resultBadgeClass(match.result)}
+          className={'inline-flex h-5 w-5 items-center justify-center rounded text-[10px] font-black ' + resultBadgeClass(match.result)}
           data-testid="player-match-result"
         >
           {match.result}

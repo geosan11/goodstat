@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  computePlayerProfileStats, efficiency, formatElapsed, ratingFromEfficiency, ratingTier,
+  computePlayerProfileStats, computePlayerShowcase, efficiency, formatElapsed, ratingFromEfficiency, ratingTier,
 } from './playerProfileStats'
 import type { EventType, Game, GameEvent, GamePlayer, GameStatus, Profile, Side, Team, TeamMember } from './types'
 
@@ -217,5 +217,77 @@ describe('computePlayerProfileStats', () => {
     expect(r.matches[0]!.opponentSideLabel).toBe('Away')
     expect(r.matches[0]!.courtName).toBe('Unlisted court')
     expect(r.teamsPlayed).toEqual([])
+  })
+})
+
+describe('computePlayerShowcase', () => {
+  it('returns Rookie and flat/null trends when the player has 0 completed games', () => {
+    const data = computePlayerProfileStats({ playerKey: 'n:fresh', games: [], gamePlayers: [], gameEvents: [] })
+    const s = computePlayerShowcase(data)
+    expect(s.playstyle.label).toBe('Rookie')
+    expect(s.hasTrend).toBe(false)
+    expect(s.recentWindow).toBe(0)
+    expect(s.trends.ppg).toEqual({ delta: null, direction: 'flat', recent: null })
+    expect(s.trends.fgPct).toEqual({ delta: null, direction: 'flat', recent: null })
+  })
+
+  it('earns a Playstyle Tag after 1 game without emitting trends', () => {
+    const games = [game('g1', 1)]
+    const players = [player('g1', 'Klay', 'home'), player('g1', 'Opp', 'away')]
+    const events = [...ev('g1', 'g1-Klay', 'fg3_made', 2), ...ev('g1', 'g1-Klay', 'fg3_miss', 1)] // 66.7% 3PT on 3 att
+    const data = computePlayerProfileStats({ playerKey: 'Klay', games, gamePlayers: players, gameEvents: events })
+    const s = computePlayerShowcase(data)
+    expect(s.playstyle.label).toBe('Sniper')
+    expect(s.hasTrend).toBe(false)
+    expect(s.recentWindow).toBe(1)
+  })
+
+  it('assigns Glass Cleaner, Floor General, 2-Way Lock, Bucket Getter, Efficiency King, and All-Around tags', () => {
+    const runTag = (eventsForPlayer: (gid: string, pid: string) => GameEvent[]) => {
+      const games = [game('g1', 1)]
+      const players = [player('g1', 'P', 'home'), player('g1', 'O', 'away')]
+      const data = computePlayerProfileStats({ playerKey: 'P', games, gamePlayers: players, gameEvents: eventsForPlayer('g1', 'g1-P') })
+      return computePlayerShowcase(data).playstyle.label
+    }
+    expect(runTag((g, p) => ev(g, p, 'reb_def', 6))).toBe('Glass Cleaner')
+    expect(runTag((g, p) => ev(g, p, 'reb_off', 2))).toBe('Glass Cleaner')
+    expect(runTag((g, p) => ev(g, p, 'ast', 4))).toBe('Floor General')
+    expect(runTag((g, p) => [...ev(g, p, 'stl', 2), ...ev(g, p, 'blk', 1)])).toBe('2-Way Lock')
+    expect(runTag((g, p) => [...ev(g, p, 'fg2_made', 8), ...ev(g, p, 'fg2_miss', 8)])).toBe('Bucket Getter')
+    expect(runTag((g, p) => [...ev(g, p, 'fg2_made', 3), ...ev(g, p, 'fg2_miss', 2)])).toBe('Efficiency King')
+    expect(runTag((g, p) => [...ev(g, p, 'fg2_made', 1), ...ev(g, p, 'ast', 1)])).toBe('All-Around')
+  })
+
+  it('computes Last-5 vs career trend directions (up, down, flat) across 6 games', () => {
+    // 6 games: oldest game (g1) had cold 2PT/3PT shooting (0/4 3PT, 1/6 2PT, 4/4 FT -> 6 PTS),
+    // last 5 games (g2..g6) had hot 3PT/FG shooting (2/3 3PT, 3/4 2PT -> 12 PTS) and cold FT (1/4 FT).
+    const games = [1, 2, 3, 4, 5, 6].map((d) => game('g' + d, d))
+    const players = games.flatMap((g) => [player(g.id, 'Sanni', 'home'), player(g.id, 'Opp', 'away')])
+    const events: GameEvent[] = [
+      // g1 (oldest, outside Last 5): 6 pts, 1/10 FG, 0/4 3PT, 4/4 FT
+      ...ev('g1', 'g1-Sanni', 'fg2_made', 1),
+      ...ev('g1', 'g1-Sanni', 'fg2_miss', 5),
+      ...ev('g1', 'g1-Sanni', 'fg3_miss', 4),
+      ...ev('g1', 'g1-Sanni', 'ft_made', 4),
+      // g2..g6 (Last 5): each 13 pts, 5/7 FG, 2/3 3PT, 1/4 FT
+      ...[2, 3, 4, 5, 6].flatMap((d) => [
+        ...ev('g' + d, 'g' + d + '-Sanni', 'fg2_made', 3),
+        ...ev('g' + d, 'g' + d + '-Sanni', 'fg2_miss', 1),
+        ...ev('g' + d, 'g' + d + '-Sanni', 'fg3_made', 2),
+        ...ev('g' + d, 'g' + d + '-Sanni', 'fg3_miss', 1),
+        ...ev('g' + d, 'g' + d + '-Sanni', 'ft_made', 1),
+        ...ev('g' + d, 'g' + d + '-Sanni', 'ft_miss', 3),
+      ]),
+    ]
+    const data = computePlayerProfileStats({ playerKey: 'Sanni', games, gamePlayers: players, gameEvents: events })
+    const s = computePlayerShowcase(data)
+    expect(s.hasTrend).toBe(true)
+    expect(s.recentWindow).toBe(5)
+    expect(s.trends.ppg.direction).toBe('up')
+    expect(s.trends.fgPct.direction).toBe('up')
+    expect(s.trends.threePct.direction).toBe('up')
+    expect(s.trends.ftPct.direction).toBe('down')
+    expect(s.trends.ppg.delta!).toBeGreaterThan(0.5)
+    expect(s.trends.ftPct.delta!).toBeLessThan(-1.0)
   })
 })

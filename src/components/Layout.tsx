@@ -162,7 +162,7 @@ export function Layout() {
                   to={t.to}
                   end={t.end}
                   className={({ isActive }) =>
-                    'flex min-h-11 items-center gap-3 rounded-2xl px-3.5 text-sm font-bold transition-colors ' +
+                    'flex h-10 items-center gap-2.5 rounded-xl px-3 text-[13px] font-bold transition-colors ' +
                     (isActive ? 'dock-active shadow-sm' : 'text-fg/80 hover:bg-brand-soft hover:text-fg')
                   }
                 >
@@ -175,7 +175,7 @@ export function Layout() {
           <button
             type="button"
             onClick={newGame}
-            className="btn-brand mt-3 flex min-h-11 w-full items-center justify-center gap-2 text-sm"
+            className="btn-brand mt-2.5 flex h-10 min-h-0 w-full items-center justify-center gap-2 text-xs"
             data-testid="fab-new-game"
           >
             <PlusIcon className="h-5 w-5" />
@@ -184,7 +184,7 @@ export function Layout() {
         </aside>
         )}
 
-        <main className={'min-w-0 flex-1 px-4 pt-4 lg:px-0 ' + (onQuickLog ? 'pb-12' : 'pb-40 lg:pb-12')}>
+        <main className={'min-w-0 flex-1 px-3.5 pt-3 lg:px-0 ' + (onQuickLog ? 'pb-12' : 'pb-36 lg:pb-12')}>
           <Outlet />
         </main>
       </div>

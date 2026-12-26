@@ -181,4 +181,44 @@ describe('PlayerStatsPage', () => {
     expect(rebSplits).toHaveTextContent('4.0')
     expect(rebSplits).toHaveTextContent('4 DF')
   })
+  it('renders the Hero PPG/RPG/APG strip, FG%/3P%/FT% efficiency bar, Playstyle Tag, and Last-5 trend arrows', async () => {
+    // 6 games so Last-5 trends differ cleanly from career averages
+    await addGame('t1', 'Rowe Park', 1)
+    await addPlayer('t1', 'Sanni', 'home'); await addPlayer('t1', 'Opp', 'away')
+    await addEvents('t1', 'Sanni', 'fg2_miss', 5)
+    await addEvents('t1', 'Sanni', 'fg3_miss', 4)
+    await addEvents('t1', 'Sanni', 'ft_made', 4)
+
+    for (let d = 2; d <= 6; d++) {
+      await addGame('t' + d, 'Rowe Park', d)
+      await addPlayer('t' + d, 'Sanni', 'home'); await addPlayer('t' + d, 'Opp', 'away')
+      await addEvents('t' + d, 'Sanni', 'fg2_made', 3)
+      await addEvents('t' + d, 'Sanni', 'fg2_miss', 1)
+      await addEvents('t' + d, 'Sanni', 'fg3_made', 2)
+      await addEvents('t' + d, 'Sanni', 'fg3_miss', 1)
+      await addEvents('t' + d, 'Sanni', 'ft_made', 1)
+      await addEvents('t' + d, 'Sanni', 'ft_miss', 3)
+      await addEvents('t' + d, 'Sanni', 'reb_def', 4)
+      await addEvents('t' + d, 'Sanni', 'ast', 3)
+    }
+
+    renderAt('/players/' + encodeURIComponent('n:sanni'))
+    const header = await screen.findByTestId('player-stats-header')
+    expect(within(header).getByTestId('player-playstyle-tag')).toHaveTextContent('Sniper')
+    expect(within(header).getByTestId('player-trend-window')).toHaveTextContent('Last 5 vs career')
+
+    const kpis = within(header).getByTestId('player-kpis')
+    expect(kpis).toHaveTextContent('PPG')
+    expect(kpis).toHaveTextContent('RPG')
+    expect(kpis).toHaveTextContent('APG')
+    expect(within(kpis).getByTestId('trend-ppg')).toHaveAttribute('data-direction', 'up')
+
+    const eff = within(header).getByTestId('player-efficiency-bar')
+    expect(eff).toHaveTextContent('FG%')
+    expect(eff).toHaveTextContent('3P%')
+    expect(eff).toHaveTextContent('FT%')
+    expect(within(eff).getByTestId('trend-fg')).toHaveAttribute('data-direction', 'up')
+    expect(within(eff).getByTestId('trend-3p')).toHaveAttribute('data-direction', 'up')
+    expect(within(eff).getByTestId('trend-ft')).toHaveAttribute('data-direction', 'down')
+  })
 })

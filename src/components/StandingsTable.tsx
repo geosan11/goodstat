@@ -45,7 +45,7 @@ export interface StandingsTableProps {
 export type PlayerCategory = 'overall' | 'form' | PlayerStatKey
 
 
-const pillBase = 'min-h-10 shrink-0 rounded-full px-3.5 py-2 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors'
+const pillBase = 'h-8 shrink-0 rounded-full px-3 text-[11px] font-bold uppercase tracking-[0.06em] transition-colors'
 const pillActive = 'bg-[#6e0d25] text-white shadow-sm'
 const pillIdle = 'bg-surface-2 text-muted hover:text-fg'
 
@@ -97,8 +97,8 @@ function FormPills({ form }: { form: FormResult[] }) {
   )
 }
 
-const th = 'px-2 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-muted'
-const td = 'px-2 py-3.5 text-right text-sm tabular-nums'
+const th = 'px-2 py-2 text-right text-[10px] font-semibold uppercase tracking-[0.08em] text-muted'
+const td = 'px-2 py-2.5 text-right text-sm tabular-nums'
 
 /** Flashscore-inspired standings table in goodStat's burgundy + monochrome theme. */
 export function StandingsTable({
@@ -137,8 +137,8 @@ export function StandingsTable({
           <table className="w-full border-collapse">
             <thead>
               <tr className="border-b border-line">
-                <th scope="col" className="w-10 px-2 py-3 text-left text-[11px] font-semibold uppercase text-muted">#</th>
-                <th scope="col" className="px-2 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{nameHeader}</th>
+                <th scope="col" className="w-10 px-2 py-2 text-left text-[11px] font-semibold uppercase text-muted">#</th>
+                <th scope="col" className="px-2 py-2 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">{nameHeader}</th>
                 <th scope="col" className={th}>MP</th>
                 {variant === 'courts' ? (
                   <>
@@ -152,7 +152,7 @@ export function StandingsTable({
                   </>
                 ) : formMode ? (
                   <>
-                    <th scope="col" className="px-2 py-3 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Last 5</th>
+                    <th scope="col" className="px-2 py-2 text-center text-[11px] font-semibold uppercase tracking-[0.08em] text-muted">Last 5</th>
                     <th scope="col" className={th}>PCT</th>
                   </>
                 ) : (
@@ -185,8 +185,8 @@ export function StandingsTable({
                     data-highlight={highlighted ? 'true' : undefined}
                     className={'border-b border-line/60 last:border-0 ' + (highlighted ? 'bg-brand-soft' : '') + (playerHref ? ' transition-colors hover:bg-surface-2/60' : '')}
                   >
-                    <td className="px-2 py-3.5"><RankBadge rank={rank} /></td>
-                    <td className="px-2 py-3.5">
+                    <td className="px-2 py-2.5"><RankBadge rank={rank} /></td>
+                    <td className="px-2 py-2.5">
                       {playerHref ? (
                         <Link
                           to={playerHref}
@@ -213,7 +213,7 @@ export function StandingsTable({
                       </>
                     ) : formMode ? (
                       <>
-                        <td className="px-2 py-3.5 text-center"><FormPills form={row.form ?? []} /></td>
+                        <td className="px-2 py-2.5 text-center"><FormPills form={row.form ?? []} /></td>
                         <td className={td + ' font-bold'}>{formatPct(row.pct ?? 0)}</td>
                       </>
                     ) : (

@@ -32,6 +32,7 @@ export interface PlayerProfileHeader {
   key: string
   userId: string | null
   displayName: string
+  handle: string | null
   avatarUrl: string | null
   /** Profile position, e.g. 'SF'. */
   position: string | null
@@ -454,6 +455,7 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
       key: r.key,
       userId: r.userId,
       displayName,
+      handle: prof?.handle?.trim() || null,
       avatarUrl,
       position: prof?.position ?? null,
       jerseyNumber,
@@ -464,5 +466,109 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
     career,
     courts,
     teamsPlayed,
+  }
+}
+
+export type TrendDirection = 'up' | 'down' | 'flat'
+
+export interface StatTrend {
+  /** Recent (last up to 5 games) value minus overall career value. Null when < 2 games or no attempts. */
+  delta: number | null
+  direction: TrendDirection
+  /** Value over the recent window (average or percentage) when computable. */
+  recent: number | null
+}
+
+export interface PlaystyleTag {
+  label: string
+  detail: string
+}
+
+export interface PlayerShowcase {
+  playstyle: PlaystyleTag
+  recentWindow: number
+  hasTrend: boolean
+  trends: {
+    ppg: StatTrend
+    fgPct: StatTrend
+    threePct: StatTrend
+    ftPct: StatTrend
+  }
+}
+
+function makeTrend(recent: number | null, career: number | null, threshold: number): StatTrend {
+  if (recent === null || career === null) return { delta: null, direction: 'flat', recent }
+  const delta = round1(recent - career)
+  const direction: TrendDirection = delta >= threshold ? 'up' : delta <= -threshold ? 'down' : 'flat'
+  return { delta, direction, recent }
+}
+
+/**
+ * Computes an auto-earned Playstyle Tag and Last-5 Games form trends vs. career averages.
+ * Pure, deterministic, and derived solely from real completed game rows.
+ */
+export function computePlayerShowcase(data: PlayerProfileStats): PlayerShowcase {
+  const { career, matches } = data
+  const { gamesPlayed, averages, shooting, orpg } = career
+
+  let playstyle: PlaystyleTag
+  if (gamesPlayed === 0) {
+    playstyle = { label: 'Rookie', detail: 'No completed games yet' }
+  } else if (shooting.tpPct !== null && shooting.tpPct >= 38 && shooting.tpa >= 3) {
+    playstyle = { label: 'Sniper', detail: shooting.tpPct.toFixed(1) + '% 3PT' }
+  } else if (averages.reb >= 6 || orpg >= 2) {
+    playstyle = { label: 'Glass Cleaner', detail: averages.reb.toFixed(1) + ' RPG' }
+  } else if (averages.ast >= 4) {
+    playstyle = { label: 'Floor General', detail: averages.ast.toFixed(1) + ' APG' }
+  } else if (averages.stl + averages.blk >= 2.5) {
+    playstyle = { label: '2-Way Lock', detail: (averages.stl + averages.blk).toFixed(1) + ' STL+BLK' }
+  } else if (averages.pts >= 15) {
+    playstyle = { label: 'Bucket Getter', detail: averages.pts.toFixed(1) + ' PPG' }
+  } else if (shooting.fgPct !== null && shooting.fgPct >= 55 && shooting.fga >= 5) {
+    playstyle = { label: 'Efficiency King', detail: shooting.fgPct.toFixed(1) + '% FG' }
+  } else {
+    playstyle = { label: 'All-Around', detail: averages.pts.toFixed(1) + ' PPG · ' + averages.reb.toFixed(1) + ' RPG' }
+  }
+
+  const recent = matches.slice(0, 5)
+  const recentWindow = recent.length
+  const hasTrend = gamesPlayed >= 2 && recentWindow >= 2
+
+  if (!hasTrend) {
+    const empty: StatTrend = { delta: null, direction: 'flat', recent: null }
+    return {
+      playstyle,
+      recentWindow,
+      hasTrend: false,
+      trends: { ppg: empty, fgPct: empty, threePct: empty, ftPct: empty },
+    }
+  }
+
+  let rPts = 0, rFgm = 0, rFga = 0, rTpm = 0, rTpa = 0, rFtm = 0, rFta = 0
+  for (const m of recent) {
+    rPts += m.stats.pts
+    rFgm += m.shooting.fgm
+    rFga += m.shooting.fga
+    rTpm += m.shooting.tpm
+    rTpa += m.shooting.tpa
+    rFtm += m.shooting.ftm
+    rFta += m.shooting.fta
+  }
+
+  const recentPpg = avgOf(rPts, recentWindow)
+  const recentFgPct = pctOf(rFgm, rFga)
+  const recentThreePct = pctOf(rTpm, rTpa)
+  const recentFtPct = pctOf(rFtm, rFta)
+
+  return {
+    playstyle,
+    recentWindow,
+    hasTrend: true,
+    trends: {
+      ppg: makeTrend(recentPpg, averages.pts, 0.5),
+      fgPct: makeTrend(recentFgPct, shooting.fgPct, 1.0),
+      threePct: makeTrend(recentThreePct, shooting.tpPct, 1.0),
+      ftPct: makeTrend(recentFtPct, shooting.ftPct, 1.0),
+    },
   }
 }

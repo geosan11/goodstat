@@ -54,7 +54,7 @@ export function FollowButton({
       data-following={following ? 'true' : 'false'}
       disabled={!uid || busy}
       className={'inline-flex shrink-0 items-center justify-center whitespace-nowrap rounded-full border font-bold transition-colors disabled:opacity-50 '
-        + (compact ? 'min-h-8 px-2.5 text-[11px] ' : 'min-h-9 px-3 text-xs ')
+        + (compact ? 'h-8 px-2.5 text-[11px] ' : 'h-9 px-3 text-xs ')
         + (following ? 'border-brand bg-brand-soft text-brand ' : 'border-line bg-surface text-fg hover:bg-surface-2 ')
         + className}
     >

@@ -246,7 +246,7 @@ export function ShareCardSheet({
           type="button"
           onClick={onClose}
           aria-label="Close share card sheet"
-          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full border border-line bg-surface-2 text-sm font-black text-fg hover:bg-surface"
+          className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface-2 text-xs font-black text-fg hover:bg-surface"
         >
           ✕
         </button>
@@ -264,7 +264,7 @@ export function ShareCardSheet({
               onClick={() => { setVariant('player'); setClaimReadyUrl(null); setClaimWaUrl(null) }}
               data-testid="share-variant-player"
               className={
-                'min-h-11 rounded-full px-3.5 text-xs font-extrabold transition-colors disabled:opacity-40 ' +
+                'h-8 rounded-full px-3 text-xs font-bold transition-colors disabled:opacity-40 ' +
                 (variant === 'player' ? 'bg-brand-fill text-white' : 'text-muted hover:text-fg')
               }
             >
@@ -277,7 +277,7 @@ export function ShareCardSheet({
               onClick={() => setVariant('recap')}
               data-testid="share-variant-recap"
               className={
-                'min-h-11 rounded-full px-3.5 text-xs font-extrabold transition-colors ' +
+                'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
                 (variant === 'recap' ? 'bg-brand-fill text-white' : 'text-muted hover:text-fg')
               }
             >
@@ -291,7 +291,7 @@ export function ShareCardSheet({
               onClick={() => setTheme('dark')}
               data-testid="share-theme-dark"
               className={
-                'min-h-11 rounded-full px-3 text-xs font-extrabold transition-colors ' +
+                'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
                 (theme === 'dark' ? 'bg-fg text-bg' : 'text-muted hover:text-fg')
               }
             >
@@ -302,7 +302,7 @@ export function ShareCardSheet({
               onClick={() => setTheme('burgundy')}
               data-testid="share-theme-burgundy"
               className={
-                'min-h-11 rounded-full px-3 text-xs font-extrabold transition-colors ' +
+                'h-8 rounded-full px-3 text-xs font-bold transition-colors ' +
                 (theme === 'burgundy' ? 'bg-[#6e0d25] text-white' : 'text-muted hover:text-fg')
               }
             >
@@ -319,7 +319,7 @@ export function ShareCardSheet({
               <CustomSelect
                 variant="compact"
                 className="mt-1"
-                triggerClassName="min-h-11 text-sm font-bold"
+                triggerClassName="min-h-10 text-xs font-bold"
                 aria-label="Select player for story card"
                 value={selectedPlayer?.id ?? ''}
                 onChange={(v) => { setSelectedPlayerId(v); setClaimReadyUrl(null); setClaimWaUrl(null) }}
@@ -367,7 +367,7 @@ export function ShareCardSheet({
             disabled={busy}
             onClick={() => void handleDownloadPng()}
             data-testid="share-card-download"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-extrabold text-fg hover:bg-surface"
+            className="inline-flex h-9 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-bold text-fg hover:bg-surface"
           >
             Download PNG
           </button>
@@ -377,7 +377,7 @@ export function ShareCardSheet({
             rel="noopener noreferrer"
             onClick={() => void handleCopyCaption()}
             data-testid="share-card-whatsapp"
-            className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-extrabold text-fg hover:bg-surface"
+            className="inline-flex h-9 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-bold text-fg hover:bg-surface"
           >
             WhatsApp Caption
           </a>
@@ -396,7 +396,7 @@ export function ShareCardSheet({
                 disabled={claimBusy}
                 onClick={() => void handleGenerateClaimLink()}
                 data-testid="share-sheet-claim-btn"
-                className="inline-flex min-h-11 shrink-0 items-center rounded-full bg-brand-soft px-3.5 text-xs font-black text-brand hover:opacity-90"
+                className="inline-flex h-8 shrink-0 items-center rounded-full bg-brand-soft px-3 text-[11px] font-bold text-brand hover:opacity-90"
               >
                 {claimBusy ? 'Creating…' : claimReadyUrl ? 'Refresh Link' : 'Send Claim Link'}
               </button>
@@ -407,7 +407,7 @@ export function ShareCardSheet({
                   href={claimWaUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-11 flex-1 items-center justify-center rounded-xl bg-[#166534] px-3 text-xs font-black text-white"
+                  className="inline-flex h-9 flex-1 items-center justify-center rounded-xl bg-[#166534] px-3 text-xs font-bold text-white"
                 >
                   Open in WhatsApp
                 </a>
@@ -417,7 +417,7 @@ export function ShareCardSheet({
                     try { await navigator.clipboard?.writeText(claimReadyUrl) } catch { /* ignore */ }
                     setStatusMsg('Claim URL copied!')
                   }}
-                  className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface px-3 text-xs font-bold text-fg"
+                  className="inline-flex h-9 items-center justify-center rounded-xl border border-line bg-surface px-3 text-xs font-bold text-fg"
                 >
                   Copy URL
                 </button>

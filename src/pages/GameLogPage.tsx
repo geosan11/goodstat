@@ -391,7 +391,7 @@ export function GameLogPage() {
                 <button
                   type="button"
                   onClick={() => void clockAction('pause')}
-                  className="min-h-11 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-black"
+                  className="h-8 rounded-full border border-line bg-surface px-3 text-xs font-bold"
                   data-testid="game-pause"
                 >
                   Pause
@@ -401,7 +401,7 @@ export function GameLogPage() {
                   type="button"
                   onClick={() => void clockAction('start')}
                   disabled={resumeBlocked}
-                  className="min-h-11 rounded-full border border-line bg-surface px-4 py-2.5 text-sm font-black disabled:opacity-40"
+                  className="h-8 rounded-full border border-line bg-surface px-3 text-xs font-bold disabled:opacity-40"
                   data-testid="game-resume"
                 >
                   Resume
@@ -410,7 +410,7 @@ export function GameLogPage() {
               <button
                 type="button"
                 onClick={() => void endGame()}
-                className="btn min-h-11 rounded-full px-5 py-2.5 text-sm font-black"
+                className="btn h-8 min-h-0 !rounded-full px-3.5 py-0 text-xs font-bold"
                 data-testid="game-end"
               >
                 End
@@ -422,16 +422,17 @@ export function GameLogPage() {
               type="button"
               onClick={() => openShareCard(game.status === 'completed' ? 'recap' : 'player', players[0]?.id ?? null)}
               data-testid="open-share-card-btn"
-              className="inline-flex min-h-11 items-center rounded-full bg-brand-fill px-4 py-2.5 text-xs font-black text-white shadow-sm hover:opacity-95"
+              aria-label="Share Story Card"
+              className="inline-flex h-8 shrink-0 items-center rounded-full bg-brand-fill px-3 text-xs font-bold text-white shadow-sm hover:opacity-95"
             >
-              Share Story Card
+              Share Card
             </button>
           )}
           {game.status === 'completed' && (
             <button
               type="button"
               onClick={() => void startGame()}
-              className="btn min-h-11 rounded-full px-5 py-2.5 text-sm font-black"
+              className="btn h-8 min-h-0 !rounded-full px-3.5 py-0 text-xs font-bold"
             >
               Final · Resume
             </button>
@@ -624,7 +625,7 @@ export function GameLogPage() {
           role="status"
           aria-live="polite"
           data-testid="last-tap"
-          className={'flex min-h-9 items-center rounded-lg px-3 text-sm font-black ' + (lastEvent ? 'bg-surface text-fg' : 'text-muted')}
+          className={'flex min-h-8 items-center rounded-lg px-2.5 text-xs font-bold ' + (lastEvent ? 'bg-surface text-fg' : 'text-muted')}
         >
           {lastEvent
             ? '✓ Logged ' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player')
@@ -638,7 +639,7 @@ export function GameLogPage() {
           type="button"
           disabled={!lastEvent}
           onClick={() => void handleUndo()}
-          className="btn-ghost min-h-12 w-full border-warn/50 text-sm font-black disabled:opacity-40"
+          className="btn-ghost h-10 min-h-0 w-full border-warn/50 text-xs font-bold disabled:opacity-40"
         >
           {lastEvent
             ? 'Undo (' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player') + ')'
@@ -680,7 +681,7 @@ export function GameLogPage() {
           role="status"
           aria-live="polite"
           data-testid="last-tap"
-          className={'flex min-h-9 items-center rounded-lg px-3 text-sm font-black ' + (lastEvent ? 'bg-surface text-fg' : 'text-muted')}
+          className={'flex min-h-7 items-center rounded-lg px-2.5 text-xs font-bold ' + (lastEvent ? 'bg-surface-2 text-fg' : 'text-muted')}
         >
           {lastEvent
             ? '✓ Logged ' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player')
@@ -700,7 +701,7 @@ export function GameLogPage() {
                   disabled={!activePlayerId || n === 0}
                   onClick={() => void handleCorrect(c.types)}
                   aria-label={'Remove one ' + c.label + ' from ' + (playerNameById.get(activePlayerId ?? '') ?? 'player')}
-                  className="btn-ghost min-h-14 border-warn/60 text-base font-black text-warn active:scale-95 disabled:opacity-30"
+                  className="btn-ghost h-11 min-h-0 border-warn/60 text-xs font-bold text-warn active:scale-95 disabled:opacity-30"
                 >
                   −{c.label}
                   <span className="block text-[10px] font-bold text-muted">{n} logged</span>
@@ -723,7 +724,7 @@ export function GameLogPage() {
                     disabled={!activePlayerId}
                     data-testid={'stat-btn-' + pair.make.type}
                     onClick={() => void handleLog(pair.make.type)}
-                    className="btn min-h-14 w-full text-xl font-black tracking-tight active:scale-95"
+                    className="btn h-12 min-h-0 w-full text-base font-black tracking-tight active:scale-95"
                   >
                     {pair.make.label}
                   </button>
@@ -733,7 +734,7 @@ export function GameLogPage() {
                     aria-label={pair.miss.ariaLabel}
                     data-testid={'stat-btn-' + pair.miss.type}
                     onClick={() => void handleLog(pair.miss.type)}
-                    className="flex min-h-11 w-full items-center justify-center rounded-xl border border-line bg-surface-2 px-2 py-2 text-xs font-extrabold text-muted transition hover:border-fg/40 hover:text-fg active:scale-95 disabled:opacity-40"
+                    className="flex h-9 w-full items-center justify-center rounded-xl border border-line bg-surface-2 px-2 text-xs font-semibold text-muted transition hover:border-fg/40 hover:text-fg active:scale-95 disabled:opacity-40"
                   >
                     {pair.miss.label}
                   </button>
@@ -751,9 +752,9 @@ export function GameLogPage() {
                   aria-label={a.ariaLabel}
                   data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost flex min-h-12 flex-col items-center justify-center gap-0.5 py-2 leading-none active:scale-95 disabled:opacity-40"
+                  className="btn-ghost flex h-11 min-h-0 flex-col items-center justify-center gap-0.5 py-1 leading-none active:scale-95 disabled:opacity-40"
                 >
-                  <span className="text-base font-black">{a.label}</span>
+                  <span className="text-sm font-black">{a.label}</span>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-muted">{a.sublabel}</span>
                 </button>
               ))}
@@ -768,7 +769,7 @@ export function GameLogPage() {
                   disabled={!activePlayerId}
                   data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost min-h-12 text-base font-black active:scale-95 disabled:opacity-40"
+                  className="btn-ghost h-10 min-h-0 text-xs font-bold active:scale-95 disabled:opacity-40"
                 >
                   {a.label}
                 </button>
@@ -782,7 +783,7 @@ export function GameLogPage() {
                   disabled={!activePlayerId}
                   data-testid={'stat-btn-' + a.type}
                   onClick={() => void handleLog(a.type)}
-                  className="btn-ghost min-h-12 text-base font-black active:scale-95 disabled:opacity-40"
+                  className="btn-ghost h-10 min-h-0 text-xs font-bold active:scale-95 disabled:opacity-40"
                 >
                   {a.label}
                 </button>
@@ -796,7 +797,7 @@ export function GameLogPage() {
           type="button"
           disabled={!lastEvent}
           onClick={() => void handleUndo()}
-          className="btn-ghost min-h-12 w-full border-warn/50 text-sm font-black disabled:opacity-40"
+          className="btn-ghost h-10 min-h-0 min-w-0 flex-1 truncate border-warn/50 px-3 text-xs font-bold disabled:opacity-40"
         >
           {lastEvent
             ? 'Undo (' + EVENT_LABELS[lastEvent.event_type] + ' · ' + (playerNameById.get(lastEvent.game_player_id) ?? 'Player') + ')'
@@ -866,7 +867,7 @@ export function GameLogPage() {
               target="_blank"
               rel="noopener noreferrer"
               data-testid="claim-banner-whatsapp"
-              className="inline-flex min-h-11 items-center rounded-full bg-[#166534] px-3.5 text-xs font-black text-white"
+              className="inline-flex h-8 items-center rounded-full bg-[#166534] px-3 text-[11px] font-bold text-white"
             >
               WhatsApp
             </a>
@@ -875,7 +876,7 @@ export function GameLogPage() {
               onClick={async () => {
                 try { await navigator.clipboard?.writeText(claimBanner.url) } catch { /* ignore */ }
               }}
-              className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3 text-xs font-bold text-fg"
+              className="inline-flex h-8 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-fg"
             >
               Copy
             </button>
@@ -883,7 +884,7 @@ export function GameLogPage() {
               type="button"
               onClick={() => setClaimBanner(null)}
               aria-label="Dismiss claim link banner"
-              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-full text-xs font-bold text-muted hover:text-fg"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold text-muted hover:text-fg"
             >
               ✕
             </button>

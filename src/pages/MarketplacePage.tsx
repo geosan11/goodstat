@@ -127,7 +127,7 @@ export function MarketplacePage() {
       role="radio"
       aria-checked={group === value}
       onClick={() => { setGroup(value); setCategory(null) }}
-      className={'min-h-11 flex-1 rounded-full px-3 text-xs font-bold transition-colors ' + (group === value ? 'bg-brand-fill text-white shadow-sm' : 'text-fg/80')}
+      className={'h-9 flex-1 rounded-full px-3 text-xs font-bold transition-colors ' + (group === value ? 'bg-brand-fill text-white shadow-sm' : 'text-fg/80')}
     >
       {label}
     </button>
@@ -144,13 +144,13 @@ export function MarketplacePage() {
           <p className="text-xs text-muted">Basketball gear & gym equipment</p>
         </div>
         <button type="button" onClick={openPost} data-testid="marketplace-sell"
-          className="btn-brand flex min-h-11 shrink-0 items-center gap-1 !rounded-full px-4 py-2 text-xs">
+          className="btn-brand flex h-9 min-h-0 shrink-0 items-center gap-1 !rounded-full px-3.5 text-xs">
           <span aria-hidden className="text-base leading-none">+</span> Sell
         </button>
       </div>
 
       <div className="flex items-center gap-2">
-        <label className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-3.5 shadow-sm focus-within:outline-2 focus-within:outline-brand">
+        <label className="flex h-10 min-w-0 flex-1 items-center gap-2 rounded-full border border-line bg-surface px-3 shadow-sm focus-within:outline-2 focus-within:outline-brand">
           <SearchIcon />
           <input
             type="search"
@@ -167,7 +167,7 @@ export function MarketplacePage() {
           aria-controls="marketplace-filters"
           onClick={() => setFiltersOpen((v) => !v)}
           data-testid="marketplace-filters-toggle"
-          className={'flex min-h-11 shrink-0 items-center gap-1.5 rounded-full border px-3.5 text-xs font-bold ' + (filtersOpen || drawerCount ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface')}
+          className={'flex h-10 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-bold ' + (filtersOpen || drawerCount ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface')}
         >
           <FilterIcon />
           <span>Filters{drawerCount ? ' · ' + drawerCount : ''}</span>
@@ -237,7 +237,7 @@ export function MarketplacePage() {
           <p className="mt-1 max-w-xs text-xs leading-relaxed text-muted">
             Sell basketball gear and gym equipment to players near your court. Buyers reach you on WhatsApp or by phone.
           </p>
-          <button type="button" onClick={openPost} className="btn-brand mt-4 min-h-11 rounded-full px-5 text-sm" data-testid="marketplace-empty-cta">
+          <button type="button" onClick={openPost} className="btn-brand mt-3 h-10 min-h-0 rounded-full px-4 text-xs" data-testid="marketplace-empty-cta">
             + Post your first item
           </button>
         </div>

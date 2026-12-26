@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { Link } from 'react-router-dom'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
@@ -14,6 +14,7 @@ import { isValidHeightCm } from '../lib/height'
 import { syncNow } from '../lib/sync'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
+import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
 export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
@@ -26,6 +27,11 @@ export function ProfilePage() {
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
+  const games = useLiveQuery(() => db.games.toArray(), [], [])
+  const gamePlayers = useLiveQuery(() => db.game_players.toArray(), [], [])
+  const gameEvents = useLiveQuery(() => db.game_events.toArray(), [], [])
+  const teams = useLiveQuery(() => db.teams.toArray(), [], [])
+  const teamMembers = useLiveQuery(() => db.team_members.toArray(), [], [])
 
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -53,6 +59,21 @@ export function ProfilePage() {
     setHeightCm(profile.height_cm ?? null)
     setAvatar(profile.avatar_url ?? null)
   }
+
+  const careerStats = useMemo(() => {
+    if (!uid) return null
+    return computePlayerProfileStats({
+      playerKey: 'u:' + uid,
+      games,
+      gamePlayers,
+      gameEvents,
+      teams,
+      profiles: profile ? [profile] : [],
+      teamMembers,
+    })
+  }, [uid, games, gamePlayers, gameEvents, teams, profile, teamMembers])
+
+  const showcase = useMemo(() => (careerStats ? computePlayerShowcase(careerStats) : null), [careerStats])
 
   function edit<T>(setter: (v: T) => void) {
     return (v: T) => { setEdited(true); setter(v) }
@@ -113,88 +134,154 @@ export function ProfilePage() {
 
   const isEmpty = !profile || (!profile.handle && !profile.display_name)
   const pro = isProActive(profile)
+  const c = careerStats?.career
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-3.5">
       <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Player profile'}</h1>
-      {/* Identity card matching the Player Stats header: circular avatar, name with the action pill beside it */}
-      <div className="card" data-testid="profile-identity-card">
-        <div className="flex items-center gap-4">
+
+      {/* Upgraded Identity Card with Playstyle Tag & compact PPG · RPG · APG · FG% mini-strip */}
+      <div className="card !p-0 overflow-hidden" data-testid="profile-identity-card">
+        <div
+          aria-hidden
+          className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
+        />
+        <div className="flex items-center gap-3 p-3.5">
           {avatar ? (
-            <img src={avatar} alt="" className="h-16 w-16 shrink-0 rounded-full border-2 border-line object-cover shadow-sm" />
+            <img src={avatar} alt="" className="h-12 w-12 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
           ) : (
-            <span aria-hidden className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full border-2 border-line bg-[#6e0d25] text-xl font-black text-white shadow-sm">
+            <span aria-hidden className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-base font-black text-white shadow-sm">
               {((displayName || handle || 'You').replace(/^@/, '').trim()[0] ?? 'Y').toUpperCase()}
             </span>
           )}
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
-              <p className="min-w-0 truncate text-xl font-bold tracking-tight text-fg">{displayName || (handle ? '@' + handle : 'You')}</p>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <p className="min-w-0 truncate text-base font-black tracking-tight text-fg">{displayName || (handle ? '@' + handle : 'You')}</p>
+                {showcase && (
+                  <span
+                    data-testid="profile-playstyle-tag"
+                    className="inline-flex shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
+                  >
+                    {showcase.playstyle.label}
+                  </span>
+                )}
+              </div>
               <Link
                 to="/players"
                 data-testid="profile-player-stats-link"
-                className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3.5 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
+                className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
               >
-                Match Log
+                Match Log →
               </Link>
             </div>
-            <p className="mt-0.5 truncate text-sm text-muted">
+            <p className="mt-0.5 truncate text-xs text-muted">
               {[handle ? '@' + handle : null, position || null, jersey ? '#' + jersey : null].filter(Boolean).join(' · ') || 'Player profile'}
             </p>
-            <p className="truncate text-xs text-muted">View Match Log &amp; Career Stats</p>
+          </div>
+        </div>
+
+        {/* Compact PPG · RPG · APG · FG% mini-strip */}
+        <div
+          className="grid grid-cols-4 divide-x divide-line border-t border-line bg-surface-2/45 text-center tabular-nums"
+          data-testid="profile-mini-stats"
+        >
+          <div className="px-1.5 py-2">
+            <p className="text-sm font-black leading-none text-fg">{c ? c.averages.pts.toFixed(1) : '0.0'}</p>
+            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">PPG</p>
+          </div>
+          <div className="px-1.5 py-2">
+            <p className="text-sm font-black leading-none text-fg">{c ? c.averages.reb.toFixed(1) : '0.0'}</p>
+            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">RPG</p>
+          </div>
+          <div className="px-1.5 py-2">
+            <p className="text-sm font-black leading-none text-fg">{c ? c.averages.ast.toFixed(1) : '0.0'}</p>
+            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">APG</p>
+          </div>
+          <div className="px-1.5 py-2">
+            <p className="text-sm font-black leading-none text-fg">
+              {c && c.shooting.fgPct !== null ? c.shooting.fgPct.toFixed(1) + '%' : '–'}
+            </p>
+            <p className="mt-0.5 text-[9px] font-bold uppercase tracking-wider text-muted">FG%</p>
           </div>
         </div>
       </div>
-      {isEmpty && <p className="text-sm text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
-      <form onSubmit={(e) => void save(e)} className="card space-y-4">
+
+      {isEmpty && <p className="text-xs text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
+
+      <form onSubmit={(e) => void save(e)} className="card space-y-3">
         <AvatarPicker value={avatar} onChange={edit(setAvatar)} />
-        <label className="block text-sm font-semibold">Handle
+        <label className="block text-xs font-semibold text-muted">Handle
           <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => edit(setHandle)(e.target.value)} autoCapitalize="none" />
         </label>
-        <label className="block text-sm font-semibold">Display name
+        <label className="block text-xs font-semibold text-muted">Display name
           <input className="input" value={displayName} onChange={(e) => edit(setDisplayName)(e.target.value)} />
         </label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block text-sm font-semibold">Position
+        <div className="grid grid-cols-2 gap-3">
+          <label className="block text-xs font-semibold text-muted">Position
             <CustomSelect
               value={position}
               onChange={(v) => edit(setPosition)(v as Position | '')}
               options={[{ value: '', label: '–' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
             />
           </label>
-          <label className="block text-sm font-semibold">Jersey #
+          <label className="block text-xs font-semibold text-muted">Jersey #
             <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => edit(setJersey)(e.target.value)} />
           </label>
         </div>
         <HeightInputs valueCm={heightCm} onChange={edit(setHeightCm)} idPrefix="profile-height" />
         <button className="btn w-full" type="submit" disabled={saving || !uid}>{saving ? 'Saving…' : 'Save profile'}</button>
-        {msg && <p role="status" className="text-sm">{msg}</p>}
+        {msg && <p role="status" className="text-xs font-semibold">{msg}</p>}
       </form>
 
       {pro ? (
         <div className="card flex items-center justify-between gap-3">
           <div>
-            <p className="text-sm font-bold text-ok">Plan: {subscriptionLabel(profile?.subscription_status)}</p>
-            <p className="text-xs text-muted">Unlimited pickup & team games and full history unlocked.</p>
+            <p className="text-xs font-bold text-ok">Plan: {subscriptionLabel(profile?.subscription_status)}</p>
+            <p className="text-[11px] text-muted">Unlimited pickup &amp; team games and full history unlocked.</p>
           </div>
         </div>
       ) : (
         <UpgradeCard
+          compact
           title={'Plan: ' + subscriptionLabel(profile?.subscription_status)}
           description="Free tier includes 2 test games. Upgrade to Pro (₦2,000/month via Paystack) for unlimited games and full history."
         />
       )}
 
-      <LiveAlertsOptIn />
+      {/* Progressive disclosure for secondary settings so /profile stays calm and scannable */}
+      <details className="card group" data-testid="profile-alerts-disclosure">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Live alerts &amp; notifications</p>
+            <p className="text-[11px] text-muted">Choose when goodStat notifies you about followed courts &amp; teams.</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3">
+          <LiveAlertsOptIn />
+        </div>
+      </details>
 
-      <FeedbackForm />
+      <details className="card group" data-testid="profile-feedback-disclosure">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Send feedback</p>
+            <p className="text-[11px] text-muted">Report a bug or suggest a feature.</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3">
+          <FeedbackForm />
+        </div>
+      </details>
 
       {configured && (
         <div className="card flex items-center justify-between gap-3">
-          <span className="text-sm font-semibold">{user ? user.email : 'Not signed in'}</span>
+          <span className="truncate text-xs font-semibold">{user ? user.email : 'Not signed in'}</span>
           {user
-            ? <button className="btn-ghost text-sm" type="button" onClick={() => void signOut()}>Sign out</button>
-            : <Link to="/auth" className="btn-ghost text-sm">Sign in</Link>}
+            ? <button className="btn-ghost text-xs" type="button" onClick={() => void signOut()}>Sign out</button>
+            : <Link to="/auth" className="btn-ghost text-xs">Sign in</Link>}
         </div>
       )}
     </section>

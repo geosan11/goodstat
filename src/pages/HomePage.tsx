@@ -120,15 +120,15 @@ export function HomePage() {
   }
 
   return (
-    <section className="space-y-5">
+    <section className="space-y-3.5">
       <StoriesStrip />
       <LiveNowStrip />
 
-      <div className="space-y-2.5">
+      <div className="space-y-2">
         <div className="flex items-center justify-between gap-3">
           <h1 className="page-title">Games</h1>
           {configured && !user && (
-            <Link to="/auth" className="link-quiet inline-flex min-h-11 shrink-0 items-center whitespace-nowrap px-1 text-sm">
+            <Link to="/auth" className="link-quiet inline-flex h-8 shrink-0 items-center whitespace-nowrap px-1 text-xs">
               Sign in
             </Link>
           )}
@@ -151,7 +151,7 @@ export function HomePage() {
               if (!courtChoice) { setCourtMissing(true); return }
               setSetupOpen(true)
             }}
-            className="card scroll-mt-20 space-y-4"
+            className="card scroll-mt-20 space-y-3"
           >
           <div className="flex items-center justify-between gap-3">
             <h2 className="section-title min-w-0">Start a game</h2>
@@ -160,14 +160,14 @@ export function HomePage() {
             Team (optional)
             <CustomSelect
               className="mt-1.5"
-              triggerClassName="!mt-0 min-h-11 text-sm font-normal"
+              triggerClassName="!mt-0 min-h-10 text-sm font-normal"
               aria-label="Select team"
               value={selectedTeamId}
               onChange={setSelectedTeamId}
               options={[{ value: '', label: 'Pickup game (no team)' }, ...teams.map((t) => ({ value: t.id, label: t.name }))]}
             />
           </label>
-          <input className="input min-h-11" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
+          <input className="input min-h-10" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} aria-label="Game title" />
           <div>
             <CourtPickerField
               value={courtChoice}
@@ -181,7 +181,7 @@ export function HomePage() {
               </p>
             )}
           </div>
-          <button className="btn min-h-12 w-full text-[15px]" type="submit">Create game &amp; open Quick-Log</button>
+          <button className="btn h-11 min-h-0 w-full text-sm" type="submit">Create game &amp; open Quick-Log</button>
           <p className="text-xs text-muted">Next: pick the game format, add players and assign sides</p>
         </form>
       ) : null}
@@ -189,13 +189,13 @@ export function HomePage() {
       {visible.length === 0 ? (
         <p className="text-sm text-muted">No games yet. Tap Start game, add players, then tap +2. Works offline.</p>
       ) : (
-        <ul className="space-y-4">
+        <ul className="space-y-2.5">
           {visible.map((g) => {
             const isLive = g.status === 'live'
             const overline = (isLive ? (g.title ?? 'Pickup game') + ' live card' : g.status === 'completed' ? 'Final' : 'Scheduled')
             return (
             <li key={g.id} className="relative">
-              <Link to={'/games/' + g.id} className="card flex min-h-24 items-center justify-between gap-4 transition-colors hover:bg-surface-2/40">
+              <Link to={'/games/' + g.id} className="card flex min-h-[4.5rem] items-center justify-between gap-3 transition-colors hover:bg-surface-2/40">
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className="overline truncate">{overline}</span>
@@ -210,15 +210,15 @@ export function HomePage() {
                       </span>
                     )}
                   </div>
-                  <p className="mt-1.5 truncate text-lg font-bold leading-snug tracking-tight">{g.title ?? 'Pickup game'}</p>
+                  <p className="mt-1 truncate text-[15px] font-bold leading-snug tracking-tight">{g.title ?? 'Pickup game'}</p>
                   <p className="mt-0.5 truncate text-xs text-muted">
                     {g.court_name ?? 'Court not set'} · {new Date(g.played_at).toLocaleDateString()}
                     {' · ' + (g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup')}
                   </p>
                 </div>
                 <div className="shrink-0 text-center">
-                  <p className="flex items-baseline justify-center gap-2 hero-num">
-                    <span>{g.home_score}</span><span className="text-2xl text-muted">–</span><span>{g.away_score}</span>
+                  <p className="flex items-baseline justify-center gap-1.5 text-2xl font-extrabold leading-none tracking-tight tabular-nums">
+                    <span>{g.home_score}</span><span className="text-lg text-muted">–</span><span>{g.away_score}</span>
                   </p>
                   <p className="mt-0.5 flex justify-center gap-5 text-[10px] font-bold uppercase tracking-wider text-muted">
                     <span className="max-w-[4.5rem] truncate">{g.home_label?.trim() || 'Home'}</span>

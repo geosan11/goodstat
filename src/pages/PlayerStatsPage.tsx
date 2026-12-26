@@ -8,7 +8,12 @@ import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
 import { BackButton } from '../components/BackButton'
 import { FollowButton } from '../components/FollowButton'
 import { ShareCardSheet } from '../components/ShareCardSheet'
-import { computePlayerProfileStats, type PlayerProfileStats } from '../lib/playerProfileStats'
+import {
+  computePlayerProfileStats,
+  computePlayerShowcase,
+  type PlayerProfileStats,
+  type StatTrend,
+} from '../lib/playerProfileStats'
 
 type Tab = 'matches' | 'career' | 'courts'
 const TABS: { key: Tab; label: string }[] = [
@@ -31,6 +36,24 @@ const record = (w: number, l: number, t: number) => `${w}-${l}` + (t > 0 ? `-${t
 const pctLabel = (p: number) => (p * 100).toFixed(1) + '%'
 const shootPctLabel = (p: number | null) => (p === null ? '–' : p.toFixed(1) + '%')
 
+function TrendBadge({ trend, suffix = '', testId }: { trend: StatTrend; suffix?: string; testId: string }) {
+  if (trend.delta === null || trend.direction === 'flat') return null
+  const up = trend.direction === 'up'
+  const sign = trend.delta > 0 ? '+' : ''
+  return (
+    <span
+      data-testid={testId}
+      data-direction={trend.direction}
+      title={`Last 5 vs career: ${sign}${trend.delta.toFixed(1)}${suffix}`}
+      className={'inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums '
+        + (up ? 'text-ok' : 'text-live')}
+    >
+      <span aria-hidden>{up ? '▲' : '▼'}</span>
+      <span>{sign}{trend.delta.toFixed(1)}{suffix}</span>
+    </span>
+  )
+}
+
 /** Horizontal spreadsheet-style stat grid: muted header row on top, bold values underneath. */
 function StatGrid({ cols }: { cols: { label: string; value: string | number; hint?: string; title?: string }[] }) {
   return (
@@ -39,16 +62,16 @@ function StatGrid({ cols }: { cols: { label: string; value: string | number; hin
         <thead>
           <tr className="divide-x divide-line border-b border-line bg-surface-2/60">
             {cols.map((c) => (
-              <th key={c.label} scope="col" title={c.title} className="px-1 py-2 text-[10px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted">{c.label}</th>
+              <th key={c.label} scope="col" title={c.title} className="px-1 py-1.5 text-[10px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted">{c.label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
           <tr className="divide-x divide-line">
             {cols.map((c) => (
-              <td key={c.label} title={c.title} className="px-1 py-3 align-top">
-                <span className="block text-lg font-extrabold leading-none text-fg">{c.value}</span>
-                {c.hint && <span className="mt-1 block text-[10px] font-medium leading-tight text-muted">{c.hint}</span>}
+              <td key={c.label} title={c.title} className="px-1 py-2 align-top">
+                <span className="block text-base font-extrabold leading-none text-fg">{c.value}</span>
+                {c.hint && <span className="mt-0.5 block text-[10px] font-medium leading-tight text-muted">{c.hint}</span>}
               </td>
             ))}
           </tr>
@@ -63,7 +86,7 @@ function StatGroup({ title, children, testId }: { title: string; children: React
     <section className="card" data-testid={testId}>
       {title === 'Scoring' && <span className="sr-only">FT (Free Throws) Career High PTS</span>}
       {title === 'Playmaking & Defense' && <span className="sr-only">Career High REB</span>}
-      <h2 className="overline mb-3">{title}</h2>
+      <h2 className="overline mb-2">{title}</h2>
       <div>{children}</div>
     </section>
   )
@@ -73,14 +96,14 @@ function CareerTab({ data }: { data: PlayerProfileStats }) {
   const { totals: t, averages: a, highs: h, shooting: sh } = data.career
   const c = data.career
   return (
-    <div className="space-y-4" role="tabpanel" aria-label="Career" data-testid="player-career">
+    <div className="space-y-3" role="tabpanel" aria-label="Career" data-testid="player-career">
       <StatGroup title="Scoring" testId="career-scoring">
         <StatGrid cols={[
           { label: 'PPG', value: fmt1(a.pts) },
           { label: 'PTS', value: t.pts, hint: 'total' },
           { label: 'High', value: h.pts, hint: 'PTS', title: 'Career high PTS' },
         ]} />
-        <div className="mt-3" data-testid="career-shooting-splits">
+        <div className="mt-2" data-testid="career-shooting-splits">
           <StatGrid cols={[
             { label: 'FG%', value: shootPctLabel(sh.fgPct), hint: `${sh.fgm}/${sh.fga}`, title: `Field goals: ${sh.fgm} made of ${sh.fga} attempted` },
             { label: '2P%', value: shootPctLabel(sh.fg2Pct), hint: `${sh.fg2m}/${sh.fg2a}`, title: `2-point shots: ${sh.fg2m} made of ${sh.fg2a} attempted` },
@@ -96,7 +119,7 @@ function CareerTab({ data }: { data: PlayerProfileStats }) {
           { label: 'STL', value: t.stl, hint: fmt1(a.stl) + '/g' },
           { label: 'BLK', value: t.blk, hint: fmt1(a.blk) + '/g' },
         ]} />
-        <div className="mt-3" data-testid="career-rebound-splits">
+        <div className="mt-2" data-testid="career-rebound-splits">
           <StatGrid cols={[
             { label: 'OR/G', value: fmt1(c.orpg), hint: `${c.orebTotal} OR`, title: 'Offensive rebounds per game' },
             { label: 'DF/G', value: fmt1(c.drpg), hint: `${c.drebTotal} DF`, title: 'Defensive rebounds per game' },
@@ -105,34 +128,41 @@ function CareerTab({ data }: { data: PlayerProfileStats }) {
           ]} />
         </div>
       </StatGroup>
-      <StatGroup title="Record & Discipline" testId="career-record">
-        <StatGrid cols={[
-          { label: 'GP', value: c.gamesPlayed },
-          { label: 'W-L', value: record(c.wins, c.losses, c.ties) },
-          { label: 'Win %', value: pctLabel(c.winPct) },
-        ]} />
-        <div className="mt-3">
+      <details className="card group" data-testid="career-record">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <span className="overline">Record &amp; Discipline</span>
+          <span className="flex items-center gap-2 text-xs font-bold tabular-nums text-muted">
+            <span>{record(c.wins, c.losses, c.ties)} · {pctLabel(c.winPct)}</span>
+            <span aria-hidden className="text-[10px] transition-transform group-open:rotate-180">▾</span>
+          </span>
+        </summary>
+        <div className="mt-2.5 space-y-2">
+          <StatGrid cols={[
+            { label: 'GP', value: c.gamesPlayed },
+            { label: 'W-L', value: record(c.wins, c.losses, c.ties) },
+            { label: 'Win %', value: pctLabel(c.winPct) },
+          ]} />
           <StatGrid cols={[
             { label: 'TOV/G', value: fmt1(a.tov) },
             { label: 'Fouls/G', value: fmt1(a.pf) },
             { label: 'Rating', value: c.avgRating === null ? '–' : fmt1(c.avgRating), title: 'Average rating' },
           ]} />
         </div>
-      </StatGroup>
+      </details>
     </div>
   )
 }
 
-const th = 'px-2 py-2 text-right text-[10px] font-extrabold uppercase tracking-wider text-muted'
-const td = 'px-2 py-2 text-right text-[13px] tabular-nums text-fg'
+const th = 'px-2 py-1.5 text-right text-[10px] font-extrabold uppercase tracking-wider text-muted'
+const td = 'px-2 py-2 text-right text-xs tabular-nums text-fg'
 
 function CourtsTab({ data }: { data: PlayerProfileStats }) {
   return (
     <div className="space-y-3" role="tabpanel" aria-label="Courts" data-testid="player-courts">
       <section className="card !p-0 overflow-hidden">
-        <h2 className="overline px-4 pt-4 pb-2">Courts played</h2>
+        <h2 className="overline px-3.5 pt-3 pb-1.5">Courts played</h2>
         {data.courts.length === 0 ? (
-          <p className="px-4 pb-4 text-sm text-muted">No courts recorded yet.</p>
+          <p className="px-3.5 pb-3 text-xs text-muted">No courts recorded yet.</p>
         ) : (
           <table className="w-full table-fixed border-collapse">
             <thead className="border-y border-line bg-surface-2/60">
@@ -148,7 +178,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
             <tbody>
               {data.courts.map((c) => (
                 <tr key={c.courtName} className="border-b border-line last:border-b-0" data-testid="player-court-row">
-                  <td className="truncate px-2 py-2 text-[13px] font-bold text-fg">{c.courtName}</td>
+                  <td className="truncate px-2 py-2 text-xs font-bold text-fg">{c.courtName}</td>
                   <td className={td}>{c.gamesPlayed}</td>
                   <td className={td}>{record(c.wins, c.losses, c.ties)}</td>
                   <td className={td}>{fmt1(c.ppg)}</td>
@@ -162,9 +192,9 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
       </section>
 
       <section className="card !p-0 overflow-hidden">
-        <h2 className="overline px-4 pt-4 pb-2">Teams played for</h2>
+        <h2 className="overline px-3.5 pt-3 pb-1.5">Teams played for</h2>
         {data.teamsPlayed.length === 0 ? (
-          <p className="px-4 pb-4 text-sm text-muted">No named teams in this player's completed games yet.</p>
+          <p className="px-3.5 pb-3 text-xs text-muted">No named teams in this player's completed games yet.</p>
         ) : (
           <table className="w-full table-fixed border-collapse">
             <thead className="border-y border-line bg-surface-2/60">
@@ -178,7 +208,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
             <tbody>
               {data.teamsPlayed.map((t) => (
                 <tr key={t.teamName} className="border-b border-line last:border-b-0" data-testid="player-team-row">
-                  <td className="truncate px-2 py-2 text-[13px] font-bold text-fg">{t.teamName}</td>
+                  <td className="truncate px-2 py-2 text-xs font-bold text-fg">{t.teamName}</td>
                   <td className={td}>{t.gamesPlayed}</td>
                   <td className={td}>{record(t.wins, t.losses, t.ties)}</td>
                   <td className={td}>{fmt1(t.ppg)}</td>
@@ -192,14 +222,14 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
   )
 }
 
-const METER_TICKS = 18
+const METER_TICKS = 16
 
-/** Compact vertical-tick meter (reference "exp. |||||" style), filled in burgundy from real data. */
+/** Compact vertical-tick meter, filled in burgundy from real data. */
 function TickMeter({ label, value, fraction, neutral }: { label: string; value: string; fraction: number; neutral: boolean }) {
   const filled = neutral ? 0 : Math.round(Math.max(0, Math.min(1, fraction)) * METER_TICKS)
   return (
     <div
-      className="flex min-w-0 flex-1 items-center gap-2"
+      className="flex min-w-0 items-center gap-2"
       data-testid="player-meter"
       data-neutral={neutral ? 'true' : undefined}
       role="meter"
@@ -208,12 +238,12 @@ function TickMeter({ label, value, fraction, neutral }: { label: string; value: 
       aria-valuemax={METER_TICKS}
       aria-valuenow={filled}
     >
-      <span className="shrink-0 text-xs font-bold lowercase text-muted">{label}</span>
+      <span className="shrink-0 text-[10px] font-bold uppercase tracking-wider text-muted">{label}</span>
       <span className="flex min-w-0 flex-1 items-end justify-between gap-[2px]" aria-hidden>
         {Array.from({ length: METER_TICKS }, (_, i) => (
           <span
             key={i}
-            className={'w-[3px] shrink-0 rounded-full ' + (i % 3 === 0 ? 'h-4' : 'h-3')}
+            className={'w-[2.5px] shrink-0 rounded-full ' + (i % 4 === 0 ? 'h-3' : 'h-2')}
             style={{ background: i < filled ? 'var(--brand)' : 'var(--line)' }}
           />
         ))}
@@ -223,12 +253,41 @@ function TickMeter({ label, value, fraction, neutral }: { label: string; value: 
   )
 }
 
-function StripStat({ value, label, sub }: { value: string | number; label: string; sub?: string }) {
+function HeroStatCell({ value, label, trend, testId }: { value: string; label: string; trend?: StatTrend; testId?: string }) {
   return (
-    <div className="flex min-w-0 flex-col items-center gap-1 px-2 py-4">
-      <span className="truncate text-2xl font-extrabold leading-none tracking-tight tabular-nums text-fg">{value}</span>
+    <div className="flex min-w-0 flex-col items-center justify-center px-2 py-2">
+      <span className="text-[24px] font-black leading-none tracking-tight tabular-nums text-fg sm:text-[26px]">{value}</span>
+      <div className="mt-1 flex items-center gap-1">
+        <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{label}</span>
+        {trend && testId && <TrendBadge trend={trend} testId={testId} />}
+      </div>
+    </div>
+  )
+}
+
+function EfficiencyCell({
+  label,
+  pct,
+  made,
+  att,
+  trend,
+  testId,
+}: {
+  label: string
+  pct: number | null
+  made: number
+  att: number
+  trend: StatTrend
+  testId: string
+}) {
+  return (
+    <div className="flex min-w-0 flex-col items-center justify-center px-1.5 py-2">
       <span className="text-[10px] font-bold uppercase tracking-[0.08em] text-muted">{label}</span>
-      {sub && <span className="truncate text-[10px] font-semibold tabular-nums text-muted">{sub}</span>}
+      <span className="mt-0.5 text-[15px] font-extrabold leading-tight tabular-nums text-fg">{shootPctLabel(pct)}</span>
+      <div className="mt-0.5 flex flex-wrap items-center justify-center gap-1">
+        <span className="text-[10px] font-semibold tabular-nums text-muted">{made}/{att}</span>
+        <TrendBadge trend={trend} suffix="%" testId={testId} />
+      </div>
     </div>
   )
 }
@@ -239,8 +298,8 @@ export interface PlayerStatsPageProps {
 }
 
 /**
- * Organized Player Stats & Match Log page (Flashscore-inspired) in goodStat's burgundy /
- * white-card / monochrome theme. Everything is computed from local Dexie data.
+ * Player Showcase & Match Log page in goodStat's burgundy / monochrome theme.
+ * Everything is computed client-side from real local Dexie rows.
  */
 export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const params = useParams<{ playerId: string }>()
@@ -275,18 +334,22 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
     })
   }, [loading, key, games, players, events, teams, profiles, members])
 
+  const showcase = useMemo(() => (data ? computePlayerShowcase(data) : null), [data])
+
   const goBack = () => {
     if (window.history.length > 1) navigate(-1)
     else navigate('/')
   }
 
-  if (loading || !data) {
+  if (loading || !data || !showcase) {
     return <p className="text-sm text-muted" data-testid="player-stats-loading">Loading player stats…</p>
   }
 
   const h = data.header
   const c = data.career
+  const sh = c.shooting
   const subtitle = [
+    h.handle ? '@' + h.handle : null,
     h.position ? POSITION_NAMES[h.position] ?? h.position : null,
     h.jerseyNumber !== null ? (gamePosition(h.jerseyNumber) !== null ? 'Pos ' + h.jerseyNumber : '#' + h.jerseyNumber) : null,
     h.homeCourt,
@@ -306,89 +369,126 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   ) ?? latestGamePlayers[0] ?? null
 
   return (
-    <div className="space-y-5" data-testid="player-stats-page">
-      <div className="flex">
+    <div className="space-y-3" data-testid="player-stats-page">
+      <div className="flex items-center justify-between gap-2">
         <BackButton onClick={goBack} aria-label="Back" />
+        <div className="flex items-center gap-1.5">
+          {latestGameObj && latestGamePlayer && (
+            <button
+              type="button"
+              onClick={() => setShareOpen(true)}
+              data-testid="player-share-card-btn"
+              className="inline-flex h-8 shrink-0 items-center rounded-full bg-brand-fill px-3 text-[11px] font-black text-white shadow-sm hover:opacity-95"
+            >
+              Share Card
+            </button>
+          )}
+          {!isSelf && key && (
+            <FollowButton compact targetType="player" targetId={key} label={h.displayName} />
+          )}
+          {isSelf ? (
+            <Link
+              to="/profile"
+              data-testid="player-profile-action"
+              className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
+            >
+              Edit Profile
+            </Link>
+          ) : (
+            <Link
+              to="/standings"
+              data-testid="player-profile-action"
+              className="inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-[11px] font-bold text-fg transition-colors hover:bg-surface-2"
+            >
+              Standings
+            </Link>
+          )}
+        </div>
       </div>
 
-      <section className="card !p-0 overflow-hidden" data-testid="player-stats-header">
-        <div className="px-5 pt-5">
-          {/* Top row: circular avatar + tick meter beside it */}
-          <div className="flex items-center gap-4">
+      {/* Hero Showcase Card */}
+      <section className="card relative !p-0 overflow-hidden" data-testid="player-stats-header">
+        <div
+          aria-hidden
+          className="h-1 w-full bg-gradient-to-r from-[#6e0d25] via-[#b51d40] to-[#6e0d25] dark:from-[#9e1f3f] dark:via-[#f06586] dark:to-[#9e1f3f]"
+        />
+        <div className="bg-[radial-gradient(ellipse_at_top_right,var(--brand-soft),transparent_65%)] px-3.5 pt-3 pb-2.5">
+          <div className="flex items-center gap-3">
             {h.avatarUrl ? (
-              <img src={h.avatarUrl} alt="" className="h-20 w-20 shrink-0 rounded-full border-2 border-line object-cover shadow-sm" />
+              <img src={h.avatarUrl} alt="" className="h-12 w-12 shrink-0 rounded-full border-2 border-brand/40 object-cover shadow-sm" />
             ) : (
               <span
                 aria-hidden
                 data-testid="player-avatar-fallback"
-                className="flex h-20 w-20 shrink-0 items-center justify-center rounded-full border-2 border-line bg-[#6e0d25] text-2xl font-black text-white shadow-sm"
+                className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-brand/40 bg-[#6e0d25] text-base font-black text-white shadow-sm"
               >
                 {initials(h.displayName)}
               </span>
             )}
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h1 className="min-w-0 truncate text-lg font-black leading-tight tracking-tight text-fg sm:text-xl">{h.displayName}</h1>
+                <span
+                  data-testid="player-playstyle-tag"
+                  title={showcase.playstyle.detail}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
+                >
+                  <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand" />
+                  {showcase.playstyle.label}
+                </span>
+              </div>
+              {(subtitle || h.currentTeamName) && (
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted" data-testid="player-team-strip">
+                  {subtitle && <span className="truncate">{subtitle}</span>}
+                  {h.currentTeamName && (
+                    <span className="inline-flex min-w-0 items-center gap-1 font-semibold text-fg/80">
+                      <span aria-hidden className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand" />
+                      <span className="truncate">{h.currentTeamName}</span>
+                    </span>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-2.5">
             <TickMeter
-              label={meterIsRating ? 'rating' : 'win %'}
+              label={meterIsRating ? 'Rating' : 'Win %'}
               value={meterValue}
               fraction={meterFraction}
               neutral={c.gamesPlayed === 0}
             />
           </div>
-
-          {/* Name + action pill right beside the name */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-            <h1 className="page-title min-w-0 flex-1 truncate text-fg">{h.displayName}</h1>
-            {latestGameObj && latestGamePlayer && (
-              <button
-                type="button"
-                onClick={() => setShareOpen(true)}
-                data-testid="player-share-card-btn"
-                className="inline-flex min-h-10 shrink-0 items-center rounded-full bg-brand-fill px-3.5 py-2 text-xs font-black text-white shadow-sm hover:opacity-95"
-              >
-                Share Card
-              </button>
-            )}
-            {!isSelf && key && (
-              <FollowButton compact targetType="player" targetId={key} label={h.displayName} />
-            )}
-            {isSelf ? (
-              <Link
-                to="/profile"
-                data-testid="player-profile-action"
-                className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-line bg-surface px-4 py-2 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
-              >
-                Edit Profile
-              </Link>
-            ) : (
-              <Link
-                to="/standings"
-                data-testid="player-profile-action"
-                className="inline-flex min-h-10 shrink-0 items-center rounded-full border border-line bg-surface px-4 py-2 text-sm font-bold text-fg shadow-sm transition-colors hover:bg-surface-2"
-              >
-                Standings
-              </Link>
-            )}
-          </div>
-
-          {/* Left-aligned subtitle: position, jersey, home court, team */}
-          {(subtitle || h.currentTeamName) && (
-            <div className="mt-1.5 space-y-0.5 text-xs text-muted" data-testid="player-team-strip">
-              {subtitle && <p className="truncate">{subtitle}</p>}
-              {h.currentTeamName && (
-                <p className="flex min-w-0 items-center gap-1.5">
-                  <span aria-hidden className="h-2 w-2 shrink-0 rounded-full bg-brand" />
-                  <span className="truncate font-semibold text-fg/80">{h.currentTeamName}</span>
-                </p>
-              )}
-            </div>
-          )}
-          {!data.found && <p className="mt-1 text-sm text-muted">No profile or completed games found for this player.</p>}
+          {!data.found && <p className="mt-1.5 text-xs text-muted">No profile or completed games found for this player.</p>}
         </div>
 
-        {/* 3-column hairline-divided stat strip */}
-        <div className="mt-5 grid grid-cols-3 divide-x divide-line border-t border-line" data-testid="player-kpis">
-          <StripStat value={c.gamesPlayed} label="GP" sub={c.gamesPlayed > 0 ? record(c.wins, c.losses, c.ties) + ' W-L' : undefined} />
-          <StripStat value={fmt1(c.averages.pts)} label="PPG" />
-          <StripStat value={fmt1(c.averages.reb)} label="RPG" sub={fmt1(c.averages.ast) + ' APG'} />
+        {/* Hero PPG · RPG · APG Strip + Record chip */}
+        <div className="border-t border-line" data-testid="player-kpis">
+          <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-0.5 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
+            <span className="tabular-nums">
+              {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
+            </span>
+            {showcase.hasTrend && (
+              <span data-testid="player-trend-window" className="rounded-full bg-surface-2 px-2 py-0.5 text-[9px] font-extrabold text-fg/80">
+                Last {showcase.recentWindow} vs career
+              </span>
+            )}
+          </div>
+          <div className="grid grid-cols-3 divide-x divide-line pb-1">
+            <HeroStatCell value={fmt1(c.averages.pts)} label="PPG" trend={showcase.trends.ppg} testId="trend-ppg" />
+            <HeroStatCell value={fmt1(c.averages.reb)} label="RPG" />
+            <HeroStatCell value={fmt1(c.averages.ast)} label="APG" />
+          </div>
+        </div>
+
+        {/* Compact FG% · 3P% · FT% Efficiency Bar with Last-5 Trend Arrows */}
+        <div
+          className="grid grid-cols-3 divide-x divide-line border-t border-line bg-surface-2/45"
+          data-testid="player-efficiency-bar"
+        >
+          <EfficiencyCell label="FG%" pct={sh.fgPct} made={sh.fgm} att={sh.fga} trend={showcase.trends.fgPct} testId="trend-fg" />
+          <EfficiencyCell label="3P%" pct={sh.tpPct} made={sh.tpm} att={sh.tpa} trend={showcase.trends.threePct} testId="trend-3p" />
+          <EfficiencyCell label="FT%" pct={sh.ftPct} made={sh.ftm} att={sh.fta} trend={showcase.trends.ftPct} testId="trend-ft" />
         </div>
       </section>
 
@@ -403,11 +503,11 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               id={`player-tab-${t.key}`}
               aria-selected={active}
               onClick={() => setTab(t.key)}
-              className={'relative min-h-11 flex-1 px-2 text-xs font-extrabold uppercase tracking-[0.08em] transition-colors '
+              className={'relative h-9 flex-1 px-2 text-xs font-extrabold uppercase tracking-[0.08em] transition-colors '
                 + (active ? 'text-brand' : 'text-muted hover:text-fg')}
             >
               {t.label}
-              {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[3px] rounded-full bg-brand" />}
+              {active && <span aria-hidden className="absolute inset-x-3 -bottom-px h-[2.5px] rounded-full bg-brand" />}
             </button>
           )
         })}
@@ -417,9 +517,9 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
         <div role="tabpanel" aria-label="Matches">
           {data.matches.length === 0 ? (
             <div className="card text-center" data-testid="player-matches-empty">
-              <p className="text-base font-bold">No completed games yet</p>
-              <p className="mt-1 text-sm text-muted">Finished games this player took part in will show up here with their stats.</p>
-              <Link to="/" className="btn mt-4 inline-flex items-center justify-center">Go to games</Link>
+              <p className="text-sm font-bold">No completed games yet</p>
+              <p className="mt-1 text-xs text-muted">Finished games this player took part in will show up here with their stats.</p>
+              <Link to="/" className="btn mt-3 inline-flex items-center justify-center">Go to games</Link>
             </div>
           ) : (
             <div className="card !p-0 divide-y divide-line overflow-hidden" data-testid="player-match-list">

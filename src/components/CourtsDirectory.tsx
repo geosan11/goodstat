@@ -17,7 +17,7 @@ export function CourtsDirectory() {
   }, [query, area])
 
   return (
-    <section className="card space-y-3" data-testid="courts-directory" aria-labelledby="courts-directory-title">
+    <section className="card space-y-2.5" data-testid="courts-directory" aria-labelledby="courts-directory-title">
       <div className="flex items-baseline justify-between gap-2">
         <h2 id="courts-directory-title" className="section-title min-w-0">Lagos Courts Directory</h2>
         <span className="shrink-0 text-[11px] font-bold text-muted">{LAGOS_COURTS.length} courts</span>
@@ -25,7 +25,7 @@ export function CourtsDirectory() {
       <p className="text-xs text-muted">Find your court and follow it to get an alert when a competition starts there.</p>
       <input
         type="search"
-        className="input min-h-11 w-full text-sm"
+        className="input min-h-10 w-full text-sm"
         placeholder="Search courts by name, area or LGA"
         aria-label="Search Lagos courts"
         value={query}
@@ -39,7 +39,7 @@ export function CourtsDirectory() {
             type="button"
             aria-pressed={area === a}
             onClick={() => setArea(a)}
-            className={'min-h-11 shrink-0 rounded-full border px-3.5 py-2 text-xs font-bold transition-colors '
+            className={'h-8 shrink-0 rounded-full border px-3 text-[11px] font-bold transition-colors '
               + (area === a ? 'border-brand bg-brand-soft text-brand' : 'border-line bg-surface text-muted hover:text-fg')}
           >
             {a === 'all' ? 'All areas' : a}
@@ -51,7 +51,7 @@ export function CourtsDirectory() {
       ) : (
         <ul className="divide-y divide-line" data-testid="courts-directory-list">
           {courts.map((c) => (
-            <li key={c.slug} className="flex items-center justify-between gap-2 py-2" data-testid="courts-directory-row" data-slug={c.slug}>
+            <li key={c.slug} className="flex items-center justify-between gap-2 py-1.5" data-testid="courts-directory-row" data-slug={c.slug}>
               <div className="min-w-0 flex-1">
                 <p className="line-clamp-2 text-sm font-bold leading-snug">{c.name}</p>
                 <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-muted">

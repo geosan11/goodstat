@@ -84,33 +84,33 @@ export function PlayerStatSheet({
       backdropLabel="Close player sheet"
       testId="player-sheet"
       containerClassName="flex items-end justify-center"
-      panelClassName="max-h-[88dvh] w-full max-w-xl overflow-y-auto rounded-t-3xl border border-b-0 border-[var(--card-line)] bg-surface px-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-2.5 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
+      panelClassName="max-h-[90dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-b-0 border-[var(--card-line)] bg-surface px-4 pb-[calc(1rem+env(safe-area-inset-bottom))] pt-2 shadow-[0_-12px_32px_rgba(0,0,0,0.22)]"
     >
-        <div aria-hidden className="mx-auto mb-2 h-1.5 w-10 rounded-full bg-line" />
-        <div className="flex items-center gap-3">
-          <PlayerAvatar player={player} size="h-12 w-12" />
+        <div aria-hidden className="mx-auto mb-1.5 h-1 w-9 rounded-full bg-line" />
+        <div className="flex items-center gap-2.5">
+          <PlayerAvatar player={player} size="h-10 w-10" />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-lg font-black leading-tight" data-testid="sheet-player-name">
-              {name}{positionPill(player.jersey_number) && <span className="ml-2 inline-flex rounded-md bg-brand-soft px-1.5 py-0.5 align-middle text-[11px] font-black text-brand" data-testid="sheet-position">{positionPill(player.jersey_number)}</span>}
+            <p className="truncate text-base font-black leading-tight" data-testid="sheet-player-name">
+              {name}{positionPill(player.jersey_number) && <span className="ml-1.5 inline-flex rounded-md bg-brand-soft px-1.5 py-0.5 align-middle text-[10px] font-black text-brand" data-testid="sheet-position">{positionPill(player.jersey_number)}</span>}
             </p>
-            <span className="mt-0.5 inline-block rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-black uppercase tracking-wide text-brand">{sideLabel}</span>
+            <span className="mt-0.5 inline-block rounded-full bg-brand-soft px-2 py-px text-[10px] font-bold uppercase tracking-wide text-brand">{sideLabel}</span>
           </div>
           {isOnCourt(player) && (
             <button type="button" aria-label={'Substitute ' + name} aria-expanded={subOpen}
               onClick={() => setSubOpen((v) => !v)}
-              className={'min-h-11 shrink-0 rounded-full border px-3 text-xs font-black ' + (subOpen ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+              className={'h-8 shrink-0 rounded-full border px-2.5 text-[11px] font-bold ' + (subOpen ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
               ⇄ Sub out
             </button>
           )}
           <button ref={closeRef} type="button" aria-label="Close player sheet" onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 text-lg font-black">✕</button>
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-sm font-black">✕</button>
         </div>
 
-        <dl className="mt-3 grid grid-cols-8 gap-1 rounded-xl bg-surface-2 px-1.5 py-2.5 text-center" data-testid="sheet-summary">
+        <dl className="mt-2 grid grid-cols-8 gap-1 rounded-xl bg-surface-2 px-1 py-1.5 text-center" data-testid="sheet-summary">
           {summary.map(([k, v]) => (
             <div key={k}>
-              <dt className="text-[10px] font-black uppercase text-muted">{k}</dt>
-              <dd className={'text-base font-black tabular-nums ' + (k === 'PTS' && v > 0 ? 'text-brand' : '')} data-testid={'sheet-' + k.toLowerCase()}>{v}</dd>
+              <dt className="text-[9px] font-bold uppercase text-muted">{k}</dt>
+              <dd className={'text-sm font-black tabular-nums ' + (k === 'PTS' && v > 0 ? 'text-brand' : '')} data-testid={'sheet-' + k.toLowerCase()}>{v}</dd>
             </div>
           ))}
         </dl>
@@ -154,28 +154,32 @@ export function PlayerStatSheet({
           </div>
         )}
 
-        {onSwitchSide && oppositeSideLabel && (
-          <button type="button" data-testid="switch-team" disabled={switching} onClick={() => void switchSide()}
-            aria-label={'Switch ' + name + ' to ' + oppositeSideLabel}
-            className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl border-2 border-brand bg-brand-soft px-4 py-2 text-sm font-black text-brand shadow-sm transition-transform active:scale-[0.98] disabled:opacity-50">
-            <span aria-hidden className="text-base leading-none">⇄</span>
-            <span className="min-w-0 truncate">{switching ? 'Switching…' : 'Switch to ' + oppositeSideLabel}</span>
-          </button>
-        )}
-
-        <div className="mt-3 space-y-2">
-          {canCorrect && (
-            <div className="flex justify-end">
+        {((onSwitchSide && oppositeSideLabel) || canCorrect) && (
+          <div className="mt-2 flex items-center justify-between gap-2" data-testid="sheet-utility-row">
+            {onSwitchSide && oppositeSideLabel ? (
+              <button type="button" data-testid="switch-team" disabled={switching} onClick={() => void switchSide()}
+                aria-label={'Switch ' + name + ' to ' + oppositeSideLabel}
+                className="inline-flex h-9 min-w-0 items-center gap-1.5 rounded-full border border-brand/50 bg-brand-soft px-3 text-xs font-bold text-brand transition-transform active:scale-[0.98] disabled:opacity-50">
+                <span aria-hidden className="text-xs leading-none">⇄</span>
+                <span className="min-w-0 truncate">{switching ? 'Switching…' : 'Switch to ' + oppositeSideLabel}</span>
+              </button>
+            ) : <span />}
+            {canCorrect && (
               <button type="button" aria-pressed={correcting} data-testid="correct-toggle" onClick={onToggleCorrecting}
-                className={'min-h-11 rounded-full border px-3 text-xs font-black ' + (correcting ? 'border-warn bg-warn text-bg' : 'border-line bg-surface')}>
+                className={'h-9 shrink-0 rounded-full border px-3 text-xs font-bold ' + (correcting ? 'border-warn bg-warn text-bg' : 'border-line bg-surface')}>
                 {correcting ? 'Done correcting' : 'Correct (−)'}
               </button>
-            </div>
-          )}
+            )}
+          </div>
+        )}
+
+        <div className="mt-2 space-y-1.5">
           {feedback}
           {correcting && isRecordKeeper ? correctPad : statPad}
-          {undo}
-          <button type="button" onClick={onClose} className="btn min-h-12 w-full text-sm font-black">Done</button>
+          <div className="flex items-center gap-2 pt-0.5" data-testid="sheet-action-row">
+            {undo}
+            <button type="button" onClick={onClose} className="btn h-10 min-h-0 shrink-0 px-5 text-xs font-black">Done</button>
+          </div>
         </div>
     </SheetModal>
   )
