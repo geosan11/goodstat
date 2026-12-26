@@ -1109,5 +1109,78 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!srEvtDup.error && rows(srEvtDup).length === 0, 'duplicate webhook event_key is safely deduplicated by PK')
 }
 
+
+// ---------------------------------------------------------------------------
+// Migration 0017: Jan 2nd 16-team tournament features (bracket, tickets, scanner, staff)
+// ---------------------------------------------------------------------------
+{
+  const sql17 = readFileSync('supabase/migrations/0017_tournament_day_features.sql', 'utf8')
+  await db.exec(sql17)
+  await db.exec(sql17)
+  ok(true, 'migration 0017_tournament_day_features applies twice cleanly (idempotent)')
+
+  // Create a tournament event hosted by owner
+  const evRes = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players) values ($1, 'Jan 2 Lagos Cup', 'J2LC26', 'Rowe Park', now() + interval '7 days', 20000, 16) returning id",
+      [ids.owner],
+    ),
+  )
+  const tourneyId = rows(evRes)[0]?.id
+  ok(Boolean(tourneyId), 'host creates tournament event ' + (evRes.error || ''))
+
+  // Host assigns Bob as plain gate staff
+  const staffRes = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.event_staff (event_id, host_user_id, staff_user_id, staff_name, staff_contact, role) values ($1, $2, $3, 'Bob Gate', 'bob@example.com', 'staff') returning id",
+      [tourneyId, ids.owner, ids.bob],
+    ),
+  )
+  ok(!staffRes.error && rows(staffRes).length === 1, 'host assigns gate staff ' + (staffRes.error || ''))
+
+  // Host writes a bracket match; plain gate staff (Bob) CANNOT edit bracket_matches
+  const bmHost = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.bracket_matches (event_id, round, match_index, team_a_name, team_b_name) values ($1, 'r16', 0, 'Lagos Ballers', 'Island Hoops') returning id",
+      [tourneyId],
+    ),
+  )
+  ok(!bmHost.error && rows(bmHost).length === 1, 'host creates bracket_matches row ' + (bmHost.error || ''))
+
+  const bmStaffBlocked = await as('authenticated', ids.bob, () =>
+    db.query("update public.bracket_matches set score_a = 99 where event_id = $1 returning id", [tourneyId]),
+  )
+  ok(!bmStaffBlocked.error && rows(bmStaffBlocked).length === 0, 'gate staff cannot edit bracket_matches')
+
+  // Alice buys a separate VIP ticket; Bob (gate staff) CAN read and check-in the ticket; Carol (unrelated) CANNOT
+  const tktId = '11111111-1111-4111-8111-111111111111'
+  const payload = 'GS|' + tourneyId + '|' + tktId + '|SPECTATOR_VIP'
+  const tktIns = await as('authenticated', ids.alice, () =>
+    db.query(
+      "insert into public.tickets (id, event_id, user_id, attendee_name, ticket_type, has_snack_pack, amount_ngn, payment_status, payload) values ($1, $2, $3, 'Alice', 'SPECTATOR_VIP', true, 4500, 'paid', $4) returning id",
+      [tktId, tourneyId, ids.alice, payload],
+    ),
+  )
+  ok(!tktIns.error && rows(tktIns).length === 1, 'attendee creates spectator ticket ' + (tktIns.error || ''))
+
+  const carolRead = await as('authenticated', ids.carol, () =>
+    db.query('select * from public.tickets where event_id = $1', [tourneyId]),
+  )
+  ok(!carolRead.error && rows(carolRead).length === 0, 'unrelated user cannot read other attendees tickets')
+
+  const bobCheckIn = await as('authenticated', ids.bob, () =>
+    db.query("update public.tickets set gate_checked_in = true, gate_checked_in_at = now() where id = $1 returning gate_checked_in", [tktId]),
+  )
+  ok(!bobCheckIn.error && rows(bobCheckIn)[0]?.gate_checked_in === true, 'assigned gate staff can check in ticket ' + (bobCheckIn.error || ''))
+
+  const bobScanLog = await as('authenticated', ids.bob, () =>
+    db.query("insert into public.scan_logs (event_id, ticket_id, scanned_code, mode, result, scanner_user_id) values ($1, $2, $3, 'gate', 'valid', $4) returning id", [tourneyId, tktId, payload, ids.bob]),
+  )
+  ok(!bobScanLog.error && rows(bobScanLog).length === 1, 'assigned gate staff can write scan_logs ' + (bobScanLog.error || ''))
+
+  const anonGrant = await db.query("select count(*)::int n from information_schema.role_table_grants where table_schema = 'public' and table_name in ('bracket_matches','tickets','scan_logs','event_staff') and grantee = 'anon'")
+  ok(anonGrant.rows[0].n === 0, 'anon has zero grants on tournament tables')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

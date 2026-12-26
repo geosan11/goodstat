@@ -13,11 +13,15 @@ import {
   updateChecklistItemBudgetLocal,
   updateEventLocal,
   updateOrganizerBankDetailsLocal,
+  issueEventTicketLocal,
   updateRegistrationPaymentLocal,
 } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
+import { EventBracketTab } from '../components/EventBracketTab'
+import { EventTicketsSection } from '../components/EventTicketsSection'
+import { matchesEventStaff } from '../lib/tickets'
 import {
   computeEventPool,
   formatNaira,
@@ -30,7 +34,7 @@ import {
 } from '../lib/events'
 import type { EventOrganizer, JerseySize } from '../lib/types'
 
-type DetailTab = 'overview' | 'roster' | 'organizers' | 'checklist'
+type DetailTab = 'overview' | 'bracket' | 'roster' | 'organizers' | 'checklist'
 type RosterFilter = 'all' | 'paid' | 'pending'
 
 const POSITIONS: readonly { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
@@ -61,6 +65,21 @@ export function EventDetailPage() {
   )
   const checklist = useLiveQuery(
     () => (eventId ? db.event_checklist_items.where('event_id').equals(eventId).sortBy('sort_order') : []),
+    [eventId],
+    [],
+  )
+  const bracketMatches = useLiveQuery(
+    () => (eventId ? db.bracket_matches.where('event_id').equals(eventId).toArray() : []),
+    [eventId],
+    [],
+  )
+  const eventTickets = useLiveQuery(
+    () => (eventId ? db.tickets.where('event_id').equals(eventId).toArray() : []),
+    [eventId],
+    [],
+  )
+  const eventStaff = useLiveQuery(
+    () => (eventId ? db.event_staff.where('event_id').equals(eventId).toArray() : []),
     [eventId],
     [],
   )
@@ -125,6 +144,22 @@ export function EventDetailPage() {
   )
   const isAcceptedCoOrg = Boolean(ownInvite && ownInvite.invite_status === 'accepted')
   const canManageRoster = isHost || isAcceptedCoOrg
+  const ownStaffRow = useMemo(
+    () => eventStaff.find((s) => matchesEventStaff(s, identity)) ?? null,
+    [eventStaff, identity],
+  )
+  const canAccessScanner = canManageRoster || Boolean(ownStaffRow)
+  const canOfficializeBracket = canManageRoster || ownStaffRow?.role === 'table_official'
+  const ownTickets = useMemo(
+    () =>
+      eventTickets.filter(
+        (t) =>
+          !t.deleted_at &&
+          ((uid && t.user_id === uid) ||
+            (user?.email && t.attendee_email && t.attendee_email.toLowerCase() === user.email.toLowerCase())),
+      ),
+    [eventTickets, uid, user?.email],
+  )
   const pendingOwnInvites = useMemo(
     () => (ownInvite && ownInvite.invite_status === 'pending' ? [ownInvite] : []),
     [ownInvite],
@@ -331,17 +366,18 @@ export function EventDetailPage() {
         compact
       />
 
-      {/* 4-Tab Segmented Control (fits 360px cleanly) */}
+      {/* 5-Tab Segmented Control */}
       <div
         role="tablist"
         aria-label="Event sections"
-        className="grid grid-cols-4 gap-1 rounded-2xl border border-line bg-surface-2 p-1"
+        className="grid grid-cols-5 gap-1 rounded-2xl border border-line bg-surface-2 p-1"
       >
         {([
           ['overview', 'Overview'],
-          ['roster', 'Roster (' + pool.totalRegistered + ')'],
+          ['bracket', 'Bracket'],
+          ['roster', 'Roster'],
           ['organizers', 'Payouts'],
-          ['checklist', 'Prep (' + pool.checklistCompletedCount + '/' + pool.checklistTotalCount + ')'],
+          ['checklist', 'Prep'],
         ] as [DetailTab, string][]).map(([key, label]) => (
           <button
             key={key}
@@ -528,10 +564,37 @@ export function EventDetailPage() {
               <p className="type-body text-fg">{event.jersey_notes}</p>
             </div>
           )}
+          <EventTicketsSection
+            event={event}
+            registrations={activeRegs}
+            tickets={eventTickets}
+            matches={bracketMatches}
+            staff={eventStaff}
+            ownTickets={ownTickets}
+            hasOwnRegistration={Boolean(ownReg)}
+            ownRegistrationId={ownReg?.id ?? null}
+            defaultAttendeeName={effectivePlayerName}
+            userEmail={user?.email ?? null}
+            actorUserId={uid ?? 'local'}
+            isHost={isHost}
+            canAccessScanner={canAccessScanner}
+          />
         </div>
       )}
 
-      {/* TAB 2: ROSTER */}
+      {/* TAB 2: 16-TEAM BRACKET */}
+      {tab === 'bracket' && (
+        <EventBracketTab
+          event={event}
+          matches={bracketMatches}
+          paidTeamCount={pool.paidCount}
+          canManageBracket={canManageRoster}
+          canOfficialize={canOfficializeBracket}
+          actorUserId={uid ?? 'local'}
+        />
+      )}
+
+      {/* TAB 3: ROSTER */}
       {tab === 'roster' && (
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2">
@@ -617,6 +680,19 @@ export function EventDetailPage() {
                                 payment_method: 'manual',
                                 payment_reference: payRegRef,
                               })
+                              if (!eventTickets.some((t) => !t.deleted_at && t.registration_id === reg.id && t.ticket_type === 'TEAM')) {
+                                await issueEventTicketLocal({
+                                  event_id: event.id,
+                                  user_id: reg.user_id,
+                                  registration_id: reg.id,
+                                  attendee_name: reg.player_name,
+                                  ticket_type: 'TEAM',
+                                  amount_ngn: reg.amount_ngn,
+                                  payment_status: 'paid',
+                                  payment_method: 'manual',
+                                  payment_reference: payRegRef || reg.registration_number,
+                                })
+                              }
                               setPayingRegId(null)
                               setPayRegRef('')
                             }}

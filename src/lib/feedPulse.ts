@@ -38,7 +38,7 @@ export function computeFeedPulse(input: {
   const now = input.now ?? Date.now()
   const weekCutoff = now - 7 * DAY_MS
 
-  const completed = input.games.filter((g) => g.status === 'completed')
+  const completed = input.games.filter((g) => g.status === 'completed' && !g.is_forfeit)
   const recentCompleted = completed.filter((g) => {
     const t = Date.parse(g.played_at)
     return !Number.isNaN(t) && t >= weekCutoff

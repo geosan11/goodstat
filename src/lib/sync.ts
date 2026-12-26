@@ -23,8 +23,8 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
-export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims']
-export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims']
+export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims', 'bracket_matches', 'tickets', 'scan_logs', 'event_staff']
+export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims', 'bracket_matches', 'tickets', 'scan_logs', 'event_staff']
 
 export interface Remote {
   upsert(table: SyncTable, rows: Record<string, unknown>[], onConflict: string): Promise<void>
@@ -106,7 +106,7 @@ export function supabaseRemote(): Remote | null {
  * and are retried on the next normal sync trigger, and the sync status is not
  * marked as failed. No polling.
  */
-const OPTIONAL_TABLES: ReadonlySet<SyncTable> = new Set<SyncTable>(['marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims'])
+const OPTIONAL_TABLES: ReadonlySet<SyncTable> = new Set<SyncTable>(['marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims', 'bracket_matches', 'tickets', 'scan_logs', 'event_staff'])
 
 export function isMissingTableError(reason: string): boolean {
   const m = reason.toLowerCase()
@@ -359,6 +359,10 @@ async function clearDirty(items: SyncQueueItem[]) {
       case 'event_organizers': await db.event_organizers.update(it.record_id, { _dirty: 0 }); break
       case 'event_checklist_items': await db.event_checklist_items.update(it.record_id, { _dirty: 0 }); break
       case 'stat_claims': await db.stat_claims.update(it.record_id, { _dirty: 0 }); break
+      case 'bracket_matches': await db.bracket_matches.update(it.record_id, { _dirty: 0 }); break
+      case 'tickets': await db.tickets.update(it.record_id, { _dirty: 0 }); break
+      case 'scan_logs': await db.scan_logs.update(it.record_id, { _dirty: 0 }); break
+      case 'event_staff': await db.event_staff.update(it.record_id, { _dirty: 0 }); break
     }
   }
 }
@@ -592,4 +596,45 @@ export function installSyncTriggers(canSync: () => boolean, run: () => unknown =
 
 export async function pendingCount(): Promise<number> {
   return db.sync_queue.count()
+}
+
+
+/**
+ * 1-tap "Sync / Refresh Passes" helper for the offline QR scanner.
+ * Pushes any pending local check-ins/redemptions and pulls the latest tickets for the event.
+ */
+export async function syncEventPassesNow(
+  eventId: string,
+  userId: string | null = null,
+): Promise<{ ok: boolean; pulled: number; cachedCount: number; message: string }> {
+  const remote = supabaseRemote()
+  if (!remote) {
+    const cachedCount = await db.tickets.where('event_id').equals(eventId).filter((t) => !t.deleted_at && t.payment_status === 'paid').count()
+    return { ok: false, pulled: 0, cachedCount, message: 'Offline / local mode — using cached passes on this device.' }
+  }
+  try {
+    await pushQueue(remote, BATCH_SIZE, true, userId)
+    const sb = getSupabase()
+    let pulled = 0
+    if (sb) {
+      const { data, error } = await sb
+        .from('tickets')
+        .select('*')
+        .eq('event_id', eventId)
+        .order('updated_at', { ascending: true })
+        .limit(1000)
+      if (error) throw new Error(error.message)
+      if (data && data.length > 0) {
+        await storeRows('tickets', data as Record<string, unknown>[])
+        pulled = data.length
+      }
+    }
+    const cachedCount = await db.tickets.where('event_id').equals(eventId).filter((t) => !t.deleted_at && t.payment_status === 'paid').count()
+    await setMeta('passes_sync_at:' + eventId, new Date().toISOString())
+    return { ok: true, pulled, cachedCount, message: 'Passes synced (' + cachedCount + ' ready offline).' }
+  } catch (err) {
+    const cachedCount = await db.tickets.where('event_id').equals(eventId).filter((t) => !t.deleted_at && t.payment_status === 'paid').count()
+    const msg = err instanceof Error ? err.message : 'Sync failed'
+    return { ok: false, pulled: 0, cachedCount, message: 'Using ' + cachedCount + ' cached passes (' + msg + ')' }
+  }
 }

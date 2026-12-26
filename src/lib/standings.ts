@@ -111,8 +111,8 @@ function courtLabel(courtName: string | null | undefined): string {
 }
 
 /** Only completed games count toward standings. */
-export function isCompleted(g: Pick<Game, 'status'>): boolean {
-  return g.status === 'completed'
+export function isCompleted(g: Pick<Game, 'status' | 'is_forfeit'>): boolean {
+  return g.status === 'completed' && !g.is_forfeit
 }
 
 const playedTime = (g: StandingsGame) => {

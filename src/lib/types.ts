@@ -123,6 +123,10 @@ export interface Game {
   /** Period the clock is currently attributing time to (time mode: the current period). */
   clock_period?: number
   clock_running?: boolean
+  /** True when the game was decided by forfeit/walkover (excluded from player stats/leaderboards). */
+  is_forfeit?: boolean
+  /** Winning side when is_forfeit is true. */
+  forfeit_winner_side?: Side | null
   /** When the current running segment started (ISO); null while paused. */
   clock_anchor_at?: string | null
   /** Competition & Court Map (migration 0010). Optional so pickup games stay zero-friction. */
@@ -210,7 +214,7 @@ export interface LocalFlags {
   _dirty?: 0 | 1
 }
 
-export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts' | 'events' | 'event_registrations' | 'event_organizers' | 'event_checklist_items' | 'stat_claims'
+export type SyncTable = 'profiles' | 'teams' | 'team_members' | 'team_invites' | 'games' | 'game_players' | 'game_events' | 'feedback' | 'feed_posts' | 'marketplace_listings' | 'competition_checkins' | 'user_follows' | 'competition_alerts' | 'events' | 'event_registrations' | 'event_organizers' | 'event_checklist_items' | 'stat_claims' | 'bracket_matches' | 'tickets' | 'scan_logs' | 'event_staff'
 export type SyncOp = 'upsert' | 'delete' | 'rpc' | 'void'
 
 export interface SyncQueueItem {
@@ -433,6 +437,98 @@ export interface StatClaim {
   claimed_by_user_id: string | null
   claimed_player_id: string | null
   claimed_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type BracketRound = 'r16' | 'qf' | 'sf' | 'f'
+export type BracketMatchStatus = 'scheduled' | 'live' | 'final' | 'forfeit'
+
+/** A single match slot in a 16-team straight-knockout tournament bracket (15 games total). */
+export interface BracketMatch {
+  id: string
+  event_id: string
+  round: BracketRound
+  /** 0..7 for r16, 0..3 for qf, 0..1 for sf, 0 for f. */
+  match_index: number
+  tipoff_slot: string | null
+  team_a_id: string | null
+  team_a_name: string | null
+  team_a_seed: number | null
+  team_b_id: string | null
+  team_b_name: string | null
+  team_b_seed: number | null
+  score_a: number | null
+  score_b: number | null
+  status: BracketMatchStatus
+  winner_side: 'a' | 'b' | null
+  winner_team_id: string | null
+  winner_name: string | null
+  forfeited_side: 'a' | 'b' | null
+  linked_game_id: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type TicketPassType = 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
+
+/**
+ * Separate tournament ticket / QR pass (never consumes Team Registration slots or appears in Roster).
+ * QR payload format: GS|<eventId>|<ticketId>|<type>
+ */
+export interface EventTicket {
+  id: string
+  event_id: string
+  user_id: string | null
+  registration_id: string | null
+  attendee_name: string
+  attendee_email: string | null
+  ticket_type: TicketPassType
+  has_snack_pack: boolean
+  amount_ngn: number
+  payment_status: RegistrationPaymentStatus
+  payment_method: 'manual' | 'paystack' | 'free'
+  payment_reference: string | null
+  payload: string
+  gate_checked_in: boolean
+  gate_checked_in_at: string | null
+  snack_redeemed: boolean
+  snack_redeemed_at: string | null
+  deleted_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+export type ScanMode = 'gate' | 'snack'
+export type ScanOutcome = 'valid' | 'already_used' | 'invalid' | 'not_eligible'
+
+export interface EventScanLog {
+  id: string
+  event_id: string
+  ticket_id: string | null
+  scanned_code: string
+  mode: ScanMode
+  result: ScanOutcome
+  attendee_name: string | null
+  ticket_type: TicketPassType | null
+  scanner_user_id: string | null
+  scanned_at: string
+  created_at: string
+  updated_at: string
+}
+
+export type EventStaffRole = 'staff' | 'table_official'
+
+export interface EventStaff {
+  id: string
+  event_id: string
+  host_user_id: string
+  staff_user_id: string | null
+  staff_name: string
+  staff_contact: string
+  role: EventStaffRole
+  deleted_at: string | null
   created_at: string
   updated_at: string
 }

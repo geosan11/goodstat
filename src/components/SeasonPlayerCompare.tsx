@@ -12,7 +12,7 @@ export function SeasonPlayerCompare() {
   const players = useLiveQuery(() => db.game_players.toArray(), [], [])
   const events = useLiveQuery(() => db.game_events.toArray(), [], [])
   const all = useMemo(() => {
-    const completedIds = new Set(games.filter((g) => g.status === 'completed').map((g) => g.id))
+    const completedIds = new Set(games.filter((g) => g.status === 'completed' && !g.is_forfeit).map((g) => g.id))
     return seasonPlayers(
       players.filter((p) => completedIds.has(p.game_id)),
       events.filter((e) => completedIds.has(e.game_id)),

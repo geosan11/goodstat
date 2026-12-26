@@ -25,7 +25,7 @@ export function CelebrationWatcher() {
 
   useEffect(() => {
     if (!uid || !games || !players || !events || !profiles) return
-    const completed = games.filter((g) => g.status === 'completed')
+    const completed = games.filter((g) => g.status === 'completed' && !g.is_forfeit)
     if (completed.length === 0) return
 
     const selfKey = 'u:' + uid

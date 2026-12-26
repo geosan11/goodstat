@@ -22,10 +22,17 @@ import {
 import type { MarketplaceCondition } from '../lib/marketplace'
 import { buildAlertTargets } from '../lib/followsAndAlerts'
 import type {
-  EventChecklistItem, EventOrganizer, EventRegistration, EventStatus,
-  GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
-  OrganizerPayoutStatus, RegistrationPaymentStatus, UserFollow,
+  BracketMatch, EventChecklistItem, EventOrganizer, EventRegistration, EventScanLog, EventStaff, EventStaffRole, EventStatus,
+  EventTicket, GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
+  OrganizerPayoutStatus, RegistrationPaymentStatus, ScanMode, TicketPassType, UserFollow,
 } from '../lib/types'
+import {
+  FORFEIT_LOSS_SCORE, FORFEIT_WIN_SCORE, generate16TeamBracket, resolveBracketMatchResult, swapBracketR16Slots,
+  type R16SlotRef,
+} from '../lib/bracket'
+import {
+  buildQrPayload, validatePassOffline, type OfflineValidationResult,
+} from '../lib/tickets'
 import {
   buildEventCode, DEFAULT_CHECKLIST_ITEMS, EVENT_COURT_MAX, EVENT_NOTES_MAX,
   EVENT_TITLE_MAX, generateRegistrationNumber, normalizeContact, ORGANIZER_ROLE_MAX,
@@ -61,6 +68,10 @@ export type LocalEventRegistration = EventRegistration & LocalFlags
 export type LocalEventOrganizer = EventOrganizer & LocalFlags
 export type LocalEventChecklistItem = EventChecklistItem & LocalFlags
 export type LocalStatClaim = StatClaim & LocalFlags
+export type LocalBracketMatch = BracketMatch & LocalFlags
+export type LocalEventTicket = EventTicket & LocalFlags
+export type LocalEventScanLog = EventScanLog & LocalFlags
+export type LocalEventStaff = EventStaff & LocalFlags
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -88,6 +99,10 @@ export class GoodstatDB extends Dexie {
   event_checklist_items!: EntityTable<LocalEventChecklistItem, 'id'>
   feed_video_blobs!: EntityTable<FeedVideoBlob, 'post_id'>
   stat_claims!: EntityTable<LocalStatClaim, 'id'>
+  bracket_matches!: EntityTable<LocalBracketMatch, 'id'>
+  tickets!: EntityTable<LocalEventTicket, 'id'>
+  scan_logs!: EntityTable<LocalEventScanLog, 'id'>
+  event_staff!: EntityTable<LocalEventStaff, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -163,6 +178,14 @@ export class GoodstatDB extends Dexie {
     // Bench Statman "Claim Your Stats" tokens & snapshots (migration 0015).
     this.version(12).stores({
       stat_claims: 'id, &token, game_id, player_id, created_by, claimed_by_user_id, updated_at, _dirty',
+    })
+    // Jan 2nd tournament-day modules: 16-team bracket, separate spectator/snack QR tickets,
+    // offline scan logs, and event staff roles (migration 0017). Non-breaking additive stores only.
+    this.version(13).stores({
+      bracket_matches: 'id, event_id, round, match_index, [event_id+round+match_index], status, winner_team_id, linked_game_id, updated_at, _dirty',
+      tickets: 'id, event_id, ticket_type, payload, gate_checked_in, snack_redeemed, user_id, updated_at, _dirty',
+      scan_logs: 'id, event_id, ticket_id, mode, scanned_at, result',
+      event_staff: 'id, event_id, host_user_id, staff_user_id, staff_contact, updated_at, _dirty',
     })
   }
 }
@@ -1697,4 +1720,392 @@ export async function markStatClaimClaimedLocal(
     saved = next
   })
   return saved
+}
+
+
+// ---------------------------------------------------------------------------
+// Tournament-day modules: 16-Team Bracket, Separate QR Tickets, Offline Scanner, Forfeit
+// ---------------------------------------------------------------------------
+
+/** Generate (or regenerate before tip-off) a 15-game 16-team straight-knockout bracket. */
+export async function generateEventBracketLocal(input: {
+  eventId: string
+  randomize?: boolean
+  rng?: () => number
+}): Promise<LocalBracketMatch[]> {
+  const ts = nowIso()
+  let saved: LocalBracketMatch[] = []
+  await db.transaction('rw', [db.event_registrations, db.bracket_matches, db.sync_queue], async () => {
+    const regs = await db.event_registrations.where('event_id').equals(input.eventId).toArray()
+    const existing = await db.bracket_matches.where('event_id').equals(input.eventId).toArray()
+    const generated = generate16TeamBracket({
+      eventId: input.eventId,
+      registrations: regs,
+      randomize: Boolean(input.randomize),
+      rng: input.rng,
+      existingMatches: existing,
+      nowIso: ts,
+      makeId: newId,
+    })
+    saved = generated.map((m) => ({ ...m, _dirty: 1 as const }))
+    await db.bracket_matches.bulkPut(saved)
+    for (const row of saved) {
+      await enqueue('bracket_matches', 'upsert', row.id, stripLocal(row))
+    }
+  })
+  return saved
+}
+
+/** Swap two Round-of-16 bracket slots before any match has tipped off. */
+export async function swapBracketR16SlotsLocal(
+  eventId: string,
+  first: R16SlotRef,
+  second: R16SlotRef,
+): Promise<LocalBracketMatch[]> {
+  const ts = nowIso()
+  let nextRows: LocalBracketMatch[] = []
+  await db.transaction('rw', [db.bracket_matches, db.sync_queue], async () => {
+    const existing = await db.bracket_matches.where('event_id').equals(eventId).toArray()
+    const swapped = swapBracketR16Slots(existing, first, second, ts)
+    nextRows = swapped.map((m) => ({ ...m, _dirty: 1 as const }))
+    const changed = nextRows.filter((m) => m.updated_at === ts)
+    if (changed.length > 0) {
+      await db.bracket_matches.bulkPut(changed)
+      for (const row of changed) {
+        await enqueue('bracket_matches', 'upsert', row.id, stripLocal(row))
+      }
+    }
+  })
+  return nextRows
+}
+
+/** Update tip-off slot label for a bracket match. */
+export async function updateBracketTipoffLocal(matchId: string, tipoffSlot: string): Promise<LocalBracketMatch | null> {
+  const ts = nowIso()
+  let saved: LocalBracketMatch | null = null
+  await db.transaction('rw', [db.bracket_matches, db.sync_queue], async () => {
+    const existing = await db.bracket_matches.get(matchId)
+    if (!existing) return
+    const next: LocalBracketMatch = {
+      ...existing,
+      tipoff_slot: tipoffSlot.trim() || null,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.bracket_matches.put(next)
+    await enqueue('bracket_matches', 'upsert', next.id, stripLocal(next))
+    saved = next
+  })
+  return saved
+}
+
+/**
+ * Create and link a Quick-Log game for a bracket match (marks bracket match LIVE).
+ * If already linked to a game, returns the existing game_id.
+ */
+export async function launchBracketMatchGameLocal(input: {
+  matchId: string
+  actorUserId: string
+  courtName: string | null
+  eventTitle?: string | null
+}): Promise<string> {
+  const existingMatch = await db.bracket_matches.get(input.matchId)
+  if (!existingMatch || existingMatch.deleted_at) {
+    throw new Error('Bracket match not found.')
+  }
+  if (existingMatch.linked_game_id) {
+    return existingMatch.linked_game_id
+  }
+  const teamA = existingMatch.team_a_name?.trim() || 'Team A'
+  const teamB = existingMatch.team_b_name?.trim() || 'Team B'
+  const title = (input.eventTitle ? input.eventTitle + ' · ' : '') + existingMatch.round + ' M' + (existingMatch.match_index + 1)
+  const game = await createGameLocal({
+    created_by: input.actorUserId,
+    team_id: null,
+    title,
+    court_name: input.courtName,
+    home_label: teamA,
+    away_label: teamB,
+    status: 'live',
+  })
+  await addGamePlayerLocal({ game_id: game.id, guest_name: teamA, side: 'home' })
+  await addGamePlayerLocal({ game_id: game.id, guest_name: teamB, side: 'away' })
+
+  const ts = nowIso()
+  await db.transaction('rw', [db.bracket_matches, db.sync_queue], async () => {
+    const fresh = await db.bracket_matches.get(input.matchId)
+    if (!fresh) return
+    const next: LocalBracketMatch = {
+      ...fresh,
+      linked_game_id: game.id,
+      status: 'live',
+      score_a: 0,
+      score_b: 0,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.bracket_matches.put(next)
+    await enqueue('bracket_matches', 'upsert', next.id, stripLocal(next))
+  })
+  return game.id
+}
+
+/**
+ * Auto-advance a tournament bracket when a linked Quick-Log game ends.
+ * Safe no-op if the game is not linked to any bracket match.
+ */
+export async function advanceBracketFromGameLocal(
+  gameId: string,
+  homeScore: number,
+  awayScore: number,
+): Promise<LocalBracketMatch[]> {
+  const linked = await db.bracket_matches.where('linked_game_id').equals(gameId).first()
+  if (!linked || linked.deleted_at) return []
+  const ts = nowIso()
+  let updatedRows: LocalBracketMatch[] = []
+  await db.transaction('rw', [db.bracket_matches, db.sync_queue], async () => {
+    const all = await db.bracket_matches.where('event_id').equals(linked.event_id).toArray()
+    const { updated } = resolveBracketMatchResult(all, linked.id, {
+      scoreA: homeScore,
+      scoreB: awayScore,
+      nowIso: ts,
+    })
+    updatedRows = updated.map((m) => ({ ...m, _dirty: 1 as const }))
+    if (updatedRows.length > 0) {
+      await db.bracket_matches.bulkPut(updatedRows)
+      for (const row of updatedRows) {
+        await enqueue('bracket_matches', 'upsert', row.id, stripLocal(row))
+      }
+    }
+  })
+  return updatedRows
+}
+
+/**
+ * Mark a bracket match (and/or linked Quick-Log game) as Forfeit / Walkover.
+ * Advances opponent with Final (FF) 20-0 and marks game.is_forfeit = true so
+ * player career averages, leaderboards, and achievements are NEVER polluted.
+ */
+export async function markBracketMatchForfeitLocal(input: {
+  matchId?: string | null
+  gameId?: string | null
+  forfeitedSide: 'a' | 'b'
+}): Promise<{ bracketUpdated: LocalBracketMatch[]; game: LocalGame | null }> {
+  const ts = nowIso()
+  let bracketUpdated: LocalBracketMatch[] = []
+  let savedGame: LocalGame | null = null
+
+  await db.transaction('rw', [db.bracket_matches, db.games, db.sync_queue], async () => {
+    let match: LocalBracketMatch | undefined
+    if (input.matchId) {
+      match = await db.bracket_matches.get(input.matchId)
+    } else if (input.gameId) {
+      match = await db.bracket_matches.where('linked_game_id').equals(input.gameId).first()
+    }
+
+    if (match && !match.deleted_at) {
+      const all = await db.bracket_matches.where('event_id').equals(match.event_id).toArray()
+      const { updated } = resolveBracketMatchResult(all, match.id, {
+        scoreA: input.forfeitedSide === 'a' ? FORFEIT_LOSS_SCORE : FORFEIT_WIN_SCORE,
+        scoreB: input.forfeitedSide === 'b' ? FORFEIT_LOSS_SCORE : FORFEIT_WIN_SCORE,
+        forfeitedSide: input.forfeitedSide,
+        nowIso: ts,
+      })
+      bracketUpdated = updated.map((m) => ({ ...m, _dirty: 1 as const }))
+      if (bracketUpdated.length > 0) {
+        await db.bracket_matches.bulkPut(bracketUpdated)
+        for (const row of bracketUpdated) {
+          await enqueue('bracket_matches', 'upsert', row.id, stripLocal(row))
+        }
+      }
+    }
+
+    const targetGameId = input.gameId ?? match?.linked_game_id ?? null
+    if (targetGameId) {
+      const g = await db.games.get(targetGameId)
+      if (g) {
+        const winnerSide: 'home' | 'away' = input.forfeitedSide === 'a' ? 'away' : 'home'
+        const homeScore = winnerSide === 'home' ? FORFEIT_WIN_SCORE : FORFEIT_LOSS_SCORE
+        const awayScore = winnerSide === 'away' ? FORFEIT_WIN_SCORE : FORFEIT_LOSS_SCORE
+        const paused = toPatch(pauseClock(readClock(g), Date.parse(ts)))
+        const nextGame: LocalGame = {
+          ...g,
+          ...paused,
+          status: 'completed',
+          home_score: homeScore,
+          away_score: awayScore,
+          is_forfeit: true,
+          forfeit_winner_side: winnerSide,
+          updated_at: ts,
+          _dirty: 1,
+        }
+        await db.games.put(nextGame)
+        await enqueue('games', 'upsert', nextGame.id, stripLocal(nextGame))
+        savedGame = nextGame
+      }
+    }
+  })
+
+  return { bracketUpdated, game: savedGame }
+}
+
+/**
+ * Issue a tournament QR ticket pass in local Dexie (tickets table).
+ * Strictly isolated from event_registrations so spectator/snack buyers NEVER consume team slots.
+ * QR payload format: GS|<eventId>|<ticketId>|<type>
+ */
+export async function issueEventTicketLocal(input: {
+  event_id: string
+  user_id: string | null
+  registration_id?: string | null
+  attendee_name: string
+  attendee_email?: string | null
+  ticket_type: TicketPassType
+  has_snack_pack?: boolean
+  amount_ngn: number
+  payment_status?: RegistrationPaymentStatus
+  payment_method?: 'manual' | 'paystack' | 'free'
+  payment_reference?: string | null
+  ticket_id?: string
+}): Promise<LocalEventTicket> {
+  const name = input.attendee_name.trim()
+  if (!name) throw new Error('Attendee name is required.')
+  const ts = nowIso()
+  const id = input.ticket_id ?? newId()
+  const payload = buildQrPayload(input.event_id, id, input.ticket_type)
+  const row: LocalEventTicket = {
+    id,
+    event_id: input.event_id,
+    user_id: input.user_id,
+    registration_id: input.registration_id ?? null,
+    attendee_name: name,
+    attendee_email: input.attendee_email?.trim().toLowerCase() || null,
+    ticket_type: input.ticket_type,
+    has_snack_pack: Boolean(input.has_snack_pack || input.ticket_type === 'SNACK_PACK'),
+    amount_ngn: Math.max(0, Math.round(input.amount_ngn || 0)),
+    payment_status: input.payment_status ?? 'paid',
+    payment_method: input.payment_method ?? 'paystack',
+    payment_reference: input.payment_reference?.trim() || null,
+    payload,
+    gate_checked_in: false,
+    gate_checked_in_at: null,
+    snack_redeemed: false,
+    snack_redeemed_at: null,
+    deleted_at: null,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }
+  await db.transaction('rw', [db.tickets, db.sync_queue], async () => {
+    await db.tickets.put(row)
+    await enqueue('tickets', 'upsert', row.id, stripLocal(row))
+  })
+  return row
+}
+
+/**
+ * Offline-first QR scan validation & redemption against local Dexie tickets.
+ * Never requires internet; queues ticket update and scan log for Supabase sync.
+ */
+export async function redeemEventTicketLocal(input: {
+  eventId: string
+  code: string
+  mode: ScanMode
+  scannerUserId: string | null
+}): Promise<OfflineValidationResult & { scanLog: LocalEventScanLog }> {
+  const ts = nowIso()
+  let validation!: OfflineValidationResult
+  let scanLog!: LocalEventScanLog
+
+  await db.transaction('rw', [db.tickets, db.scan_logs, db.sync_queue], async () => {
+    const eventTickets = await db.tickets.where('event_id').equals(input.eventId).toArray()
+    validation = validatePassOffline({
+      code: input.code,
+      eventId: input.eventId,
+      mode: input.mode,
+      tickets: eventTickets,
+    })
+
+    if (validation.outcome === 'valid' && validation.ticket) {
+      const prev = validation.ticket as LocalEventTicket
+      const updatedTicket: LocalEventTicket = {
+        ...prev,
+        gate_checked_in: input.mode === 'gate' ? true : prev.gate_checked_in,
+        gate_checked_in_at: input.mode === 'gate' ? ts : prev.gate_checked_in_at,
+        snack_redeemed: input.mode === 'snack' ? true : prev.snack_redeemed,
+        snack_redeemed_at: input.mode === 'snack' ? ts : prev.snack_redeemed_at,
+        updated_at: ts,
+        _dirty: 1,
+      }
+      await db.tickets.put(updatedTicket)
+      await enqueue('tickets', 'upsert', updatedTicket.id, stripLocal(updatedTicket))
+      validation = { ...validation, ticket: updatedTicket }
+    }
+
+    scanLog = {
+      id: newId(),
+      event_id: input.eventId,
+      ticket_id: validation.ticket?.id ?? null,
+      scanned_code: input.code.trim().slice(0, 200),
+      mode: input.mode,
+      result: validation.outcome,
+      attendee_name: validation.ticket?.attendee_name ?? null,
+      ticket_type: validation.ticket?.ticket_type ?? null,
+      scanner_user_id: input.scannerUserId,
+      scanned_at: ts,
+      created_at: ts,
+      updated_at: ts,
+      _dirty: 1,
+    }
+    await db.scan_logs.put(scanLog)
+    await enqueue('scan_logs', 'upsert', scanLog.id, stripLocal(scanLog))
+  })
+
+  return { ...validation, scanLog }
+}
+
+/** Assign a Staff or Table Official to an event (host action). */
+export async function addEventStaffLocal(input: {
+  event_id: string
+  host_user_id: string
+  staff_name: string
+  staff_contact: string
+  role?: EventStaffRole
+  staff_user_id?: string | null
+}): Promise<LocalEventStaff> {
+  const name = input.staff_name.trim()
+  const contact = normalizeContact(input.staff_contact)
+  if (!name) throw new Error('Staff name is required.')
+  if (!contact) throw new Error('Staff email or @handle is required.')
+  const ts = nowIso()
+  const row: LocalEventStaff = {
+    id: newId(),
+    event_id: input.event_id,
+    host_user_id: input.host_user_id,
+    staff_user_id: input.staff_user_id ?? null,
+    staff_name: name,
+    staff_contact: contact,
+    role: input.role ?? 'staff',
+    deleted_at: null,
+    created_at: ts,
+    updated_at: ts,
+    _dirty: 1,
+  }
+  await db.transaction('rw', [db.event_staff, db.sync_queue], async () => {
+    await db.event_staff.put(row)
+    await enqueue('event_staff', 'upsert', row.id, stripLocal(row))
+  })
+  return row
+}
+
+/** Soft-remove an assigned event staff member. */
+export async function removeEventStaffLocal(staffId: string): Promise<void> {
+  const ts = nowIso()
+  await db.transaction('rw', [db.event_staff, db.sync_queue], async () => {
+    const existing = await db.event_staff.get(staffId)
+    if (!existing || existing.deleted_at) return
+    const next: LocalEventStaff = { ...existing, deleted_at: ts, updated_at: ts, _dirty: 1 }
+    await db.event_staff.put(next)
+    await enqueue('event_staff', 'upsert', next.id, stripLocal(next))
+  })
 }

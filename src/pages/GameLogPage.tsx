@@ -12,6 +12,8 @@ import {
   db,
   getLocalUserId,
   recordEventAndUpdateScoreLocal,
+  advanceBracketFromGameLocal,
+  markBracketMatchForfeitLocal,
   updateGameLocal,
   voidLatestGameEventLocal,
 } from '../db/dexie'
@@ -124,6 +126,8 @@ export function GameLogPage() {
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const [moreDetailsOpen, setMoreDetailsOpen] = useState(false)
   const [moreMenuOpen, setMoreMenuOpen] = useState(false)
+  const [forfeitModalOpen, setForfeitModalOpen] = useState(false)
+  const [forfeitSide, setForfeitSide] = useState<'a' | 'b' | null>(null)
   const [teamStatsOpen, setTeamStatsOpen] = useState(false)
   const [localUid, setLocalUid] = useState<string | null>(null)
   const [correcting, setCorrecting] = useState(false)
@@ -322,6 +326,7 @@ export function GameLogPage() {
     if (!gameId || !game || game.status === 'completed') return
     const next = 'completed'
     await updateGameLocal(gameId, { status: next, home_score: homeScore, away_score: awayScore })
+    await advanceBracketFromGameLocal(gameId, homeScore, awayScore)
     if (next === 'completed') {
       void trackEvent('game_completed', { game_id: gameId, home_score: homeScore, away_score: awayScore, events: activeEvents.length })
       try {
@@ -487,6 +492,21 @@ export function GameLogPage() {
                       className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-bold text-danger hover:bg-surface-2"
                     >
                       End game
+                    </button>
+                  )}
+                  {game.status !== 'completed' && isRecordKeeper && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMoreMenuOpen(false)
+                        setForfeitSide(null)
+                        setForfeitModalOpen(true)
+                      }}
+                      data-testid="game-mark-forfeit"
+                      className="flex min-h-11 w-full items-center gap-2 rounded-xl px-3 text-left text-xs font-bold text-danger hover:bg-surface-2"
+                    >
+                      Mark Forfeit (Walkover)
                     </button>
                   )}
                 </div>
@@ -1100,6 +1120,73 @@ export function GameLogPage() {
         initialPlayerId={sharePlayerId}
         currentUserId={localUid}
       />
-    </section>
+    
+      {forfeitModalOpen && game && game.status !== 'completed' && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-3 sm:items-center"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Mark forfeit walkover"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-3xl border border-line bg-surface p-5 shadow-xl">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="type-section text-fg">Mark Forfeit (Walkover)</h3>
+                <p className="mt-1 text-xs text-muted">
+                  Select which team forfeited. The opposing team wins 20–0 (Final FF) and advances in the bracket. No player stats will be added to career averages or leaderboards.
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close forfeit modal"
+                onClick={() => setForfeitModalOpen(false)}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface-2 text-sm font-bold text-fg"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                data-testid="quicklog-forfeit-home"
+                onClick={() => setForfeitSide('a')}
+                className={
+                  'min-h-11 rounded-xl border px-3 text-xs font-bold ' +
+                  (forfeitSide === 'a' ? 'border-danger bg-danger/15 text-danger' : 'border-line bg-surface-2 text-fg')
+                }
+              >
+                {homeLabel} Forfeits
+              </button>
+              <button
+                type="button"
+                data-testid="quicklog-forfeit-away"
+                onClick={() => setForfeitSide('b')}
+                className={
+                  'min-h-11 rounded-xl border px-3 text-xs font-bold ' +
+                  (forfeitSide === 'b' ? 'border-danger bg-danger/15 text-danger' : 'border-line bg-surface-2 text-fg')
+                }
+              >
+                {awayLabel} Forfeits
+              </button>
+            </div>
+            {forfeitSide && (
+              <button
+                type="button"
+                data-testid="quicklog-confirm-forfeit"
+                onClick={async () => {
+                  if (!gameId) return
+                  await markBracketMatchForfeitLocal({ gameId, forfeitedSide: forfeitSide })
+                  setForfeitModalOpen(false)
+                  setForfeitSide(null)
+                }}
+                className="min-h-11 w-full rounded-full bg-danger px-4 text-xs font-extrabold text-white"
+              >
+                Confirm Forfeit ({forfeitSide === 'a' ? awayLabel : homeLabel} wins 20–0 FF)
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+</section>
   )
 }

@@ -167,3 +167,11 @@ export function formatPct(pct: number | null | undefined, decimals = 1): string 
   if (pct === null || pct === undefined || !Number.isFinite(pct)) return '–'
   return pct.toFixed(decimals) + '%'
 }
+
+/**
+ * Returns true only for completed non-forfeit games.
+ * Forfeit / walkover games must NEVER contribute to player career stats, leaderboards, or achievements.
+ */
+export function isStatsEligibleGame(game: { status?: string | null; is_forfeit?: boolean | null }): boolean {
+  return game.status === 'completed' && !game.is_forfeit
+}

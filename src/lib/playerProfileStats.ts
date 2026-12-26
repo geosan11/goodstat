@@ -227,7 +227,7 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
   const r = resolveKey(input.playerKey ?? '', profiles, input.gamePlayers)
 
   const done = input.games
-    .filter((g) => g.status === 'completed')
+    .filter((g) => g.status === 'completed' && !g.is_forfeit)
     .sort((a, b) => playedTime(a) - playedTime(b) || a.id.localeCompare(b.id))
 
   const playersByGame = new Map<string, GamePlayer[]>()

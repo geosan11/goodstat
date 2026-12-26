@@ -90,7 +90,7 @@ export function StandingsPage() {
     id: t.teamId, name: t.name, mp: t.mp, w: t.w, l: t.l, pct: t.pct, form: t.form,
   })), [teams, games, players, events])
 
-  const hasCompleted = (games ?? []).some((g) => g.status === 'completed')
+  const hasCompleted = (games ?? []).some((g) => g.status === 'completed' && !g.is_forfeit)
 
   return (
     <div className="space-y-3" data-testid="standings-page">

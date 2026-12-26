@@ -66,7 +66,7 @@ export function computePostGameHighlights(input: {
   const tpPct = box?.tp_pct ?? null
 
   // Compare against prior completed games (strictly excluding this game)
-  const priorGames = input.allGames.filter((g) => g.status === 'completed' && g.id !== input.game.id)
+  const priorGames = input.allGames.filter((g) => g.status === 'completed' && !g.is_forfeit && g.id !== input.game.id)
   const priorProfile = computePlayerProfileStats({
     playerKey,
     games: priorGames,
