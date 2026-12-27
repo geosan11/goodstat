@@ -6,11 +6,13 @@ import { AuthProvider } from '../auth/AuthProvider'
 import { addRosterLocal, createGameLocal, db } from '../db/dexie'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
 import { pickCourt } from '../test/courtPicker'
+import { signInForTest } from '../test/signedIn'
 
 beforeEach(async () => {
   await db.delete()
   await db.open()
   window.history.pushState({}, '', '/')
+  signInForTest()
 })
 
 function renderApp() {
@@ -54,12 +56,14 @@ describe('2-step Game Setup modal', () => {
     expect(within(modal).getByLabelText('Side 2 name')).toHaveValue('Black')
     await user.click(within(modal).getByRole('button', { name: 'Team A / Team B' }))
     const rows = within(modal).getAllByTestId('assign-row')
-    expect(rows).toHaveLength(4) // Bola typed but not added: carried over on Next
-    expect(within(modal).getByTestId('side-counts')).toHaveTextContent(/Team A \(2\)\s*·\s*Team B \(2\)/)
+    // Signed in (mandatory auth gate): the account ("tester") is pre-added as "you", so 5 rows.
+    expect(rows).toHaveLength(5) // Bola typed but not added: carried over on Next
+    expect(rows[0]).toHaveTextContent(/tester \(you\)/)
+    expect(within(modal).getByTestId('side-counts')).toHaveTextContent(/Team A \(3\)\s*·\s*Team B \(2\)/)
 
-    // Move Chidi (default Team B) to Team A
-    await user.click(within(within(modal).getByRole('group', { name: 'Side for Chidi' })).getByRole('button', { name: 'Team A' }))
-    expect(within(modal).getByTestId('side-counts')).toHaveTextContent(/Team A \(3\)\s*·\s*Team B \(1\)/)
+    // Move Tunde (default Team B) to Team A
+    await user.click(within(within(modal).getByRole('group', { name: 'Side for Tunde' })).getByRole('button', { name: 'Team A' }))
+    expect(within(modal).getByTestId('side-counts')).toHaveTextContent(/Team A \(4\)\s*·\s*Team B \(1\)/)
 
     await user.click(within(modal).getByRole('button', { name: 'Open Quick-Log' }))
     expect(await screen.findByRole('heading', { name: 'Setup run' })).toBeInTheDocument()
@@ -75,8 +79,8 @@ describe('2-step Game Setup modal', () => {
     expect(g.home_label).toBe('Team A')
     expect(g.away_label).toBe('Team B')
     const ps = await db.game_players.where('game_id').equals(g.id).toArray()
-    expect(ps.filter((p) => p.side === 'home').map((p) => p.guest_name).sort()).toEqual(['Chidi', 'Femi', 'Tunde'])
-    expect(ps.filter((p) => p.side === 'away').map((p) => p.guest_name)).toEqual(['Bola'])
+    expect(ps.filter((p) => p.side === 'home').map((p) => p.guest_name).sort()).toEqual(['Bola', 'Chidi', 'Tunde', 'tester'])
+    expect(ps.filter((p) => p.side === 'away').map((p) => p.guest_name)).toEqual(['Femi'])
     expect(screen.getByTestId('game-start')).toBeInTheDocument()
     expect(screen.getByTestId('period-elapsed')).toHaveTextContent('0m 00s')
   })
@@ -88,10 +92,14 @@ describe('2-step Game Setup modal', () => {
     await pickCourt(user)
     await user.click(await screen.findByRole('button', { name: 'Create game & open Quick-Log' }))
     await user.click(await screen.findByRole('button', { name: 'Next: Assign sides' }))
-    expect(screen.getByText(/No players yet/)).toBeInTheDocument()
+    // Signed in (mandatory auth gate): with no guests added, only the signed-in account ("you") is on the roster.
+    expect(screen.queryByText(/No players yet/)).not.toBeInTheDocument()
+    const rows = screen.getAllByTestId('assign-row')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toHaveTextContent(/tester \(you\)/)
     await user.click(screen.getByRole('button', { name: 'Open Quick-Log' }))
     await waitFor(async () => expect(await db.games.count()).toBe(1))
-    expect(await db.game_players.count()).toBe(0)
+    expect((await db.game_players.toArray()).map((p) => p.guest_name)).toEqual(['tester'])
   })
 
   it('custom side names (e.g. Younger Guys / Veterans) are saved', async () => {

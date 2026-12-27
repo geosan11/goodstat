@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { initials, isOnCourt } from '../lib/roster'
 import { boxScores } from '../lib/stats'
 import type { GameEvent, GamePlayer, Side } from '../lib/types'
@@ -189,21 +189,38 @@ function CourtSvg({ solo, soloSide }: { solo: boolean; soloSide: Side }) {
   )
 }
 
-function CourtNode({ player, pos, pts, selected, onSelect, avatarUrl }: {
+/** Movement (px) before a press becomes a drag; smaller moves stay a tap that opens the stat sheet. */
+const DRAG_THRESHOLD = 8
+
+interface CourtDragHandlers {
+  onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => void
+  onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => void
+  onClick: () => void
+}
+
+function CourtNode({ player, pos, pts, selected, avatarUrl, dragging, dropTarget, dragHandlers }: {
   avatarUrl: string | null
-  player: GamePlayer; pos: Pt; pts: number; selected: boolean; onSelect: (id: string) => void
+  player: GamePlayer; pos: Pt; pts: number; selected: boolean
+  dragging: boolean
+  dropTarget: boolean
+  dragHandlers: CourtDragHandlers
 }) {
   const name = player.guest_name ?? 'Player'
   return (
     <button
       type="button"
-      onClick={() => onSelect(player.id)}
+      {...dragHandlers}
       aria-pressed={selected}
       aria-label={name + ', ' + pts + ' pts'}
       data-testid="court-player"
       data-player-id={player.id}
+      data-court-player-id={player.id}
       data-side={player.side}
-      className={'court-node absolute flex w-[4.5rem] -translate-x-1/2 -translate-y-1/2 flex-col items-center gap-0.5 rounded-xl outline-none transition-transform duration-150 ' + (selected ? 'z-10 scale-110' : '')}
+      data-dragging={dragging ? 'true' : undefined}
+      data-drop-target={dropTarget ? 'true' : undefined}
+      className={'court-node absolute flex min-h-11 w-[4.5rem] -translate-x-1/2 -translate-y-1/2 cursor-grab touch-none select-none flex-col items-center gap-0.5 rounded-xl outline-none transition-transform duration-150 ' + (selected ? 'z-10 scale-110' : '') + (dragging ? ' z-20 scale-105 cursor-grabbing opacity-60' : '') + (dropTarget ? ' z-10 scale-110 rounded-xl ring-4 ring-[#E63D3A] ring-offset-2 ring-offset-transparent' : '')}
       style={{ left: pos.x + '%', top: pos.y + '%' }}
     >
       <span className="relative block">
@@ -232,6 +249,46 @@ function CourtNode({ player, pos, pts, selected, onSelect, avatarUrl }: {
   )
 }
 
+
+/**
+ * Keep a custom slot assignment valid as players are added, removed or substituted:
+ * players still on court keep their swapped slot when it still exists, everyone else
+ * takes their default slot (or any free slot). With no custom order, the default order is used.
+ */
+function reconcileSlots(
+  stored: Record<string, string> | null,
+  defaults: { id: string; slot: string }[],
+  slotKeys: Set<string>,
+): Record<string, string> {
+  const out: Record<string, string> = {}
+  if (!stored) {
+    for (const d of defaults) out[d.id] = d.slot
+    return out
+  }
+  const taken = new Set<string>()
+  for (const d of defaults) {
+    const s = stored[d.id]
+    if (s && slotKeys.has(s) && !taken.has(s)) {
+      out[d.id] = s
+      taken.add(s)
+    }
+  }
+  const pending = defaults.filter((d) => !(d.id in out))
+  for (const d of pending) {
+    if (!taken.has(d.slot)) {
+      out[d.id] = d.slot
+      taken.add(d.slot)
+    }
+  }
+  const free = [...slotKeys].filter((k) => !taken.has(k))
+  for (const d of defaults) {
+    if (d.id in out) continue
+    const s = free.shift()
+    if (s) out[d.id] = s
+  }
+  return out
+}
+
 interface MiniCourtLineupProps {
   players: GamePlayer[]
   events: GameEvent[]
@@ -246,6 +303,13 @@ interface MiniCourtLineupProps {
 export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, homeLabel, awayLabel, onSelectPlayer }: MiniCourtLineupProps) {
   const avatars = useProfileAvatars()
   const boxes = useMemo(() => boxScores(events, players.map((p) => p.id)), [events, players])
+  // Custom slot assignment from drag-swaps: player id -> slot key ("home:2" / "away:0").
+  // null = default formation order. Kept across re-renders and reconciled when players change.
+  const [slotAssignment, setSlotAssignment] = useState<Record<string, string> | null>(null)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null)
+  const dragRef = useRef<{ id: string; pointerId: number; x: number; y: number; active: boolean } | null>(null)
+  const suppressClickRef = useRef(false)
   if (players.length === 0) {
     return (
       <div className="court-card flex aspect-[3/4] max-h-[26rem] items-center justify-center rounded-2xl p-6 text-center text-sm font-bold text-muted" data-testid="mini-court-empty">
@@ -261,12 +325,102 @@ export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, ho
   const solo = !(homeAny && awayAny)
   const soloSide: Side = homeAny ? 'home' : 'away'
 
-  const renderSide = (list: GamePlayer[], side: Side) => {
-    const slots = formationPositions(list.length, side, solo)
-    return list.slice(0, 5).map((p, i) => (
-      <CourtNode key={p.id} avatarUrl={avatars.forPlayer(p)} player={p} pos={slots[i]} pts={boxes.get(p.id)?.pts ?? 0} selected={sheetOpen && p.id === activePlayerId} onSelect={onSelectPlayer} />
-    ))
+  // Formation slots keep their geometry; only which player occupies which slot can change.
+  const slotPos = new Map<string, Pt>()
+  const defaults: { id: string; slot: string }[] = []
+  const addSide = (list: GamePlayer[], side: Side) => {
+    formationPositions(list.length, side, solo).forEach((pos, i) => slotPos.set(side + ':' + i, pos))
+    list.slice(0, 5).forEach((p, i) => defaults.push({ id: p.id, slot: side + ':' + i }))
   }
+  addSide(home, 'home')
+  addSide(away, 'away')
+  const assignment = reconcileSlots(slotAssignment, defaults, new Set(slotPos.keys()))
+  const byId = new Map(players.map((p) => [p.id, p]))
+  const placed = defaults
+    .map((d) => ({ player: byId.get(d.id)!, slot: assignment[d.id] ?? d.slot }))
+    .sort((a, b) => defaults.findIndex((d) => d.slot === a.slot) - defaults.findIndex((d) => d.slot === b.slot))
+
+  const swapPlayers = (a: string, b: string) => {
+    if (a === b || !(a in assignment) || !(b in assignment)) return
+    setSlotAssignment({ ...assignment, [a]: assignment[b], [b]: assignment[a] })
+  }
+
+  /** On-court node under the pointer, ignoring the dragged node itself. */
+  const nodeAt = (x: number, y: number, selfId: string): string | null => {
+    if (typeof document.elementFromPoint !== 'function') return null
+    const self = document.querySelector<HTMLElement>('[data-court-player-id="' + CSS.escape(selfId) + '"]')
+    const prev = self?.style.pointerEvents
+    if (self) self.style.pointerEvents = 'none'
+    let hit: Element | null = null
+    try { hit = document.elementFromPoint(x, y) } finally { if (self) self.style.pointerEvents = prev ?? '' }
+    const node = hit?.closest('[data-court-player-id]')
+    const id = node?.getAttribute('data-court-player-id') ?? null
+    return id && id !== selfId && id in assignment ? id : null
+  }
+
+  const endDrag = () => {
+    dragRef.current = null
+    setDraggingId(null)
+    setDropTargetId(null)
+  }
+
+  const dragHandlersFor = (id: string): CourtDragHandlers => ({
+    onPointerDown: (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return
+      suppressClickRef.current = false
+      dragRef.current = { id, pointerId: e.pointerId, x: e.clientX, y: e.clientY, active: false }
+    },
+    onPointerMove: (e) => {
+      const d = dragRef.current
+      if (!d || d.id !== id || d.pointerId !== e.pointerId) return
+      if (!d.active) {
+        if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < DRAG_THRESHOLD) return
+        d.active = true
+        try { e.currentTarget.setPointerCapture(e.pointerId) } catch { /* not supported */ }
+        setDraggingId(id)
+      }
+      setDropTargetId(nodeAt(e.clientX, e.clientY, id))
+    },
+    onPointerUp: (e) => {
+      const d = dragRef.current
+      if (!d || d.id !== id || d.pointerId !== e.pointerId) return
+      if (d.active) {
+        suppressClickRef.current = true
+        const target = nodeAt(e.clientX, e.clientY, id)
+        if (target) swapPlayers(id, target)
+        try { e.currentTarget.releasePointerCapture(e.pointerId) } catch { /* not supported */ }
+      }
+      endDrag()
+    },
+    onPointerCancel: (e) => {
+      const d = dragRef.current
+      if (!d || d.id !== id || d.pointerId !== e.pointerId) return
+      if (d.active) suppressClickRef.current = true
+      endDrag()
+    },
+    onClick: () => {
+      if (suppressClickRef.current) {
+        suppressClickRef.current = false
+        return
+      }
+      onSelectPlayer(id)
+    },
+  })
+
+  const renderPlaced = () =>
+    placed.map(({ player: p, slot }) => (
+      <CourtNode
+        key={p.id}
+        avatarUrl={avatars.forPlayer(p)}
+        player={p}
+        pos={slotPos.get(slot)!}
+        pts={boxes.get(p.id)?.pts ?? 0}
+        selected={sheetOpen && p.id === activePlayerId}
+        dragging={draggingId === p.id}
+        dropTarget={dropTargetId === p.id}
+        dragHandlers={dragHandlersFor(p.id)}
+      />
+    ))
   const overflow = [...home.slice(5).map((p) => ({ p, side: 'home' as Side })), ...away.slice(5).map((p) => ({ p, side: 'away' as Side }))]
   const benchCount = (s: Side) => players.filter((p) => p.side === s && !isOnCourt(p)).length
 
@@ -294,8 +448,7 @@ export function MiniCourtLineup({ players, events, activePlayerId, sheetOpen, ho
         )}
         {!solo && home.length === 0 && <span className="absolute left-1/2 top-[24%] -translate-x-1/2 text-xs font-bold text-muted">No one on court</span>}
         {!solo && away.length === 0 && <span className="absolute left-1/2 top-[74%] -translate-x-1/2 text-xs font-bold text-muted">No one on court</span>}
-        {renderSide(home, 'home')}
-        {renderSide(away, 'away')}
+        {renderPlaced()}
       </div>
       {overflow.length > 0 && (
         <div className="flex flex-wrap gap-1.5" data-testid="court-overflow" aria-label="More players on court">

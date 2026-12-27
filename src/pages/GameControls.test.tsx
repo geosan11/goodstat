@@ -5,11 +5,13 @@ import { AuthProvider } from '../auth/AuthProvider'
 import App from '../App'
 import { db } from '../db/dexie'
 import { pickCourt } from '../test/courtPicker'
+import { signInForTest } from '../test/signedIn'
 
 beforeEach(async () => {
   await db.delete()
   await db.open()
   window.history.pushState({}, '', '/')
+  signInForTest()
 })
 
 async function createFromForm(title: string) {
@@ -65,7 +67,8 @@ describe('Explicit Start → Pause/Resume + End game controls', () => {
     // Start: clock runs, Start becomes End, Pause appears beside it
     await user.click(screen.getByTestId('game-start'))
     await screen.findByTestId('game-more-menu-toggle')
-    expect(controls().queryByTestId('game-start')).not.toBeInTheDocument()
+    // Signed in, Start also writes the competition alert before the UI settles; wait for Start to go.
+    await waitFor(() => expect(controls().queryByTestId('game-start')).not.toBeInTheDocument())
     expect(controls().getByRole('button', { name: 'Pause' })).toBeInTheDocument()
     expect(controls().getByTestId('game-more-menu-toggle')).toBeInTheDocument()
     await waitFor(async () => {

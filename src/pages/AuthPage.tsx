@@ -1,14 +1,22 @@
-import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { BrandLockup } from '../components/BrandMark'
 import { GoogleSignInButton, OrDivider } from '../components/GoogleSignInButton'
 import { takeOAuthCallbackMessage } from '../lib/oauth'
+import { AuthLoadingScreen } from '../components/RequireAuth'
+import { rememberReturnPath, takeReturnPath } from '../lib/authReturn'
 
 type Mode = 'signin' | 'signup' | 'magic'
 
 export function AuthPage() {
   const auth = useAuth()
+  const location = useLocation()
+  const stateFrom = (location.state as { from?: unknown } | null)?.from
+  // Keep the intended deep link for sign-ins that leave the page (Google OAuth, magic link, email confirmation).
+  useEffect(() => {
+    if (!auth.user && stateFrom !== undefined) rememberReturnPath(stateFrom)
+  }, [stateFrom, auth.user])
   const [mode, setMode] = useState<Mode>('signin')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -34,6 +42,9 @@ export function AuthPage() {
     setBusy(false)
   }
 
+  if (auth.loading) return <AuthLoadingScreen />
+  if (auth.user) return <Navigate to={takeReturnPath(stateFrom)} replace />
+
   return (
     <section className="space-y-5">
       <BrandLockup variant="stacked" className="mx-auto h-32 w-auto" />
@@ -45,8 +56,7 @@ export function AuthPage() {
             Continue with Google
           </button>
           <p className="font-semibold">Accounts are not set up in this build.</p>
-          <p className="text-sm text-muted">You can still try the app locally. Your profile and games are saved on this device only.</p>
-          <Link to="/profile" className="btn inline-block">Set up a local profile</Link>
+          <p className="text-sm text-muted">Sign-in is unavailable until accounts are configured for this build.</p>
         </div>
       ) : (
         <div className="card space-y-3">

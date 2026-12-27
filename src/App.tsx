@@ -3,6 +3,7 @@ import { useEffect } from 'react'
 import { AuthProvider, useAuth } from './auth/AuthProvider'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { Layout } from './components/Layout'
+import { RequireAuth } from './components/RequireAuth'
 import { HomePage } from './pages/HomePage'
 import { GameLogPage } from './pages/GameLogPage'
 import { TeamsPage } from './pages/TeamsPage'
@@ -40,22 +41,24 @@ export default function App() {
         <BrowserRouter>
           <Routes>
             <Route element={<Layout />}>
-              <Route index element={<HomePage />} />
-              <Route path="feed" element={<FeedPage />} />
-              <Route path="marketplace" element={<MarketplacePage />} />
-              <Route path="games/:gameId" element={<GameLogPage />} />
-              <Route path="teams" element={<TeamsPage />} />
-              <Route path="standings" element={<StandingsPage />} />
-              <Route path="players" element={<PlayerStatsPage />} />
-              <Route path="players/:playerId" element={<PlayerStatsPage />} />
-              <Route path="events" element={<EventsPage />} />
-              <Route path="events/:eventId" element={<EventDetailPage />} />
-              <Route path="events/:eventId/scan" element={<EventScannerPage />} />
-              <Route path="profile" element={<ProfilePage />} />
+              <Route element={<RequireAuth />}>
+                <Route index element={<HomePage />} />
+                <Route path="feed" element={<FeedPage />} />
+                <Route path="marketplace" element={<MarketplacePage />} />
+                <Route path="games/:gameId" element={<GameLogPage />} />
+                <Route path="teams" element={<TeamsPage />} />
+                <Route path="standings" element={<StandingsPage />} />
+                <Route path="players" element={<PlayerStatsPage />} />
+                <Route path="players/:playerId" element={<PlayerStatsPage />} />
+                <Route path="events" element={<EventsPage />} />
+                <Route path="events/:eventId" element={<EventDetailPage />} />
+                <Route path="events/:eventId/scan" element={<EventScannerPage />} />
+                <Route path="profile" element={<ProfilePage />} />
+                <Route path="claim/:token" element={<ClaimStatsPage />} />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Route>
               <Route path="auth" element={<AuthPage />} />
-              <Route path="claim/:token" element={<ClaimStatsPage />} />
               <Route path="privacy" element={<PrivacyPage />} />
-              <Route path="*" element={<Navigate to="/" replace />} />
             </Route>
           </Routes>
         </BrowserRouter>

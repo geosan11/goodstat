@@ -12,6 +12,7 @@ import {
 } from '../data/lagosCourts'
 import { courtTargetId } from '../lib/followsAndAlerts'
 import catalog from '../data/lagos-courts-catalog.json'
+import { signInForTest } from '../test/signedIn'
 
 beforeEach(async () => {
   cleanup()
@@ -20,6 +21,7 @@ beforeEach(async () => {
   localStorage.clear()
   localStorage.setItem('goodstat-onboarded', '1')
   window.history.pushState({}, '', '/')
+  signInForTest()
 })
 
 describe('Lagos courts catalog', () => {

@@ -1,16 +1,18 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import App from './App'
 import { isSupabaseConfigured } from './lib/supabase'
 import { createGameLocal, createTeamLocal, db } from './db/dexie'
 import { chooseCustomOption } from './test/customSelect'
 import { pickCourt } from './test/courtPicker'
+import { signInForTest } from './test/signedIn'
 
 beforeEach(async () => {
   await db.delete()
   await db.open()
   window.history.pushState({}, '', '/')
+  signInForTest()
 })
 
 describe('app shell & Phase 2 flows (local preview)', () => {
@@ -38,7 +40,9 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     expect(await screen.findByText('Set up your player profile')).toBeInTheDocument()
     await userEvent.type(screen.getByPlaceholderText('e.g. fadeaway_g'), 'CourtKing')
     await userEvent.click(screen.getByRole('button', { name: 'Save profile' }))
-    expect(await screen.findByText(/Profile saved on this device/)).toBeInTheDocument()
+    // Signed in (mandatory auth gate): the local save lands in Dexie while the cloud push is attempted
+    // (the status may stay "Saving…" in jsdom, where the network is unreachable), so assert the stored row.
+    await waitFor(async () => expect(await db.profiles.count()).toBe(1))
     const profiles = await db.profiles.toArray()
     expect(profiles).toHaveLength(1)
     expect(profiles[0].handle).toBe('courtking')
