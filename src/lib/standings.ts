@@ -2,9 +2,14 @@
 // Dexie rows only (games, game_players, game_events, teams, profiles). No invented data.
 import { boxScores, teamPoints } from './stats'
 import type { Game, GameEvent, GamePlayer, Profile, Side, Team } from './types'
+import { LAGOS_COURTS } from '../data/lagosCourts'
 
 export const UNLISTED_COURT = 'Unlisted court'
 export const ALL_COURTS = 'All Courts'
+
+export const ALL_STATES = 'All States'
+/** State assumed for a court with no known state (every seeded court is in Lagos). */
+export const DEFAULT_COURT_STATE = 'Lagos'
 
 export type FormResult = 'W' | 'L'
 
@@ -173,6 +178,83 @@ function playerKey(p: StandingsPlayer): string | null {
 function profileName(p: Profile | undefined): string | null {
   if (!p) return null
   return p.display_name?.trim() || (p.handle ? '@' + p.handle : null)
+}
+
+/** A court record that carries a state (e.g. a row from the courts directory). */
+export interface CourtStateRecord {
+  name: string
+  state?: string | null
+}
+
+type StateGame = Pick<StandingsGame, 'court_name'> & Partial<Pick<StandingsGame, 'status'>> & { state?: string | null; is_forfeit?: boolean }
+
+export interface CourtStateOptions {
+  /** Extra court records (e.g. stored courts rows) checked before the seeded catalog. */
+  courtRecords?: readonly CourtStateRecord[]
+}
+
+const cleanState = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ')
+
+const CATALOG_STATE_BY_KEY = new Map(LAGOS_COURTS.map((c) => [courtKey(c.name), cleanState(c.state) || DEFAULT_COURT_STATE]))
+
+/**
+ * Resolve the state a game was played in:
+ * 1. a state stored on the game itself, if present;
+ * 2. a matching stored court record's state;
+ * 3. the seeded court catalog (matched by court name, case/space-insensitive);
+ * 4. otherwise DEFAULT_COURT_STATE ('Lagos').
+ */
+export function resolveGameState(game: StateGame, options: CourtStateOptions = {}): string {
+  const own = cleanState(game.state)
+  if (own) return own
+  const key = courtKey(game.court_name)
+  for (const r of options.courtRecords ?? []) {
+    if (courtKey(r.name) === key) {
+      const st = cleanState(r.state)
+      if (st) return st
+    }
+  }
+  return CATALOG_STATE_BY_KEY.get(key) ?? DEFAULT_COURT_STATE
+}
+
+const isAllStates = (state: string | null | undefined) =>
+  !state || state.trim() === '' || state.trim().toLowerCase() === ALL_STATES.toLowerCase()
+
+const sameState = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/** Distinct states across the seeded catalog, stored court records and completed games, sorted by name. */
+export function listStates(games: StateGame[], options: CourtStateOptions = {}): string[] {
+  const byKey = new Map<string, string>()
+  const add = (s: string) => { const k = s.toLowerCase(); if (s && !byKey.has(k)) byKey.set(k, s) }
+  for (const c of LAGOS_COURTS) add(cleanState(c.state) || DEFAULT_COURT_STATE)
+  for (const r of options.courtRecords ?? []) add(cleanState(r.state))
+  for (const g of games) if (g.status === undefined || isCompleted(g as Pick<Game, 'status' | 'is_forfeit'>)) add(resolveGameState(g, options))
+  return [...byKey.values()].sort(byName)
+}
+
+/** Games played in the given state (all games when state is empty / "All States"). */
+export function filterGamesByState<G extends StateGame>(games: G[], state: string | null | undefined, options: CourtStateOptions = {}): G[] {
+  if (isAllStates(state)) return games
+  return games.filter((g) => sameState(resolveGameState(g, options), state!))
+}
+
+/** Games at the given court (all games when court is empty / "All Courts"). */
+export function filterGamesByCourt<G extends Pick<StandingsGame, 'court_name'>>(games: G[], court: string | null | undefined): G[] {
+  if (!court || court.trim() === '' || court.trim().toLowerCase() === ALL_COURTS.toLowerCase()) return games
+  const wanted = courtKey(court)
+  return games.filter((g) => courtKey(g.court_name) === wanted)
+}
+
+/** Keep the selected court if it is still offered, otherwise fall back to "All Courts". */
+export function reconcileCourtSelection(court: string, courts: readonly string[]): string {
+  if (court === ALL_COURTS) return ALL_COURTS
+  return courts.some((c) => courtKey(c) === courtKey(court)) ? court : ALL_COURTS
+}
+
+/** Human label for a state scope, e.g. "Lagos" -> "Lagos State"; "Abuja (FCT)" stays as is. */
+export function stateScopeLabel(state: string): string {
+  if (isAllStates(state)) return ALL_STATES
+  return /state|\(fct\)/i.test(state) ? state : state + ' State'
 }
 
 /** Distinct courts that have at least one completed game, sorted by name (Unlisted court last). */

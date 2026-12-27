@@ -115,4 +115,60 @@ describe('StandingsPage', () => {
     await userEvent.click(screen.getByRole('tab', { name: 'Teams' }))
     expect(await screen.findByTestId('standings-table-empty')).toHaveTextContent('No named teams')
   })
+
+  it('filters by State inside the Filters sheet and cascades the Court options', async () => {
+    await addGame('s1', 'Rowe Park Sports Centre, Yaba', 1, ['Lagos A', 'Lagos B'])
+    await addPlayer('s1', 'Lanre', 'home'); await addPlayer('s1', 'Bola', 'away')
+    await addEvents('s1', 'Lanre', 'fg2_made', 2)
+    await addGame('s2', 'Lekki Court', 2)
+    await addPlayer('s2', 'Bola', 'home'); await addPlayer('s2', 'Lanre', 'away')
+    await addEvents('s2', 'Bola', 'fg2_made')
+    await db.games.add({
+      id: 's3', created_by: 'me', team_id: null, title: null, court_name: 'Package B Court', played_at: ts(3), status: 'completed',
+      home_score: 3, away_score: 1, home_label: 'Abuja A', away_label: 'Abuja B', state: 'Abuja (FCT)',
+      created_at: ts(3), updated_at: ts(3),
+    } as never)
+    await addPlayer('s3', 'Amina', 'home'); await addPlayer('s3', 'Audu', 'away')
+
+    renderPage()
+    await screen.findAllByTestId('standings-row')
+    expect(screen.getByTestId('standings-scope')).toHaveTextContent('All Courts')
+    expect(rowNames().sort()).toEqual(['Amina', 'Audu', 'Bola', 'Lanre'])
+
+    await userEvent.click(screen.getByTestId('standings-filters-toggle'))
+    const stateGroup = screen.getByRole('group', { name: 'State' })
+    expect(within(stateGroup).getAllByRole('button').map((b) => b.textContent)).toEqual(['All States', 'Abuja (FCT)', 'Lagos'])
+    const courtGroup = screen.getByRole('group', { name: 'Court' })
+
+    // Pick a Lagos court, then switch to Abuja: the court resets because it is not in Abuja.
+    await userEvent.click(within(courtGroup).getByRole('button', { name: 'Lekki Court' }))
+    expect(screen.getByTestId('standings-scope')).toHaveTextContent('Lekki Court')
+    await userEvent.click(within(stateGroup).getByRole('button', { name: 'Abuja (FCT)' }))
+    expect(within(courtGroup).getAllByRole('button').map((b) => b.textContent)).toEqual(['All Courts', 'Package B Court'])
+    expect(screen.getByTestId('standings-scope')).toHaveTextContent('Abuja (FCT)')
+    expect(rowNames().sort()).toEqual(['Amina', 'Audu'])
+
+    await userEvent.click(within(stateGroup).getByRole('button', { name: 'Lagos' }))
+    expect(within(courtGroup).getAllByRole('button').map((b) => b.textContent)).toEqual(['All Courts', 'Lekki Court', 'Rowe Park Sports Centre, Yaba'])
+    expect(screen.getByTestId('standings-scope')).toHaveTextContent('Lagos State')
+    expect(rowNames().sort()).toEqual(['Bola', 'Lanre'])
+    expect(screen.getByTestId('standings-filters-count')).toHaveTextContent('1')
+
+    // Court-level filtering still works inside the state.
+    await userEvent.click(within(courtGroup).getByRole('button', { name: 'Rowe Park Sports Centre, Yaba' }))
+    expect(screen.getByTestId('standings-scope')).toHaveTextContent('Rowe Park Sports Centre, Yaba')
+    expect(screen.getByTestId('standings-title')).toHaveTextContent('Rowe Park Sports Centre, Yaba')
+
+    // Courts and Teams boards follow the same state scope.
+    await userEvent.click(within(courtGroup).getByRole('button', { name: 'All Courts' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Done' }))
+    await userEvent.click(screen.getByRole('tab', { name: 'Courts' }))
+    expect(rowNames().sort()).toEqual(['Lekki Court', 'Rowe Park Sports Centre, Yaba'])
+    await userEvent.click(screen.getByRole('tab', { name: 'Teams' }))
+    expect(rowNames().sort()).toEqual(['Lagos A', 'Lagos B'])
+
+    await userEvent.click(screen.getByTestId('standings-filters-toggle'))
+    await userEvent.click(screen.getByTestId('standings-filters-reset'))
+    expect(rowNames().sort()).toEqual(['Abuja A', 'Abuja B', 'Lagos A', 'Lagos B'])
+  })
 })

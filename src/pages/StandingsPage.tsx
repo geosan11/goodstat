@@ -6,7 +6,8 @@ import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { StandingsTable, type PlayerCategory, type StandingsRow } from '../components/StandingsTable'
 import {
-  ALL_COURTS, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, filterGamesByTimeRange, listCourts,
+  ALL_COURTS, ALL_STATES, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, filterGamesByCourt,
+  filterGamesByState, filterGamesByTimeRange, listCourts, listStates, reconcileCourtSelection, stateScopeLabel,
   sortPlayerStandingsByFgPct, sortPlayerStandingsByStat, type PlayerStatKey, type StandingsTimeRange,
 } from '../lib/standings'
 import { FollowButton } from '../components/FollowButton'
@@ -44,6 +45,7 @@ export function StandingsPage() {
 
   const [tab, setTab] = useState<Tab>('players')
   const [court, setCourt] = useState<string>(ALL_COURTS)
+  const [state, setState] = useState<string>(ALL_STATES)
   const [category, setCategory] = useState<PlayerCategory>('overall')
   const [timeRange, setTimeRange] = useState<StandingsTimeRange>('all')
   const [filtersOpen, setFiltersOpen] = useState(false)
@@ -52,11 +54,29 @@ export function StandingsPage() {
 
   const loading = !games || !players || !events || !teams || !profiles
   const scopedGames = useMemo(() => filterGamesByTimeRange(games ?? [], timeRange), [games, timeRange])
-  const courts = useMemo(() => listCourts(scopedGames), [scopedGames])
-  const activeCourt = court === ALL_COURTS || courts.includes(court) ? court : ALL_COURTS
+  const states = useMemo(() => listStates(scopedGames), [scopedGames])
+  const activeState = state === ALL_STATES || states.some((s) => s.toLowerCase() === state.toLowerCase()) ? state : ALL_STATES
+  const stateGames = useMemo(() => filterGamesByState(scopedGames, activeState), [scopedGames, activeState])
+  // Court options cascade from the selected state.
+  const courts = useMemo(() => listCourts(stateGames), [stateGames])
+  const activeCourt = reconcileCourtSelection(court, courts)
+  // Courts & Teams boards honour the same state/court scope (time range stays as before: all time).
+  const boardGames = useMemo(
+    () => filterGamesByCourt(filterGamesByState(scopedGames, activeState), activeCourt),
+    [scopedGames, activeState, activeCourt],
+  )
+  const stateFiltered = activeState !== ALL_STATES
+  const activeFilterCount = (activeCourt !== ALL_COURTS ? 1 : 0) + (stateFiltered ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (tab === 'players' && playerQuery.trim() ? 1 : 0)
+  const scopeLabel = activeCourt !== ALL_COURTS ? activeCourt : stateFiltered ? stateScopeLabel(activeState) : ALL_COURTS
+  const selectState = (next: string) => {
+    setState(next)
+    // Drop a court selection that is not in the newly picked state.
+    setCourt((prev) => reconcileCourtSelection(prev, listCourts(filterGamesByState(scopedGames, next))))
+  }
+  const resetFilters = () => { setCourt(ALL_COURTS); setState(ALL_STATES); setTimeRange('all'); setPlayerQuery('') }
 
   const allPlayerRows = useMemo(() => {
-    const base = computeCourtPlayerStandings(scopedGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
+    const base = computeCourtPlayerStandings(stateGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
     const sorted =
       category === 'fgPct'
         ? sortPlayerStandingsByFgPct(base)
@@ -74,7 +94,7 @@ export function StandingsPage() {
         fgm: p.fgm, fga: p.fga, fgPct: p.fgPct,
       }
     })
-  }, [scopedGames, players, events, profiles, activeCourt, category])
+  }, [stateGames, players, events, profiles, activeCourt, category])
 
   const playerRows = useMemo(() => {
     const q = playerQuery.trim().toLowerCase()
@@ -82,13 +102,13 @@ export function StandingsPage() {
     return allPlayerRows.filter((r) => r.name.toLowerCase().includes(q))
   }, [allPlayerRows, playerQuery])
 
-  const courtRows = useMemo(() => computeCourtStandings(games ?? [], players ?? [], events ?? []).map((c): StandingsRow => ({
+  const courtRows = useMemo(() => computeCourtStandings(boardGames, players ?? [], events ?? []).map((c): StandingsRow => ({
     id: 'c:' + c.court, name: c.court, mp: c.mp, players: c.players, avgPts: c.avgPts,
-  })), [games, players, events])
+  })), [boardGames, players, events])
 
-  const teamRows = useMemo(() => computeTeamStandings(teams ?? [], games ?? [], players ?? [], events ?? []).map((t): StandingsRow => ({
+  const teamRows = useMemo(() => computeTeamStandings(teams ?? [], boardGames, players ?? [], events ?? []).map((t): StandingsRow => ({
     id: t.teamId, name: t.name, mp: t.mp, w: t.w, l: t.l, pct: t.pct, form: t.form,
-  })), [teams, games, players, events])
+  })), [boardGames, teams, players, events])
 
   const hasCompleted = (games ?? []).some((g) => g.status === 'completed' && !g.is_forfeit)
 
@@ -130,89 +150,108 @@ export function StandingsPage() {
           <p className="mt-1 text-sm text-muted">Finish a game and its players, court and teams will show up here.</p>
           <Link to="/" className="btn mt-4 inline-flex items-center justify-center">Start or log a game</Link>
         </div>
-      ) : tab === 'players' ? (
-        <div className="space-y-3" role="tabpanel">
-          <div className="flex items-center justify-between gap-2">
-            <p className="type-meta min-w-0 truncate">
-              {activeCourt}
-              {timeRange !== 'all' ? ' · ' + (TIME_RANGES.find((t) => t.key === timeRange)?.label ?? timeRange) : ''}
-              {playerQuery.trim() ? ' · “' + playerQuery.trim() + '”' : ''}
-            </p>
+      ) : (
+      <>
+      <div className="flex items-center justify-between gap-2">
+        <p className="type-meta min-w-0 truncate" data-testid="standings-scope">
+          {scopeLabel}
+          {timeRange !== 'all' ? ' · ' + (TIME_RANGES.find((t) => t.key === timeRange)?.label ?? timeRange) : ''}
+          {tab === 'players' && playerQuery.trim() ? ' · “' + playerQuery.trim() + '”' : ''}
+        </p>
+        <button
+          type="button"
+          onClick={() => setFiltersOpen(true)}
+          aria-expanded={filtersOpen}
+          data-testid="standings-filters-toggle"
+          className={'chip-filter min-h-11 shrink-0 px-3.5 ' + (activeFilterCount > 0 ? 'chip-filter-active' : '')}
+        >
+          <span>Filters</span>
+          {activeFilterCount > 0 && (
+            <span className="badge-red-sm inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums" data-testid="standings-filters-count">
+              {activeFilterCount}
+            </span>
+          )}
+        </button>
+      </div>
+
+      <SheetModal
+        open={filtersOpen}
+        onClose={() => setFiltersOpen(false)}
+        ariaLabel="Standings filters"
+        testId="standings-filters-sheet"
+        containerClassName="flex items-end justify-center"
+        panelClassName="max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-b-0 border-[var(--card-line)] bg-surface px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl"
+      >
+        <div aria-hidden className="mx-auto mb-2 h-1 w-9 rounded-full bg-line" />
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="type-section">Filters</h2>
+          <div className="flex items-center gap-2">
+            {activeFilterCount > 0 && (
+              <button
+                type="button"
+                data-testid="standings-filters-reset"
+                onClick={resetFilters}
+                className="btn-quiet min-h-11 px-2 text-xs"
+              >
+                Reset
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setFiltersOpen(true)}
-              aria-expanded={filtersOpen}
-              data-testid="standings-filters-toggle"
-              className={'chip-filter min-h-11 shrink-0 px-3.5 ' + (((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 ? 'chip-filter-active' : '')}
+              onClick={() => setFiltersOpen(false)}
+              aria-label="Close filters"
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-sm font-black"
             >
-              <span>Filters</span>
-              {((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 && (
-                <span className="badge-red-sm inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[10px] font-extrabold tabular-nums" data-testid="standings-filters-count">
-                  {(activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)}
-                </span>
-              )}
+              ✕
             </button>
           </div>
+        </div>
 
-          <SheetModal
-            open={filtersOpen}
-            onClose={() => setFiltersOpen(false)}
-            ariaLabel="Standings filters"
-            testId="standings-filters-sheet"
-            containerClassName="flex items-end justify-center"
-            panelClassName="max-h-[85dvh] w-full max-w-xl overflow-y-auto rounded-t-2xl border border-b-0 border-[var(--card-line)] bg-surface px-4 pb-[calc(1.25rem+env(safe-area-inset-bottom))] pt-3 shadow-2xl"
-          >
-            <div aria-hidden className="mx-auto mb-2 h-1 w-9 rounded-full bg-line" />
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="type-section">Filters</h2>
-              <div className="flex items-center gap-2">
-                {((activeCourt !== ALL_COURTS ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (playerQuery.trim() ? 1 : 0)) > 0 && (
-                  <button
-                    type="button"
-                    data-testid="standings-filters-reset"
-                    onClick={() => { setCourt(ALL_COURTS); setTimeRange('all'); setPlayerQuery('') }}
-                    className="btn-quiet min-h-11 px-2 text-xs"
-                  >
-                    Reset
-                  </button>
-                )}
+        <div className="mt-4 space-y-4">
+          {tab === 'players' && (
+          <div>
+            <p className="type-meta mb-2">Player name</p>
+            <input
+              type="search"
+              value={playerQuery}
+              onChange={(e) => setPlayerQuery(e.target.value)}
+              placeholder="Filter players by name"
+              aria-label="Filter players"
+              data-testid="standings-player-search"
+              className="input !mt-0 min-h-11 w-full text-sm"
+            />
+          </div>
+          )}
+
+          <div>
+            <p className="type-meta mb-2">Time range</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Time range">
+              {TIME_RANGES.map((tr) => (
                 <button
+                  key={tr.key}
                   type="button"
-                  onClick={() => setFiltersOpen(false)}
-                  aria-label="Close filters"
-                  className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-sm font-black"
+                  aria-pressed={timeRange === tr.key}
+                  onClick={() => setTimeRange(tr.key)}
+                  className={'chip-filter min-h-11 ' + (timeRange === tr.key ? 'chip-filter-active' : '')}
                 >
-                  ✕
+                  {tr.label}
                 </button>
-              </div>
+              ))}
             </div>
+          </div>
 
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className="type-meta mb-2">Player name</p>
-                <input
-                  type="search"
-                  value={playerQuery}
-                  onChange={(e) => setPlayerQuery(e.target.value)}
-                  placeholder="Filter players by name"
-                  aria-label="Filter players"
-                  data-testid="standings-player-search"
-                  className="input !mt-0 min-h-11 w-full text-sm"
-                />
-              </div>
-
-              <div>
-                <p className="type-meta mb-2">Time range</p>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Time range">
-                  {TIME_RANGES.map((tr) => (
+          <div>
+                <p className="type-meta mb-2">State</p>
+                <div className="flex flex-wrap gap-2" role="group" aria-label="State">
+                  {[ALL_STATES, ...states].map((st) => (
                     <button
-                      key={tr.key}
+                      key={st}
                       type="button"
-                      aria-pressed={timeRange === tr.key}
-                      onClick={() => setTimeRange(tr.key)}
-                      className={'chip-filter min-h-11 ' + (timeRange === tr.key ? 'chip-filter-active' : '')}
+                      aria-pressed={activeState === st}
+                      onClick={() => selectState(st)}
+                      className={'chip-filter min-h-11 ' + (activeState === st ? 'chip-filter-active' : '')}
                     >
-                      {tr.label}
+                      {st}
                     </button>
                   ))}
                 </div>
@@ -220,31 +259,33 @@ export function StandingsPage() {
 
               <div>
                 <p className="type-meta mb-2">Court</p>
-                <div className="flex flex-wrap gap-2" role="group" aria-label="Court">
-                  {[ALL_COURTS, ...courts].map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      aria-pressed={activeCourt === c}
-                      onClick={() => setCourt(c)}
-                      className={'chip-filter min-h-11 ' + (activeCourt === c ? 'chip-filter-active' : '')}
-                    >
-                      {c}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => setFiltersOpen(false)}
-                className="btn-strong w-full"
-              >
-                Done
-              </button>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Court">
+              {[ALL_COURTS, ...courts].map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  aria-pressed={activeCourt === c}
+                  onClick={() => setCourt(c)}
+                  className={'chip-filter min-h-11 ' + (activeCourt === c ? 'chip-filter-active' : '')}
+                >
+                  {c}
+                </button>
+              ))}
             </div>
-          </SheetModal>
+          </div>
 
+          <button
+            type="button"
+            onClick={() => setFiltersOpen(false)}
+            className="btn-strong w-full"
+          >
+            Done
+          </button>
+        </div>
+      </SheetModal>
+
+      {tab === 'players' ? (
+        <div className="space-y-3" role="tabpanel">
           {activeCourt !== ALL_COURTS && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="court-filter-follow">
               <span className="min-w-0 truncate text-xs font-bold">{activeCourt}</span>
@@ -254,7 +295,7 @@ export function StandingsPage() {
           <StandingsTable
             variant="players"
             rows={playerRows}
-            title={activeCourt === ALL_COURTS ? 'All Courts' : activeCourt}
+            title={scopeLabel}
             category={category}
             onCategoryChange={setCategory}
             highlightId={uid ? 'u:' + uid : null}
@@ -304,6 +345,8 @@ export function StandingsPage() {
             </details>
           )}
         </div>
+      )}
+      </>
       )}
     </div>
   )

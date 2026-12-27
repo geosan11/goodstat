@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, formatPct, listCourts,
+  ALL_COURTS, ALL_STATES, filterGamesByCourt,
+  filterGamesByState, listStates, reconcileCourtSelection, resolveGameState, stateScopeLabel,
   sortPlayerStandingsByStat, UNLISTED_COURT,
 } from './standings'
 import type { EventType, Game, GameEvent, GamePlayer, GameStatus, Side } from './types'
@@ -198,5 +200,102 @@ describe('team standings', () => {
   it('is empty when no sides are named', () => {
     const games = [game({ id: 'u1' })]
     expect(computeTeamStandings([], games, [player('u1', 'H', 'home')], [])).toEqual([])
+  })
+})
+
+describe('state-level standings filter', () => {
+  type SG = Game & { state?: string }
+  const LAGOS_CATALOG_COURT = 'Rowe Park Sports Centre, Yaba'
+  function stateFixture() {
+    const games: SG[] = [
+      game({ id: 'l1', court_name: LAGOS_CATALOG_COURT, played_at: day(1), home_label: 'Lagos A', away_label: 'Lagos B' }),
+      game({ id: 'l2', court_name: 'Lekki Court', played_at: day(2), home_label: 'Lagos A', away_label: 'Lagos B' }), // custom name -> Lagos
+      { ...game({ id: 'a1', court_name: 'Package B Court', played_at: day(3), home_label: 'Abuja A', away_label: 'Abuja B' }), state: 'Abuja (FCT)' },
+      game({ id: 'r1', court_name: 'PH Court', played_at: day(4), home_label: 'Rivers A', away_label: 'Rivers B' }), // state via stored court record
+      game({ id: 'r2', court_name: 'ph  court', played_at: day(5), home_label: 'Rivers A', away_label: 'Rivers B' }),
+    ]
+    const players: GamePlayer[] = [
+      player('l1', 'Lanre', 'home'), player('l1', 'Bola', 'away'),
+      player('l2', 'Lanre', 'home'), player('l2', 'Bola', 'away'),
+      player('a1', 'Amina', 'home'), player('a1', 'Audu', 'away'),
+      player('r1', 'Rume', 'home'), player('r1', 'Tammy', 'away'),
+      player('r2', 'Rume', 'home'), player('r2', 'Tammy', 'away'),
+    ]
+    const events: GameEvent[] = [
+      ev('l1', 'Lanre', 'fg2_made'), ev('l2', 'Bola', 'fg2_made'),
+      ev('a1', 'Amina', 'fg3_made'),
+      ev('r1', 'Rume', 'fg2_made'), ev('r2', 'Tammy', 'fg2_made'),
+    ]
+    const courtRecords = [{ name: 'PH Court', state: 'Rivers' }]
+    return { games, players, events, courtRecords }
+  }
+  const names = (rows: { name: string }[]) => rows.map((r) => r.name).sort()
+
+  it('resolves state from game state, stored court records, the seeded catalog, else Lagos', () => {
+    const { courtRecords } = stateFixture()
+    expect(resolveGameState({ court_name: 'Package B Court', state: 'Abuja (FCT)' })).toBe('Abuja (FCT)')
+    expect(resolveGameState({ court_name: 'ph court' }, { courtRecords })).toBe('Rivers')
+    expect(resolveGameState({ court_name: '  rowe park sports centre,  yaba ' })).toBe('Lagos')
+    expect(resolveGameState({ court_name: 'Lekki Court' })).toBe('Lagos')
+    expect(resolveGameState({ court_name: null })).toBe('Lagos')
+  })
+
+  it('lists Lagos plus every distinct state from games and court records', () => {
+    const { games, courtRecords } = stateFixture()
+    expect(listStates(games, { courtRecords })).toEqual(['Abuja (FCT)', 'Lagos', 'Rivers'])
+    expect(listStates([])).toEqual(['Lagos'])
+  })
+
+  it('ALL_STATES + ALL_COURTS keeps every completed game (default behaviour)', () => {
+    const { games, players, events, courtRecords } = stateFixture()
+    const scoped = filterGamesByCourt(filterGamesByState(games, ALL_STATES, { courtRecords }), ALL_COURTS)
+    expect(scoped).toHaveLength(games.length)
+    expect(names(computeCourtPlayerStandings(scoped, players, events))).toEqual(['Amina', 'Audu', 'Bola', 'Lanre', 'Rume', 'Tammy'])
+    expect(computeCourtStandings(scoped, players, events)).toHaveLength(4)
+    expect(computeTeamStandings([], scoped, players, events)).toHaveLength(6)
+  })
+
+  it('filters Players, Courts and Teams leaderboards by state', () => {
+    const { games, players, events, courtRecords } = stateFixture()
+    const opts = { courtRecords }
+    const lagos = filterGamesByState(games, 'Lagos', opts)
+    expect(lagos.map((g) => g.id)).toEqual(['l1', 'l2'])
+    expect(names(computeCourtPlayerStandings(lagos, players, events))).toEqual(['Bola', 'Lanre'])
+    expect(computeCourtStandings(lagos, players, events).map((c) => c.court).sort()).toEqual([LAGOS_CATALOG_COURT, 'Lekki Court'].sort())
+    expect(computeTeamStandings([], lagos, players, events).map((t) => t.name).sort()).toEqual(['Lagos A', 'Lagos B'])
+
+    const abuja = filterGamesByState(games, 'abuja (fct)', opts)
+    expect(names(computeCourtPlayerStandings(abuja, players, events))).toEqual(['Amina', 'Audu'])
+    expect(computeTeamStandings([], abuja, players, events).map((t) => t.name).sort()).toEqual(['Abuja A', 'Abuja B'])
+
+    const rivers = filterGamesByState(games, 'Rivers', opts)
+    expect(rivers.map((g) => g.id)).toEqual(['r1', 'r2'])
+    expect(computeCourtStandings(rivers, players, events).map((c) => c.court)).toEqual(['PH Court'])
+    expect(computeCourtPlayerStandings(rivers, players, events).find((r) => r.name === 'Rume')!.mp).toBe(2)
+  })
+
+  it('narrows court options to the selected state and filters by court within that state', () => {
+    const { games, players, events, courtRecords } = stateFixture()
+    const opts = { courtRecords }
+    expect(listCourts(filterGamesByState(games, ALL_STATES, opts)).sort()).toEqual(['Lekki Court', 'PH Court', 'Package B Court', LAGOS_CATALOG_COURT].sort())
+    const lagosCourts = listCourts(filterGamesByState(games, 'Lagos', opts))
+    expect(lagosCourts).toEqual(['Lekki Court', LAGOS_CATALOG_COURT])
+    expect(listCourts(filterGamesByState(games, 'Rivers', opts))).toEqual(['PH Court'])
+
+    const lekki = filterGamesByCourt(filterGamesByState(games, 'Lagos', opts), 'lekki court')
+    expect(names(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court'))).toEqual(['Bola', 'Lanre'])
+    expect(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court').find((r) => r.name === 'Bola')).toMatchObject({ w: 1, l: 0 })
+
+    // Switching state drops a court that is not in the new state, keeps one that is.
+    expect(reconcileCourtSelection('Lekki Court', listCourts(filterGamesByState(games, 'Rivers', opts)))).toBe(ALL_COURTS)
+    expect(reconcileCourtSelection('PH Court', listCourts(filterGamesByState(games, 'Rivers', opts)))).toBe('PH Court')
+    expect(reconcileCourtSelection(ALL_COURTS, [])).toBe(ALL_COURTS)
+  })
+
+  it('labels a state scope', () => {
+    expect(stateScopeLabel('Lagos')).toBe('Lagos State')
+    expect(stateScopeLabel('Rivers')).toBe('Rivers State')
+    expect(stateScopeLabel('Abuja (FCT)')).toBe('Abuja (FCT)')
+    expect(stateScopeLabel(ALL_STATES)).toBe(ALL_STATES)
   })
 })
