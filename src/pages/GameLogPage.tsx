@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react
 import { useParams } from 'react-router-dom'
 import { BackButton } from '../components/BackButton'
 import { GameVerificationLabel, GameVerificationPanel } from '../components/GameVerification'
+import { ScrimmageBadge } from '../components/ScrimmageBadge'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addGamePlayerLocal,
@@ -625,6 +626,7 @@ export function GameLogPage() {
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold" data-testid="period-status">
         <GameVerificationLabel game={game} />
+        <ScrimmageBadge game={game} />
         <span className="rounded-full border border-line bg-surface px-3 py-1" data-testid="period-badge">
           {periodBadge}
         </span>

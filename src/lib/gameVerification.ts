@@ -2,9 +2,12 @@ import { db, memberKey, nowIso, type LocalGame } from '../db/dexie'
 import { matchesOrganizerInvite, type UserIdentity } from './events'
 import { matchesEventStaff } from './tickets'
 import type { Game, GameVerificationStatus } from './types'
+import { preserveLocalScrimmage } from './scrimmage'
 
 export const LOCAL_ONLY_GAME_KEYS = [
   'verification_status', 'verification_set_by', 'verification_set_by_name', 'verification_set_at',
+  // Scrimmage formats (migration 0021), local-only until synced.
+  'side_size', 'court_layout',
 ] as const
 
 export const VERIFICATION_LABELS: Record<GameVerificationStatus, string> = {
@@ -42,7 +45,7 @@ export function preserveLocalGameVerification<T extends object>(incoming: T, loc
       if (prev[key] !== undefined) out[key] = prev[key]
     }
   }
-  return out as T
+  return preserveLocalScrimmage(out as T, local)
 }
 
 export interface VerificationPermissions {

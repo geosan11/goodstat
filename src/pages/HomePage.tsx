@@ -3,6 +3,8 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addGamePlayerLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
 import { STARTERS_PER_SIDE } from '../lib/roster'
+import { gameSideSize, isDefaultScrimmage } from '../lib/scrimmage'
+import { ScrimmageBadge } from '../components/ScrimmageBadge'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
 import { GameVerificationLabel } from '../components/GameVerification'
 import { useAuth } from '../auth/AuthProvider'
@@ -112,6 +114,8 @@ export function HomePage() {
       period_duration_seconds: setup.period_duration_seconds,
       home_label: setup.home_label,
       away_label: setup.away_label,
+      side_size: setup.side_size ?? 5,
+      court_layout: setup.court_layout ?? 'full',
       ...(comp
         ? {
             is_competition: comp.is_competition,
@@ -134,7 +138,7 @@ export function HomePage() {
     })
     const onSide: Record<Side, number> = { home: 0, away: 0 }
     for (const p of setup.players) {
-      const on_court = onSide[p.side] < STARTERS_PER_SIDE
+      const on_court = onSide[p.side] < gameSideSize({ side_size: setup.side_size ?? STARTERS_PER_SIDE })
       onSide[p.side] += 1
       await addGamePlayerLocal({
         game_id: game.id, guest_name: p.name, user_id: p.user_id, side: p.side, on_court,
@@ -272,6 +276,7 @@ export function HomePage() {
                     {' · ' + (g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup')}
                   </p>
                   <GameVerificationLabel game={g} className="mt-1" />
+                  {!isDefaultScrimmage(g) && <div className="mt-1"><ScrimmageBadge game={g} /></div>}
                 </div>
                 <div className="shrink-0 text-center">
                   <p className="flex items-baseline justify-center gap-1.5 text-2xl font-extrabold leading-none tracking-tight tabular-nums">

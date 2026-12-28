@@ -1,6 +1,7 @@
 import Dexie, { type EntityTable } from 'dexie'
 import { teamPoints } from '../lib/stats'
-import { isOnCourt, STARTERS_PER_SIDE, type RosterEntry } from '../lib/roster'
+import { isOnCourt, type RosterEntry } from '../lib/roster'
+import { DEFAULT_COURT_LAYOUT, gameSideSize } from '../lib/scrimmage'
 import {
   DEFAULT_PERIOD_FORMAT, DEFAULT_TARGET_SCORE, DEFAULT_TEAM_FOUL_LIMIT,
   normalizeFoulLimit, normalizePeriodFormat, normalizeTargetScore, periodCount, periodForLeadingScore,
@@ -199,6 +200,13 @@ export class GoodstatDB extends Dexie {
         if (g.verification_status == null) g.verification_status = 'self_logged'
       })
     })
+    // Scrimmage formats: non-indexed, local-only fields. Existing games read as 5v5 full court.
+    this.version(16).stores({}).upgrade(async (tx) => {
+      await tx.table('games').toCollection().modify((g: Record<string, unknown>) => {
+        if (g.side_size == null) g.side_size = 5
+        if (g.court_layout == null) g.court_layout = 'full'
+      })
+    })
   }
 }
 
@@ -223,6 +231,8 @@ async function enqueue(table: SyncTable, op: SyncQueueItem['op'], recordId: stri
     delete payload.verification_set_by
     delete payload.verification_set_by_name
     delete payload.verification_set_at
+    delete payload.side_size
+    delete payload.court_layout
   }
   await db.sync_queue.add({
     table, op, record_id: recordId, payload,
@@ -317,13 +327,15 @@ export async function revokeTeamInviteLocal(inviteId: string) {
 }
 
 /** Pickup game: team_id stays null unless a team is explicitly chosen. */
-export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null; period_mode?: Game['period_mode']; period_duration_seconds?: number | null; is_competition?: boolean; venue_name?: string | null; venue_address?: string | null; venue_lat?: number | null; venue_lng?: number | null; scheduled_start_at?: string | null; arrival_buffer_mins?: number | null; traffic_level?: Game['traffic_level'] }) {
+export async function createGameLocal(input: { created_by: string; team_id?: string | null; title?: string | null; court_name?: string | null; status?: GameStatus; target_score?: number; period_format?: Game['period_format']; team_foul_limit?: number; home_label?: string | null; away_label?: string | null; period_mode?: Game['period_mode']; period_duration_seconds?: number | null; is_competition?: boolean; venue_name?: string | null; venue_address?: string | null; venue_lat?: number | null; venue_lng?: number | null; scheduled_start_at?: string | null; arrival_buffer_mins?: number | null; traffic_level?: Game['traffic_level']; side_size?: number | null; court_layout?: 'half' | 'full' | null }) {
   const ts = nowIso()
   const game: LocalGame = {
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
     title: input.title?.trim() || null, court_name: input.court_name?.trim() || null,
     played_at: ts, status: input.status ?? 'live', home_score: 0, away_score: 0,
     verification_status: 'self_logged',
+    side_size: gameSideSize({ side_size: input.side_size }),
+    court_layout: input.court_layout === 'half' || input.court_layout === 'full' ? input.court_layout : DEFAULT_COURT_LAYOUT,
     target_score: normalizeTargetScore(input.target_score ?? DEFAULT_TARGET_SCORE),
     period_format: normalizePeriodFormat(input.period_format ?? DEFAULT_PERIOD_FORMAT),
     team_foul_limit: normalizeFoulLimit(input.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT),
@@ -742,7 +754,8 @@ export async function addRosterLocal(gameId: string, roster: RosterEntry[]): Pro
 /** Default on_court for a quick-added player: on court while the side has fewer than 5 on court. */
 export async function defaultOnCourtForSide(gameId: string, side: 'home' | 'away'): Promise<boolean> {
   const players = await db.game_players.where('game_id').equals(gameId).toArray()
-  return players.filter((p) => p.side === side && isOnCourt(p)).length < STARTERS_PER_SIDE
+  const game = await db.games.get(gameId)
+  return players.filter((p) => p.side === side && isOnCourt(p)).length < gameSideSize(game)
 }
 
 /**
@@ -791,7 +804,7 @@ export async function switchPlayerSideLocal(gameId: string, playerId: string): P
     const to: 'home' | 'away' = from === 'home' ? 'away' : 'home'
     const players = await db.game_players.where('game_id').equals(gameId).toArray()
     const targetOnCourt = players.filter((o) => o.id !== p.id && o.side === to && isOnCourt(o)).length
-    const onCourt = targetOnCourt < STARTERS_PER_SIDE
+    const onCourt = targetOnCourt < gameSideSize(game)
     const updated: LocalGamePlayer = { ...p, side: to, on_court: onCourt, updated_at: nowIso(), _dirty: 1 }
     await db.game_players.put(updated)
     await enqueue('game_players', 'upsert', updated.id, stripLocal(updated))

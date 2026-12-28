@@ -154,6 +154,10 @@ export interface Game {
   verification_set_by?: string | null
   verification_set_by_name?: string | null
   verification_set_at?: string | null
+  /** Scrimmage side size: 1..5 players per side (1v1..5v5). Missing = 5. Local-only until migration 0021 is synced. */
+  side_size?: number | null
+  /** Court layout for scrimmages. Missing = 'full'. Local-only until migration 0021 is synced. */
+  court_layout?: 'half' | 'full' | null
   created_at: string
   updated_at: string
 }

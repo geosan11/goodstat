@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addGamePlayerLocal, db, defaultOnCourtForSide } from '../db/dexie'
 import type { Side } from '../lib/types'
+import { gameSideSize } from '../lib/scrimmage'
 import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
 import { PositionPills } from './PositionPills'
 
@@ -45,7 +46,8 @@ export function AddLatecomerSheet({
   }, [gameId, teamId, inGame.length, open], [])
 
   const sideOnCourt = inGame.filter((p) => p.side === side && p.on_court !== false).length
-  const autoOnCourt = sideOnCourt < 5
+  const gameRow = useLiveQuery(() => db.games.get(gameId), [gameId])
+  const autoOnCourt = sideOnCourt < gameSideSize(gameRow)
   const onCourt = onCourtChoice ?? autoOnCourt
 
   useEffect(() => {

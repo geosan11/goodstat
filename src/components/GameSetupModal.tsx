@@ -10,6 +10,10 @@ import {
   DEFAULT_PERIOD_MINUTES, MAX_PERIOD_MINUTES, MIN_PERIOD_MINUTES, PERIOD_MINUTE_PRESETS,
 } from '../lib/clock'
 import { STARTERS_PER_SIDE } from '../lib/roster'
+import {
+  SIDE_SIZES, courtLayoutLabel, defaultCourtLayoutFor, formatLabel, validateSideRoster,
+  type CourtLayout, type SideSize,
+} from '../lib/scrimmage'
 import type { PeriodFormat, PeriodMode, Side } from '../lib/types'
 import { PlayerAvatar, useProfileAvatars } from './PlayerAvatar'
 import { BackButton } from './BackButton'
@@ -35,6 +39,9 @@ export interface GameSetupResult {
   away_label: string
   players: SetupPlayer[]
   competition?: CompetitionLocationDraft
+  /** Players per side (1v1..5v5). Default 5. */
+  side_size?: SideSize
+  court_layout?: CourtLayout
 }
 
 const SIDE_PRESETS: [string, string][] = [['Team A', 'Team B'], ['White', 'Black'], ['Home', 'Away']]
@@ -71,6 +78,9 @@ export function GameSetupModal({
   const [busy, setBusy] = useState(false)
   const [showCompetition, setShowCompetition] = useState(false)
   const [competition, setCompetition] = useState<CompetitionLocationDraft>(() => emptyCompetitionDraft())
+  const [sideSize, setSideSize] = useState<SideSize>(5)
+  const [courtLayout, setCourtLayout] = useState<CourtLayout>('full')
+  const courtTouched = useRef(false)
   const seeded = useRef(false)
   const avatars = useProfileAvatars()
 
@@ -103,6 +113,9 @@ export function GameSetupModal({
     setAwayLabel('Team B')
     setShowCompetition(false)
     setCompetition(emptyCompetitionDraft())
+    setSideSize(5)
+    setCourtLayout('full')
+    courtTouched.current = false
     if (!seeded.current) {
       seeded.current = true
       const me = accountName?.trim()
@@ -166,8 +179,17 @@ export function GameSetupModal({
     setStep(2)
   }
 
+  function chooseSideSize(n: SideSize) {
+    setSideSize(n)
+    if (!courtTouched.current) setCourtLayout(defaultCourtLayoutFor(n))
+    setErr(null)
+  }
+
+  const rosterError = validateSideRoster(included, sideSize)
+
   async function create() {
     if (busy) return
+    if (rosterError) { setErr(rosterError); return }
     setBusy(true)
     try {
       await onCreate({
@@ -178,6 +200,8 @@ export function GameSetupModal({
         home_label: homeLabel.trim() || 'Home',
         away_label: awayLabel.trim() || 'Away',
         players: included.map((p) => ({ name: p.name, user_id: p.user_id, side: p.side, ...(p.position ? { position: p.position } : {}) })),
+        side_size: sideSize,
+        court_layout: courtLayout,
         ...(showCompetition && (competition.is_competition || competition.venue_lat != null || competition.scheduled_start_at || competition.venue_name.trim())
           ? { competition }
           : {}),
@@ -217,6 +241,31 @@ export function GameSetupModal({
         <div className="flex-1 space-y-5 overflow-y-auto px-5 py-5">
           {step === 1 ? (
             <>
+              <div role="radiogroup" aria-label="Side format" className="space-y-2" data-testid="setup-side-format">
+                <span className="block text-xs font-bold text-muted">Side format</span>
+                <div className="grid grid-cols-5 gap-2">
+                  {SIDE_SIZES.map((n) => (
+                    <button key={n} type="button" role="radio" aria-checked={sideSize === n} onClick={() => chooseSideSize(n)}
+                      data-testid={'setup-format-' + n}
+                      className={'h-8 min-h-8 rounded-full border px-2 text-xs font-bold ' + (sideSize === n ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                      {formatLabel(n)}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div role="radiogroup" aria-label="Court size" className="space-y-2" data-testid="setup-court-layout">
+                <span className="block text-xs font-bold text-muted">Court</span>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['half', 'full'] as CourtLayout[]).map((c) => (
+                    <button key={c} type="button" role="radio" aria-checked={courtLayout === c}
+                      onClick={() => { courtTouched.current = true; setCourtLayout(c) }}
+                      data-testid={'setup-court-' + c}
+                      className={'h-8 min-h-8 rounded-full border px-3 text-xs font-bold ' + (courtLayout === c ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}>
+                      {courtLayoutLabel(c)}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div role="radiogroup" aria-label="Periods" className="space-y-2">
                 <span className="block text-xs font-bold text-muted">Periods</span>
                 <div className="grid grid-cols-2 gap-2.5">
@@ -401,7 +450,10 @@ export function GameSetupModal({
                   ))}
                 </ul>
               )}
-              <p className="text-[11px] text-muted">The first {STARTERS_PER_SIDE} on each side start on court; the rest go to the bench.</p>
+              <p className="text-[11px] text-muted" data-testid="setup-starters-note">
+                {formatLabel(sideSize)} · {courtLayoutLabel(courtLayout)} · The first {sideSize < 5 ? sideSize : STARTERS_PER_SIDE} on each side start on court; the rest go to the bench.
+              </p>
+              {rosterError && <p role="alert" className="text-xs font-bold text-danger" data-testid="setup-roster-error">{rosterError}</p>}
             </>
           )}
         </div>
@@ -415,7 +467,7 @@ export function GameSetupModal({
           ) : (
             <>
               <BackButton onClick={() => setStep(1)} className="min-h-12 shrink-0 px-5 text-sm" />
-              <button type="button" className="btn min-h-12 flex-1 text-sm font-black" disabled={busy} onClick={() => void create()}>Open Quick-Log</button>
+              <button type="button" className="btn min-h-12 flex-1 text-sm font-black" disabled={busy || Boolean(rosterError)} onClick={() => void create()}>Open Quick-Log</button>
             </>
           )}
         </div>
