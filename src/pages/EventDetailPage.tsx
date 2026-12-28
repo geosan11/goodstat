@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
+import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventBannerField } from '../components/EventBannerField'
 import { useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -36,6 +37,18 @@ import {
   ORGANIZER_ROLE_SUGGESTIONS,
 } from '../lib/events'
 import type { EventOrganizer, JerseySize } from '../lib/types'
+import {
+  ENTRY_FEE_PER_PLAYER_NGN,
+  ENTRY_FEE_TARGET_NGN,
+  MIN_TEAM_THRESHOLD,
+  MIN_TEAM_WARNING,
+  TARGET_PLAYERS_PER_TEAM,
+  TARGET_TEAM_COUNT,
+  competitionRulesToDraft,
+  validateCompetitionRulesDraft,
+  type CompetitionRulesDraft,
+  type CompetitionRulesErrors,
+} from '../lib/competitionRules'
 
 type DetailTab = 'overview' | 'bracket' | 'roster' | 'organizers' | 'checklist'
 type RosterFilter = 'all' | 'paid' | 'pending'
@@ -127,6 +140,13 @@ export function EventDetailPage() {
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null)
   const [editingBudgetVal, setEditingBudgetVal] = useState('')
 
+  // Organizer rules editor + cancel confirmation (manual only)
+  const [rulesEditorOpen, setRulesEditorOpen] = useState(false)
+  const [rulesDraft, setRulesDraft] = useState<CompetitionRulesDraft | null>(null)
+  const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
+  const [rulesSaveErr, setRulesSaveErr] = useState<string | null>(null)
+  const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
+
   const prefill = registrationPrefillFromProfile(profile)
   const suggestedPlayerName = prefill.playerName || user?.email?.split('@')[0] || ''
   const [positionTouched, setPositionTouched] = useState(false)
@@ -183,6 +203,11 @@ export function EventDetailPage() {
     () => event ? computeEventPool(event, activeRegs, activeOrgs, activeChecklist) : null,
     [event, activeRegs, activeOrgs, activeChecklist],
   )
+
+  // Each event registration is one team entry (the bracket seeds "paid teams" from the same registrations).
+  const registeredTeamCount = pool?.totalRegistered ?? 0
+  const isOrganizer = canManageRoster
+  const isCancelled = event?.status === 'cancelled'
 
   const visibleRoster = useMemo(() => {
     const base = canManageRoster ? activeRegs : (ownReg ? [ownReg] : [])
@@ -320,7 +345,7 @@ export function EventDetailPage() {
           }>
             {pool.isFull && event.status === 'open' ? 'Full' : event.status}
           </span>
-          {isHost && (
+          {isHost && !isCancelled && (
             <button
               type="button"
               onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
@@ -331,6 +356,156 @@ export function EventDetailPage() {
           )}
         </div>
       </div>
+
+      {isCancelled && (
+        <div data-testid="event-cancelled-notice" role="status" className="card space-y-1">
+          <span className="inline-flex items-center rounded-full bg-danger/15 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-danger">Cancelled</span>
+          <p className="text-sm font-bold text-fg">This event has been cancelled.</p>
+          <p className="text-xs text-muted">
+            {isOrganizer ? 'It was cancelled manually. You can restore it at any time.' : 'The organizer cancelled this event.'}
+          </p>
+        </div>
+      )}
+
+      {isOrganizer && (
+        <div data-testid="organizer-threshold-panel" className="card space-y-3">
+          <div>
+            <p className="overline">Organizer · Team threshold</p>
+            <dl className="mt-1">
+              <div className="flex items-baseline justify-between gap-3 py-1">
+                <dt className="text-xs font-semibold text-muted">Registered teams</dt>
+                <dd data-testid="registered-team-count" className="text-sm font-bold text-fg tabular-nums">
+                  {registeredTeamCount} (minimum {MIN_TEAM_THRESHOLD})
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 py-1">
+                <dt className="text-xs font-semibold text-muted">Entry-fee target</dt>
+                <dd data-testid="entry-fee-target" className="text-right text-sm font-bold text-fg tabular-nums">
+                  {formatNaira(ENTRY_FEE_TARGET_NGN)}
+                  <span className="block text-[11px] font-semibold text-muted">
+                    {formatNaira(ENTRY_FEE_PER_PLAYER_NGN)} × {TARGET_TEAM_COUNT} teams × {TARGET_PLAYERS_PER_TEAM} players
+                  </span>
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between gap-3 py-1">
+                <dt className="text-xs font-semibold text-muted">Collected entry fees</dt>
+                <dd className="text-sm font-bold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</dd>
+              </div>
+            </dl>
+          </div>
+
+          {!isCancelled && registeredTeamCount < MIN_TEAM_THRESHOLD && (
+            <p data-testid="min-team-warning" role="status" className="rounded-xl bg-brand-fill/10 px-3 py-2.5 text-xs font-bold text-brand">
+              {MIN_TEAM_WARNING}
+            </p>
+          )}
+
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              data-testid="edit-rules-button"
+              aria-expanded={rulesEditorOpen}
+              onClick={() => {
+                if (rulesEditorOpen) { setRulesEditorOpen(false); return }
+                setRulesDraft(competitionRulesToDraft(event.competition_rules))
+                setRulesErrors({})
+                setRulesSaveErr(null)
+                setRulesEditorOpen(true)
+              }}
+              className="btn-ghost inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+            >
+              {rulesEditorOpen ? 'Close rules editor' : 'Edit Rules'}
+            </button>
+            {isCancelled ? (
+              <button
+                type="button"
+                data-testid="restore-event-button"
+                onClick={() => { void updateEventLocal(event.id, { status: 'open' }) }}
+                className="btn-brand inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              >
+                Restore Event
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="cancel-event-button"
+                onClick={() => setCancelConfirmOpen(true)}
+                className="inline-flex min-h-11 items-center rounded-full bg-surface-2 px-4 text-xs font-bold text-danger"
+              >
+                Cancel Event
+              </button>
+            )}
+          </div>
+
+          {rulesEditorOpen && rulesDraft && (
+            <form
+              noValidate
+              data-testid="edit-rules-form"
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault()
+                const check = validateCompetitionRulesDraft(rulesDraft)
+                setRulesErrors(check.errors)
+                if (!check.ok || !check.rules) { setRulesSaveErr('Check the competition rules below.'); return }
+                try {
+                  await updateEventLocal(event.id, { competition_rules: check.rules })
+                  setRulesEditorOpen(false)
+                  setRulesSaveErr(null)
+                } catch (ex) {
+                  setRulesSaveErr(ex instanceof Error ? ex.message : 'Could not save the rules.')
+                }
+              }}
+            >
+              <CompetitionRulesFields
+                value={rulesDraft}
+                errors={rulesErrors}
+                onChange={(next) => { setRulesDraft(next); if (Object.keys(rulesErrors).length) setRulesErrors({}) }}
+              />
+              {rulesSaveErr && <p role="alert" className="text-xs font-semibold text-danger">{rulesSaveErr}</p>}
+              <button type="submit" className="btn-brand w-full text-xs font-bold">Save rules</button>
+            </form>
+          )}
+        </div>
+      )}
+
+      {isOrganizer && cancelConfirmOpen && !isCancelled && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setCancelConfirmOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cancel-event-title"
+            data-testid="cancel-event-modal"
+            className="card w-full max-w-md space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="cancel-event-title" className="section-title">Cancel this event?</h2>
+            <p className="text-sm text-fg">
+              This marks the event as cancelled. Nothing is deleted, and you can restore it later with Restore Event.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="cancel-event-dismiss"
+                onClick={() => setCancelConfirmOpen(false)}
+                className="btn-ghost inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              >
+                Keep event
+              </button>
+              <button
+                type="button"
+                data-testid="cancel-event-confirm"
+                onClick={async () => {
+                  await updateEventLocal(event.id, { status: 'cancelled' })
+                  setCancelConfirmOpen(false)
+                }}
+                className="btn-brand inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              >
+                Cancel Event
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Compact Event Hero */}
       <div className="card space-y-3">
@@ -591,7 +766,7 @@ export function EventDetailPage() {
             </div>
           )}
 
-          <CompetitionRulesBlock rules={event.competition_rules} />
+          <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={pool.collectedNgn} />
 
           {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
           {event.jersey_notes && (

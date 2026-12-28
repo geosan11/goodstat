@@ -331,6 +331,9 @@ export type OrganizerPayoutMethod = 'manual' | 'paystack'
 
 export type GenderDivision = 'all_female' | 'all_male' | 'mixed'
 
+/** Share of collected entry fees paid out as prizes. */
+export type PrizePercent = 50 | 70
+
 /** Structured competition rules set by the organizer at event creation (stored locally on the event). */
 export interface CompetitionRules {
   gender_division: GenderDivision
@@ -342,9 +345,15 @@ export interface CompetitionRules {
   min_female_players: number
   /** Whether the coach counts toward the roster cap. Default false. */
   coach_counts_toward_cap: boolean
+  /** Share of collected entry fees paid out as prizes: 50 (default) or 70. Missing on legacy events = 50. */
+  prize_percent?: PrizePercent
+  /** @deprecated Legacy fixed prizes from before the percentage model; no longer written or displayed. */
   male_prize_winner_ngn?: number | null
+  /** @deprecated Legacy fixed prizes from before the percentage model; no longer written or displayed. */
   male_prize_runner_up_ngn?: number | null
+  /** @deprecated Legacy fixed prizes from before the percentage model; no longer written or displayed. */
   female_prize_winner_ngn?: number | null
+  /** @deprecated Legacy fixed prizes from before the percentage model; no longer written or displayed. */
   female_prize_runner_up_ngn?: number | null
   /** Free-text rules, displayed verbatim. */
   custom_rules?: string | null

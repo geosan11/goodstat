@@ -1,5 +1,5 @@
 import type { CompetitionRules } from '../lib/types'
-import { divisionLabel, hasFemaleDivision, hasMaleDivision } from '../lib/competitionRules'
+import { computeLivePrizePool, divisionLabel, hasFemaleDivision, hasMaleDivision, type DivisionPrize } from '../lib/competitionRules'
 import { formatNaira } from '../lib/events'
 
 function Row({ label, value, testId }: { label: string; value: string; testId?: string }) {
@@ -11,24 +11,28 @@ function Row({ label, value, testId }: { label: string; value: string; testId?: 
   )
 }
 
-function PrizeRows({ title, winner, runnerUp, prefix }: { title: string; winner?: number | null; runnerUp?: number | null; prefix: string }) {
-  if (winner == null && runnerUp == null) return null
+function PrizeRows({ title, prize, prefix }: { title: string; prize: DivisionPrize; prefix: string }) {
   return (
     <div className="pt-2" data-testid={prefix + '-prizes'}>
       <p className="overline">{title}</p>
       <dl>
-        {winner != null && <Row label="Winner" value={formatNaira(winner)} />}
-        {runnerUp != null && <Row label="Runner-up" value={formatNaira(runnerUp)} />}
+        <Row label="Division share" value={formatNaira(prize.totalNgn)} testId={prefix + '-division-total'} />
+        <Row label="Winner (70% of division)" value={formatNaira(prize.winnerNgn)} testId={prefix + '-winner'} />
+        <Row label="Runner-up (30% of division)" value={formatNaira(prize.runnerUpNgn)} testId={prefix + '-runner-up'} />
       </dl>
     </div>
   )
 }
 
-/** Read-only competition rules on the Event Detail Overview tab. Renders nothing for legacy events. */
-export function CompetitionRulesBlock({ rules }: { rules?: CompetitionRules | null }) {
+/**
+ * Read-only competition rules on the Event Detail Overview tab. Renders nothing for legacy events.
+ * Prizes are computed live: prize_percent% of collected entry fees, split across configured divisions.
+ */
+export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0 }: { rules?: CompetitionRules | null; collectedEntryFeesNgn?: number }) {
   if (!rules || !rules.gender_division) return null
   const male = hasMaleDivision(rules.gender_division)
   const female = hasFemaleDivision(rules.gender_division)
+  const pool = computeLivePrizePool(rules, collectedEntryFeesNgn)
   const teams = (n: number) => n + (n === 1 ? ' team' : ' teams')
   return (
     <section data-testid="competition-rules-block" aria-labelledby="event-rules-heading" className="card space-y-2">
@@ -49,8 +53,22 @@ export function CompetitionRulesBlock({ rules }: { rules?: CompetitionRules | nu
           testId="rules-coach"
         />
       </dl>
-      {male && <PrizeRows title="Male prize pool" winner={rules.male_prize_winner_ngn} runnerUp={rules.male_prize_runner_up_ngn} prefix="male" />}
-      {female && <PrizeRows title="Female prize pool" winner={rules.female_prize_winner_ngn} runnerUp={rules.female_prize_runner_up_ngn} prefix="female" />}
+      <div className="pt-2" data-testid="live-prize-pool">
+        <p className="overline">Prize pool</p>
+        <dl>
+          <Row
+            label={pool.prizePercent + '% of collected entry fees'}
+            value={formatNaira(pool.totalPrizePoolNgn)}
+            testId="prize-pool-total"
+          />
+          <Row label="Collected entry fees" value={formatNaira(pool.collectedEntryFeesNgn)} testId="prize-pool-collected" />
+        </dl>
+        <p className="text-[11px] text-muted" data-testid="prize-pool-derived-note">
+          Winner and runner-up amounts are derived from the {pool.prizePercent}% prize share and update as entry fees are collected.
+        </p>
+      </div>
+      {male && pool.male && <PrizeRows title="Male division prizes" prize={pool.male} prefix="male" />}
+      {female && pool.female && <PrizeRows title="Female division prizes" prize={pool.female} prefix="female" />}
       {rules.custom_rules && rules.custom_rules.trim() && (
         <div className="pt-2">
           <p className="overline">Other rules</p>

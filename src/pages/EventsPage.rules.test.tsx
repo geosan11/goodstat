@@ -56,8 +56,7 @@ describe('event creation competition rules', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     expect(screen.getByLabelText('Male teams')).toBeInTheDocument()
     expect(screen.getByLabelText('Female teams')).toBeInTheDocument()
-    expect(screen.getByText('Male prize pool')).toBeInTheDocument()
-    expect(screen.getByText('Female prize pool')).toBeInTheDocument()
+    expect(screen.getByTestId('prize-percent-selector')).toBeInTheDocument()
 
     await userEvent.type(screen.getByLabelText('Male teams'), '0')
     await userEvent.type(screen.getByLabelText('Female teams'), '6')
@@ -72,7 +71,7 @@ describe('event creation competition rules', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'All Male' }))
     expect(screen.queryByLabelText('Female teams')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Minimum female players per team')).not.toBeInTheDocument()
-    expect(screen.queryByText('Female prize pool')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Female teams')).not.toBeInTheDocument()
   })
 
   it('saves valid mixed rules on the created event', async () => {
@@ -82,14 +81,14 @@ describe('event creation competition rules', () => {
     await userEvent.type(screen.getByLabelText('Female teams'), '6')
     await userEvent.type(screen.getByLabelText('Required players per team'), '8')
     await userEvent.type(screen.getByLabelText('Minimum female players per team'), '2')
-    await userEvent.type(document.getElementById('male-prize-winner')!, '500000')
+    await userEvent.click(screen.getByTestId('prize-percent-70'))
     await userEvent.type(screen.getByLabelText('Custom rules (optional)'), 'No zone defence.\nBring water.')
     await submit()
     await waitFor(async () => expect(await db.events.count()).toBe(1))
     const ev = (await db.events.toArray())[0]
     expect(ev.competition_rules).toMatchObject({
       gender_division: 'mixed', male_team_count: 10, female_team_count: 6, roster_size: 8, min_female_players: 2,
-      coach_counts_toward_cap: false, male_prize_winner_ngn: 500000, custom_rules: 'No zone defence.\nBring water.',
+      coach_counts_toward_cap: false, prize_percent: 70, custom_rules: 'No zone defence.\nBring water.',
     })
     // The overview shows the saved rules.
     expect(await screen.findByTestId('competition-rules-block')).toBeInTheDocument()

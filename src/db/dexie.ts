@@ -1331,7 +1331,7 @@ export async function createEventLocal(input: {
 
 export async function updateEventLocal(
   eventId: string,
-  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url'>>,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules'>>,
 ): Promise<LocalEvent | null> {
   let updated: LocalEvent | null = null
   const ts = nowIso()
@@ -1349,6 +1349,7 @@ export async function updateEventLocal(
       ...(patch.bank_account_info !== undefined ? { bank_account_info: patch.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
       ...(patch.status !== undefined ? { status: patch.status as EventStatus } : {}),
       ...(patch.banner_url !== undefined ? { banner_url: patch.banner_url || null } : {}),
+      ...(patch.competition_rules !== undefined ? { competition_rules: patch.competition_rules } : {}),
       updated_at: ts,
       _dirty: 1,
     }

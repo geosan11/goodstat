@@ -1,5 +1,5 @@
 import {
-  CUSTOM_RULES_MAX, GENDER_DIVISIONS, hasFemaleDivision, hasMaleDivision,
+  CUSTOM_RULES_MAX, GENDER_DIVISIONS, PRIZE_PERCENT_OPTIONS, hasFemaleDivision, hasMaleDivision, resolvePrizePercent,
   type CompetitionRulesDraft, type CompetitionRulesErrors,
 } from '../lib/competitionRules'
 
@@ -134,28 +134,33 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
         </button>
       </div>
 
-      {male && (
-        <div>
-          <p className="text-xs font-semibold text-muted">Male prize pool</p>
-          <div className="grid grid-cols-2 gap-3">
-            <NumberField id="male-prize-winner" label="Winner (₦)" prefix="₦" placeholder="Optional"
-              value={value.male_prize_winner_ngn} error={errors.male_prize_winner_ngn} onChange={(v) => set('male_prize_winner_ngn', v)} />
-            <NumberField id="male-prize-runner-up" label="Runner-up (₦)" prefix="₦" placeholder="Optional"
-              value={value.male_prize_runner_up_ngn} error={errors.male_prize_runner_up_ngn} onChange={(v) => set('male_prize_runner_up_ngn', v)} />
-          </div>
+      <div>
+        <span id="prize-percent-label" className="block text-xs font-semibold text-muted">Prize pool share</span>
+        <div role="radiogroup" aria-labelledby="prize-percent-label" data-testid="prize-percent-selector" className="mt-1.5 grid grid-cols-2 gap-1.5">
+          {PRIZE_PERCENT_OPTIONS.map((pct) => {
+            const active = resolvePrizePercent(value.prize_percent) === pct
+            return (
+              <button
+                key={pct}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                data-testid={'prize-percent-' + pct}
+                onClick={() => set('prize_percent', pct)}
+                className={
+                  'min-h-[32px] rounded-xl px-2 text-xs font-extrabold transition-colors ' +
+                  (active ? 'bg-brand-fill text-white' : 'bg-surface text-fg')
+                }
+              >
+                {pct}%
+              </button>
+            )
+          })}
         </div>
-      )}
-      {female && (
-        <div>
-          <p className="text-xs font-semibold text-muted">Female prize pool</p>
-          <div className="grid grid-cols-2 gap-3">
-            <NumberField id="female-prize-winner" label="Winner (₦)" prefix="₦" placeholder="Optional"
-              value={value.female_prize_winner_ngn} error={errors.female_prize_winner_ngn} onChange={(v) => set('female_prize_winner_ngn', v)} />
-            <NumberField id="female-prize-runner-up" label="Runner-up (₦)" prefix="₦" placeholder="Optional"
-              value={value.female_prize_runner_up_ngn} error={errors.female_prize_runner_up_ngn} onChange={(v) => set('female_prize_runner_up_ngn', v)} />
-          </div>
-        </div>
-      )}
+        <p className="mt-1 text-xs text-muted">
+          {resolvePrizePercent(value.prize_percent)}% of total collected entry fees, split across the divisions above. Each division pays 70% to the winner and 30% to the runner-up.
+        </p>
+      </div>
 
       <label htmlFor="custom-rules" className="block text-xs font-semibold text-muted">
         Custom rules (optional)

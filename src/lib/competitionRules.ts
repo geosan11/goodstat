@@ -1,4 +1,4 @@
-import type { CompetitionRules, GenderDivision } from './types'
+import type { CompetitionRules, GenderDivision, PrizePercent } from './types'
 
 export const GENDER_DIVISIONS: { value: GenderDivision; label: string }[] = [
   { value: 'all_female', label: 'All Female' },
@@ -7,6 +7,26 @@ export const GENDER_DIVISIONS: { value: GenderDivision; label: string }[] = [
 ]
 
 export const CUSTOM_RULES_MAX = 2000
+
+/** Default share of collected entry fees paid out as prizes. */
+export const PRIZE_PERCENT = 50 as const
+export const PRIZE_PERCENT_OPTIONS = [50, 70] as const
+
+/** Within each division the derived prize pool splits 70% winner / 30% runner-up. */
+export const DIVISION_WINNER_SHARE = 0.7
+
+/** Minimum-team threshold (manual review only — never auto-cancels or auto-changes rules). */
+export const ENTRY_FEE_PER_PLAYER_NGN = 3_000
+export const TARGET_TEAM_COUNT = 16
+export const TARGET_PLAYERS_PER_TEAM = 10
+export const ENTRY_FEE_TARGET_NGN = ENTRY_FEE_PER_PLAYER_NGN * TARGET_TEAM_COUNT * TARGET_PLAYERS_PER_TEAM
+export const MIN_TEAM_THRESHOLD = 8
+export const MIN_TEAM_WARNING = 'Below 8-team minimum — review rules or cancel manually.'
+
+/** Legacy events saved before the percentage model (or with a bad value) fall back to PRIZE_PERCENT. */
+export function resolvePrizePercent(value: unknown): PrizePercent {
+  return value === 70 ? 70 : PRIZE_PERCENT
+}
 
 export function divisionLabel(d: GenderDivision): string {
   return GENDER_DIVISIONS.find((g) => g.value === d)?.label ?? d
@@ -23,10 +43,8 @@ export interface CompetitionRulesDraft {
   roster_size: string
   min_female_players: string
   coach_counts_toward_cap: boolean
-  male_prize_winner_ngn: string
-  male_prize_runner_up_ngn: string
-  female_prize_winner_ngn: string
-  female_prize_runner_up_ngn: string
+  /** 50 or 70 (% of collected entry fees). */
+  prize_percent: PrizePercent
   custom_rules: string
 }
 
@@ -37,10 +55,7 @@ export const EMPTY_COMPETITION_RULES_DRAFT: CompetitionRulesDraft = {
   roster_size: '',
   min_female_players: '',
   coach_counts_toward_cap: false,
-  male_prize_winner_ngn: '',
-  male_prize_runner_up_ngn: '',
-  female_prize_winner_ngn: '',
-  female_prize_runner_up_ngn: '',
+  prize_percent: PRIZE_PERCENT,
   custom_rules: '',
 }
 
@@ -68,7 +83,7 @@ export interface CompetitionRulesValidation {
  * - roster_size must be a positive integer; min_female_players a non-negative integer,
  *   and roster_size >= min_female_players. All-male events always use 0 minimum female players;
  *   all-female events default a blank minimum to the roster size.
- * - Prize amounts, when given, must be non-negative numbers.
+ * - prize_percent is 50 or 70; anything else (including legacy events without it) becomes 50.
  */
 export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): CompetitionRulesValidation {
   const errors: CompetitionRulesErrors = {}
@@ -106,17 +121,6 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
     }
   }
 
-  const prize = (raw: string, field: CompetitionRulesField, label: string): number | null => {
-    const n = parseNumber(raw)
-    if (n === null) return null
-    if (Number.isNaN(n) || n < 0) { errors[field] = label + ' must be ₦0 or more.'; return null }
-    return Math.round(n)
-  }
-  const maleWin = male ? prize(draft.male_prize_winner_ngn, 'male_prize_winner_ngn', 'Male winner prize') : null
-  const maleRun = male ? prize(draft.male_prize_runner_up_ngn, 'male_prize_runner_up_ngn', 'Male runner-up prize') : null
-  const femaleWin = female ? prize(draft.female_prize_winner_ngn, 'female_prize_winner_ngn', 'Female winner prize') : null
-  const femaleRun = female ? prize(draft.female_prize_runner_up_ngn, 'female_prize_runner_up_ngn', 'Female runner-up prize') : null
-
   if (Object.keys(errors).length > 0 || !division) return { ok: false, errors, rules: null }
 
   const custom = draft.custom_rules.replace(/\r\n/g, '\n').slice(0, CUSTOM_RULES_MAX)
@@ -127,10 +131,7 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
     roster_size: roster as number,
     min_female_players: minFemale,
     coach_counts_toward_cap: Boolean(draft.coach_counts_toward_cap),
-    male_prize_winner_ngn: maleWin,
-    male_prize_runner_up_ngn: maleRun,
-    female_prize_winner_ngn: femaleWin,
-    female_prize_runner_up_ngn: femaleRun,
+    prize_percent: resolvePrizePercent(draft.prize_percent),
     custom_rules: custom.trim() ? custom : null,
   }
   return { ok: true, errors: {}, rules }
@@ -146,10 +147,73 @@ export function validateCompetitionRules(rules: Partial<CompetitionRules> | null
     roster_size: s(rules?.roster_size),
     min_female_players: s(rules?.min_female_players),
     coach_counts_toward_cap: rules?.coach_counts_toward_cap ?? false,
-    male_prize_winner_ngn: s(rules?.male_prize_winner_ngn),
-    male_prize_runner_up_ngn: s(rules?.male_prize_runner_up_ngn),
-    female_prize_winner_ngn: s(rules?.female_prize_winner_ngn),
-    female_prize_runner_up_ngn: s(rules?.female_prize_runner_up_ngn),
+    prize_percent: resolvePrizePercent(rules?.prize_percent),
     custom_rules: rules?.custom_rules ?? '',
   })
+}
+
+/** Prefill the rules form from saved rules (or defaults when the event has none yet). */
+export function competitionRulesToDraft(rules: CompetitionRules | null | undefined): CompetitionRulesDraft {
+  if (!rules) return { ...EMPTY_COMPETITION_RULES_DRAFT }
+  const s = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v))
+  return {
+    gender_division: rules.gender_division ?? '',
+    male_team_count: s(rules.male_team_count),
+    female_team_count: s(rules.female_team_count),
+    roster_size: s(rules.roster_size),
+    min_female_players: s(rules.min_female_players),
+    coach_counts_toward_cap: Boolean(rules.coach_counts_toward_cap),
+    prize_percent: resolvePrizePercent(rules.prize_percent),
+    custom_rules: rules.custom_rules ?? '',
+  }
+}
+
+export interface DivisionPrize {
+  /** This division's share of the total prize pool. */
+  totalNgn: number
+  winnerNgn: number
+  runnerUpNgn: number
+}
+
+export interface LivePrizePool {
+  prizePercent: PrizePercent
+  collectedEntryFeesNgn: number
+  totalPrizePoolNgn: number
+  male: DivisionPrize | null
+  female: DivisionPrize | null
+}
+
+function divisionPrize(totalNgn: number): DivisionPrize {
+  const winnerNgn = Math.round(totalNgn * DIVISION_WINNER_SHARE)
+  return { totalNgn, winnerNgn, runnerUpNgn: totalNgn - winnerNgn }
+}
+
+/**
+ * Live prize pool = collected entry fees × prize_percent, split across the configured divisions.
+ * mixed: proportional to male vs female team counts (50/50 when equal, or when either count is missing).
+ * Rounding never drifts: male + female === total, and winner + runner-up === division total.
+ */
+export function computeLivePrizePool(
+  rules: Pick<CompetitionRules, 'gender_division' | 'male_team_count' | 'female_team_count' | 'prize_percent'>,
+  collectedEntryFeesNgn: number,
+): LivePrizePool {
+  const prizePercent = resolvePrizePercent(rules.prize_percent)
+  const collected = Number.isFinite(collectedEntryFeesNgn) ? Math.max(0, Math.round(collectedEntryFeesNgn)) : 0
+  const totalPrizePoolNgn = Math.round(collected * (prizePercent / 100))
+  const d = rules.gender_division
+  let male: DivisionPrize | null = null
+  let female: DivisionPrize | null = null
+  if (d === 'all_male') {
+    male = divisionPrize(totalPrizePoolNgn)
+  } else if (d === 'all_female') {
+    female = divisionPrize(totalPrizePoolNgn)
+  } else if (d === 'mixed') {
+    const m = rules.male_team_count
+    const f = rules.female_team_count
+    const valid = typeof m === 'number' && typeof f === 'number' && m > 0 && f > 0
+    const maleTotal = valid ? Math.round((totalPrizePoolNgn * m) / (m + f)) : Math.round(totalPrizePoolNgn / 2)
+    male = divisionPrize(maleTotal)
+    female = divisionPrize(totalPrizePoolNgn - maleTotal)
+  }
+  return { prizePercent, collectedEntryFeesNgn: collected, totalPrizePoolNgn, male, female }
 }

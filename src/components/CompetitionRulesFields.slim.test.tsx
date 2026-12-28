@@ -19,19 +19,28 @@ describe('CompetitionRulesFields slimmer controls and prize placeholders', () =>
     }
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     expect(screen.getByLabelText('Male teams')).toHaveClass('min-h-[36px]')
-    expect(document.getElementById('male-prize-winner')).toHaveClass('min-h-[36px]')
+    expect(screen.getByLabelText('Female teams')).toHaveClass('min-h-[36px]')
   })
 
-  it('does not show an "Optional" placeholder on ₦ prize inputs and pads past the prefix', async () => {
+  it('replaces the fixed naira prize inputs with a 32px 50%/70% prize share selector defaulting to 50%', async () => {
     render(<Harness />)
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     for (const id of ['male-prize-winner', 'male-prize-runner-up', 'female-prize-winner', 'female-prize-runner-up']) {
-      const input = document.getElementById(id)!
-      expect(input).not.toHaveAttribute('placeholder')
-      expect(input).toHaveClass('pl-9')
-      expect(input).not.toHaveClass('pl-7')
+      expect(document.getElementById(id)).toBeNull()
     }
-    expect(screen.queryByPlaceholderText('Optional')).not.toBeInTheDocument()
+    expect(screen.queryByText('Male prize pool')).not.toBeInTheDocument()
+    expect(screen.queryByText('Female prize pool')).not.toBeInTheDocument()
+    const fifty = screen.getByTestId('prize-percent-50')
+    const seventy = screen.getByTestId('prize-percent-70')
+    expect(fifty).toHaveClass('min-h-[32px]')
+    expect(seventy).toHaveClass('min-h-[32px]')
+    expect(fifty).toHaveAttribute('aria-checked', 'true')
+    expect(fifty).toHaveClass('bg-brand-fill')
+    await userEvent.click(seventy)
+    expect(seventy).toHaveAttribute('aria-checked', 'true')
+    expect(fifty).toHaveAttribute('aria-checked', 'false')
+    await userEvent.click(fifty)
+    expect(fifty).toHaveAttribute('aria-checked', 'true')
   })
 
   it('keeps example placeholders on fields without a prefix', async () => {
