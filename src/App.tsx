@@ -18,6 +18,7 @@ import { EventsPage } from './pages/EventsPage'
 import { EventDetailPage } from './pages/EventDetailPage'
 import { EventScannerPage } from './pages/EventScannerPage'
 import { ClaimStatsPage } from './pages/ClaimStatsPage'
+import { OnboardingPage } from './pages/OnboardingPage'
 import { installSyncTriggers, syncNow } from './lib/sync'
 import { installGlobalErrorHandlers } from './lib/errorTracker'
 
@@ -54,6 +55,7 @@ export default function App() {
                 <Route path="events/:eventId" element={<EventDetailPage />} />
                 <Route path="events/:eventId/scan" element={<EventScannerPage />} />
                 <Route path="profile" element={<ProfilePage />} />
+                <Route path="onboarding" element={<OnboardingPage />} />
                 <Route path="claim/:token" element={<ClaimStatsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>

@@ -17,6 +17,9 @@ import type { Side } from '../lib/types'
 import { CustomSelect } from '../components/CustomSelect'
 import { CourtPickerField, customCourtChoice, type CourtChoice } from '../components/CourtPickerSheet'
 import { findLagosCourtByName } from '../data/lagosCourts'
+import { CompetitionBanner } from '../components/CompetitionBanner'
+import { CompetitionPopup } from '../components/CompetitionPopup'
+import { clearFreshSignIn, needsOnboarding, peekFreshSignIn } from '../lib/onboarding'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -46,6 +49,19 @@ export function HomePage() {
   }, [location.hash, location.state, location.pathname, navigate, onboarded])
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
+
+  useEffect(() => {
+    if (!user || !peekFreshSignIn()) return
+    let alive = true
+    void (async () => {
+      const id = await getLocalUserId(user.id)
+      const row = await db.profiles.get(id)
+      if (!alive) return
+      clearFreshSignIn()
+      if (needsOnboarding(row)) navigate('/onboarding', { replace: true })
+    })()
+    return () => { alive = false }
+  }, [user, navigate])
 
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
   const games = useLiveQuery(() => db.games.orderBy('played_at').reverse().toArray(), [], [])
@@ -153,6 +169,9 @@ export function HomePage() {
           <StandingsShortcut />
         </div>
       </div>
+
+      <CompetitionBanner />
+      <CompetitionPopup />
 
       <OnboardingFlow onComplete={() => setOnboarded(true)} />
 

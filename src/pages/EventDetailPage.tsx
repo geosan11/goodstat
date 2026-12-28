@@ -17,6 +17,7 @@ import {
   updateRegistrationPaymentLocal,
 } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
+import { registrationPrefillFromProfile } from '../lib/onboarding'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { EventBracketTab } from '../components/EventBracketTab'
@@ -124,7 +125,13 @@ export function EventDetailPage() {
   const [editingBudgetId, setEditingBudgetId] = useState<string | null>(null)
   const [editingBudgetVal, setEditingBudgetVal] = useState('')
 
-  const suggestedPlayerName = profile?.display_name?.trim() || (profile?.handle ? '@' + profile.handle : '') || user?.email?.split('@')[0] || ''
+  const prefill = registrationPrefillFromProfile(profile)
+  const suggestedPlayerName = prefill.playerName || user?.email?.split('@')[0] || ''
+  const [positionTouched, setPositionTouched] = useState(false)
+  useEffect(() => {
+    if (positionTouched || !prefill.preferredPosition) return
+    setPosition(prefill.preferredPosition)
+  }, [positionTouched, prefill.preferredPosition])
   const effectivePlayerName = playerNameTouched ? playerName : (playerName || suggestedPlayerName)
 
   const identity = useMemo(() => ({
@@ -474,6 +481,11 @@ export function EventDetailPage() {
                 <p className="mt-0.5 text-xs text-muted">
                   Get your official registration number instantly and lock your jersey size.
                 </p>
+                {(prefill.homeCourt || prefill.jerseyNumber != null) && (
+                  <p className="mt-1 text-xs font-semibold text-muted" data-testid="registration-prefill-hint">
+                    {[prefill.homeCourt, prefill.jerseyNumber != null ? 'Jersey #' + prefill.jerseyNumber : null].filter(Boolean).join(' · ')}
+                  </p>
+                )}
               </div>
 
               <label className="block text-xs font-semibold text-muted">
@@ -525,7 +537,7 @@ export function EventDetailPage() {
                     <button
                       key={p.value}
                       type="button"
-                      onClick={() => setPosition(p.value)}
+                      onClick={() => { setPositionTouched(true); setPosition(p.value) }}
                       className={
                         'min-h-10 rounded-xl px-1 text-[11px] font-bold transition-colors ' +
                         (position === p.value

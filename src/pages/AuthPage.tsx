@@ -6,6 +6,8 @@ import { GoogleSignInButton, OrDivider } from '../components/GoogleSignInButton'
 import { takeOAuthCallbackMessage } from '../lib/oauth'
 import { AuthLoadingScreen } from '../components/RequireAuth'
 import { rememberReturnPath, takeReturnPath } from '../lib/authReturn'
+import { db, getLocalUserId } from '../db/dexie'
+import { clearFreshSignIn, markFreshSignIn, needsOnboarding, peekFreshSignIn } from '../lib/onboarding'
 
 type Mode = 'signin' | 'signup' | 'magic'
 
@@ -23,10 +25,12 @@ export function AuthPage() {
   // An OAuth error returned in the URL, or one found by the app shell on another route.
   const [msg, setMsg] = useState<string | null>(() => takeOAuthCallbackMessage())
   const [busy, setBusy] = useState(false)
+  const [postAuthTo, setPostAuthTo] = useState<string | null>(null)
 
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
+    markFreshSignIn()
     setBusy(true); setMsg(null)
     let err: string | null
     if (mode === 'magic') {
@@ -42,13 +46,36 @@ export function AuthPage() {
     setBusy(false)
   }
 
+  useEffect(() => {
+    if (auth.loading || !auth.user) return
+    let alive = true
+    const dest = takeReturnPath(stateFrom)
+    const destPath = dest.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+    if (!peekFreshSignIn() || destPath !== '/') {
+      clearFreshSignIn()
+      setPostAuthTo(dest)
+      return
+    }
+    void (async () => {
+      const uid = await getLocalUserId(auth.user?.id ?? null)
+      const profile = await db.profiles.get(uid)
+      if (!alive) return
+      clearFreshSignIn()
+      setPostAuthTo(needsOnboarding(profile) ? '/onboarding' : dest)
+    })()
+    return () => { alive = false }
+  }, [auth.loading, auth.user, stateFrom])
+
   if (auth.loading) return <AuthLoadingScreen />
-  if (auth.user) return <Navigate to={takeReturnPath(stateFrom)} replace />
+  if (auth.user) {
+    if (!postAuthTo) return <AuthLoadingScreen />
+    return <Navigate to={postAuthTo} replace />
+  }
 
   return (
     <section className="space-y-5">
       <BrandLockup variant="stacked" className="mx-auto h-32 w-auto" />
-      <h1 className="page-title">Your pickup stats</h1>
+      <h1 className="page-title text-center text-[2.5rem] font-black leading-none tracking-tight">Know your stats.</h1>
       {!auth.configured ? (
         <div className="card space-y-3">
           <button type="button" disabled
@@ -60,7 +87,7 @@ export function AuthPage() {
         </div>
       ) : (
         <div className="card space-y-3">
-          <GoogleSignInButton onError={setMsg} disabled={busy} />
+          <div onClickCapture={() => markFreshSignIn()}><GoogleSignInButton onError={setMsg} disabled={busy} /></div>
           <OrDivider />
         <form onSubmit={onSubmit} className="space-y-3">
           <div className="grid grid-cols-3 gap-1 rounded-lg bg-surface p-1 text-sm font-bold">
@@ -81,7 +108,7 @@ export function AuthPage() {
                 value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
           )}
-          <button className="btn w-full" disabled={busy} type="submit">
+          <button className="btn-brand min-h-12 w-full" disabled={busy} type="submit">
             {busy ? 'Please wait…' : mode === 'magic' ? 'Send magic link' : mode === 'signup' ? 'Create account' : 'Sign in'}
           </button>
         </form>

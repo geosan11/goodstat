@@ -43,7 +43,9 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
     setErr(null)
     const uid = await getLocalUserId(user?.id ?? null)
     const ts = nowIso()
+    const existing = await db.profiles.get(uid)
     await saveProfileLocal({
+      ...(existing ?? {}),
       id: uid,
       handle: handle ? normalizeHandle(handle) : null,
       display_name: displayName.trim() || null,

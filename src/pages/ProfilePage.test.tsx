@@ -67,7 +67,7 @@ describe('ProfilePage', () => {
       </AuthProvider>,
     )
 
-    await screen.findByText('Sanni George')
+    await screen.findAllByText('Sanni George')
     const card = screen.getByTestId('profile-identity-card')
     expect(within(card).getByTestId('profile-playstyle-tag')).toHaveTextContent('Sniper')
     expect(within(card).getByTestId('profile-player-stats-link')).toHaveAttribute('href', '/players')

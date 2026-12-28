@@ -24,6 +24,11 @@ const BASE_BACKOFF_MS = 2_000
 const MAX_BACKOFF_MS = 300_000
 
 /** Push order respects foreign keys. */
+/** Onboarding fields kept on the local Dexie profile; not columns on public.profiles. */
+export const LOCAL_ONLY_PROFILE_KEYS = [
+  'role', 'weight_kg', 'state', 'city', 'home_court', 'skill_level', 'goals', 'notifications_enabled', 'onboarding_completed_at',
+] as const
+
 export const PUSH_ORDER: SyncTable[] = ['profiles', 'teams', 'games', 'team_invites', 'game_players', 'game_events', 'team_members', 'feedback', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims', 'bracket_matches', 'tickets', 'scan_logs', 'event_staff']
 export const PULL_ORDER: SyncTable[] = ['profiles', 'teams', 'team_members', 'team_invites', 'games', 'game_players', 'game_events', 'feed_posts', 'marketplace_listings', 'competition_checkins', 'user_follows', 'competition_alerts', 'events', 'event_registrations', 'event_organizers', 'event_checklist_items', 'stat_claims', 'bracket_matches', 'tickets', 'scan_logs', 'event_staff']
 
@@ -458,6 +463,15 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
           const merged = mergeTicketRedemptionAuthority(localTicket, remoteTicket)
           const keepDirty = Boolean(localTicket && localTicket._dirty)
           await tbl.put({ ...merged, _dirty: keepDirty ? 1 : 0 } as never)
+          continue
+        }
+        if (table === 'profiles' && local) {
+          const prev = local as Record<string, unknown>
+          const incoming = { ...r }
+          for (const key of LOCAL_ONLY_PROFILE_KEYS) {
+            if (incoming[key] === undefined && prev[key] !== undefined) incoming[key] = prev[key]
+          }
+          await tbl.put(incoming as never)
           continue
         }
         await tbl.put(r as never)

@@ -16,6 +16,8 @@ import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
 import { BackButton } from '../components/BackButton'
 import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
+import { PlayerShareCard } from '../components/PlayerShareCard'
+import { computeCourtPlayerStandings, filterGamesByState } from '../lib/standings'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
 export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
@@ -94,6 +96,7 @@ export function ProfilePage() {
     if (!isValidHeightCm(heightCm)) { setMsg('Height must be between 100 and 260 cm.'); return }
     const ts = nowIso()
     await saveProfileLocal({
+      ...(profile ?? {}),
       id: uid,
       handle: handle ? normalizeHandle(handle) : null,
       display_name: displayName.trim() || null,
@@ -165,6 +168,32 @@ export function ProfilePage() {
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams, user])
   const c = careerStats?.career
+  const shareRanks = useMemo(() => {
+    if (!uid) return { courtRank: null as number | null, stateRank: null as number | null }
+    const key = 'u:' + uid
+    const court = profile?.home_court?.trim()
+    const courtRows = computeCourtPlayerStandings(
+      games,
+      gamePlayers,
+      gameEvents,
+      court || null,
+      { profiles: profile ? [profile] : [] },
+    )
+    const courtIdx = courtRows.findIndex((row) => row.key === key || row.userId === uid)
+    const stateGames = filterGamesByState(games, profile?.state || null)
+    const stateRows = computeCourtPlayerStandings(
+      stateGames,
+      gamePlayers,
+      gameEvents,
+      null,
+      { profiles: profile ? [profile] : [] },
+    )
+    const stateIdx = stateRows.findIndex((row) => row.key === key || row.userId === uid)
+    return {
+      courtRank: courtIdx >= 0 ? courtIdx + 1 : null,
+      stateRank: stateIdx >= 0 ? stateIdx + 1 : null,
+    }
+  }, [uid, profile, games, gamePlayers, gameEvents])
 
   return (
     <section className="space-y-3.5">
@@ -242,6 +271,48 @@ export function ProfilePage() {
       </div>
 
       {isEmpty && <p className="text-xs text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
+
+      <PlayerShareCard
+        name={displayName || (handle ? '@' + handle : 'You')}
+        username={handle || profile?.handle}
+        jerseyNumber={jersey === '' ? profile?.jersey_number ?? null : Number(jersey)}
+        position={position || profile?.position}
+        role={profile?.role}
+        heightCm={heightCm ?? profile?.height_cm}
+        weightKg={profile?.weight_kg}
+        homeCourt={profile?.home_court}
+        state={profile?.state}
+        photoUrl={avatar ?? profile?.avatar_url}
+        courtRank={shareRanks.courtRank}
+        stateRank={shareRanks.stateRank}
+        ppg={c?.gamesPlayed ? c.averages.pts : null}
+        rpg={c?.gamesPlayed ? c.averages.reb : null}
+        apg={c?.gamesPlayed ? c.averages.ast : null}
+        onPhoto={async (dataUrl) => {
+          setAvatar(dataUrl)
+          if (!uid) return
+          const ts = nowIso()
+          await saveProfileLocal({
+            ...(profile ?? {}),
+            id: uid,
+            handle: profile?.handle ?? (handle ? handle : null),
+            display_name: profile?.display_name ?? (displayName.trim() || null),
+            position: profile?.position ?? (position || null),
+            jersey_number: profile?.jersey_number ?? null,
+            height_cm: profile?.height_cm ?? heightCm,
+            bio: profile?.bio ?? null,
+            avatar_url: dataUrl,
+            plan_tier: profile?.plan_tier ?? 'free',
+            subscription_status: profile?.subscription_status ?? 'free',
+            paystack_customer_code: profile?.paystack_customer_code ?? null,
+            paystack_subscription_code: profile?.paystack_subscription_code ?? null,
+            subscription_updated_at: profile?.subscription_updated_at ?? null,
+            created_at: profile?.created_at ?? ts,
+            updated_at: ts,
+          })
+        }}
+      />
+      <Link to="/onboarding" className="link-quiet inline-flex min-h-11 items-center text-sm">Update onboarding</Link>
 
       <form onSubmit={(e) => void save(e)} className="card space-y-3">
         <AvatarPicker value={avatar} onChange={edit(setAvatar)} />

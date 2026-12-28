@@ -240,8 +240,19 @@ export async function saveProfileLocal(profile: LocalProfile) {
     organizer_status: _os,
     organizer_expires_at: _oea,
     organizer_event_credits: _oec,
+    role: _role,
+    weight_kg: _weight,
+    state: _state,
+    city: _city,
+    home_court: _homeCourt,
+    skill_level: _skill,
+    goals: _goals,
+    notifications_enabled: _notif,
+    onboarding_completed_at: _onboardedAt,
     ...editable
   } = row
+  void _role; void _weight; void _state; void _city; void _homeCourt
+  void _skill; void _goals; void _notif; void _onboardedAt
   void _d; void _pt; void _ss; void _pcc; void _psc; void _sua
   void _pc; void _pea; void _os; void _oea; void _oec
   await db.transaction('rw', db.profiles, db.sync_queue, async () => {

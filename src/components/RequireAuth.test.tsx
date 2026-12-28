@@ -92,7 +92,7 @@ describe('App auth gate (signed out)', () => {
     for (const path of ['/', '/events', '/standings', '/profile']) {
       window.history.pushState({}, '', path)
       const { unmount } = render(<App />)
-      expect(await screen.findByRole('heading', { name: 'Your pickup stats' })).toBeInTheDocument()
+      expect(await screen.findByRole('heading', { name: 'Know your stats.' })).toBeInTheDocument()
       await waitFor(() => expect(window.location.pathname).toBe('/auth'))
       for (const label of [/guest/i, /skip/i, /without account/i, /try the app/i, /local profile/i]) {
         expect(screen.queryByRole('button', { name: label })).not.toBeInTheDocument()

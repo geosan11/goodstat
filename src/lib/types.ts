@@ -59,6 +59,16 @@ export interface Profile {
   organizer_status?: OrganizerStatus | null
   organizer_expires_at?: string | null
   organizer_event_credits?: number | null
+  /** Optional onboarding fields. Stored locally in Dexie; stripped from cloud profile upserts. */
+  role?: 'player' | 'spectator' | 'coach' | null
+  weight_kg?: number | null
+  state?: string | null
+  city?: string | null
+  home_court?: string | null
+  skill_level?: 'casual' | 'regular' | 'competitive' | 'pro-am' | null
+  goals?: string[] | null
+  notifications_enabled?: boolean | null
+  onboarding_completed_at?: string | null
   created_at: string
   updated_at: string
 }
