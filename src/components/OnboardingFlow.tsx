@@ -1,5 +1,6 @@
-import { useState, type FormEvent } from 'react'
-import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
+import { useEffect, useState, type FormEvent } from 'react'
+import { useLiveQuery } from 'dexie-react-hooks'
+import { db, getLocalUserId, getMeta, nowIso, saveProfileLocal } from '../db/dexie'
 import { syncNow } from '../lib/sync'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
@@ -26,6 +27,33 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
   const [avatar, setAvatar] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [syncNote, setSyncNote] = useState<string | null>(null)
+  // True once this visit has saved the quick profile, so the profile written in
+  // step 2 cannot hide step 3.
+  const [savedInFlow, setSavedInFlow] = useState(false)
+  // Wrapped so a missing profile (undefined) is distinct from "still loading".
+  const profileLookup = useLiveQuery(async () => {
+    // Read-only: liveQuery cannot run a readwrite transaction, and getLocalUserId may create an id.
+    const id = user?.id ?? await getMeta('local_user_id')
+    const row = id ? await db.profiles.get(id) : undefined
+    return { row: row ?? null }
+  }, [user?.id])
+  const profileRow = profileLookup?.row
+  const profileAlreadySetUp = Boolean(
+    !savedInFlow
+    && profileRow
+    && (
+      profileRow.onboarding_completed_at
+      || profileRow.display_name?.trim()
+      || profileRow.handle?.trim()
+    ),
+  )
+
+  useEffect(() => {
+    if (done || !profileAlreadySetUp) return
+    setDone(true)
+    try { localStorage.setItem(STORAGE_KEY, '1') } catch { /* ignore */ }
+    onComplete?.()
+  }, [done, profileAlreadySetUp, onComplete])
 
   function finish() {
     setDone(true)
@@ -44,6 +72,8 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
     const uid = await getLocalUserId(user?.id ?? null)
     const ts = nowIso()
     const existing = await db.profiles.get(uid)
+    // Mark before the write so the live profile query cannot hide step 3.
+    setSavedInFlow(true)
     await saveProfileLocal({
       ...(existing ?? {}),
       id: uid,
@@ -64,12 +94,27 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
     })
     if (user) {
       setSaving(true)
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
-        const res = await syncNow(undefined, { userId: user.id })
-        const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
-        setSyncNote(res && res.push.failed === 0 && left === 0
-          ? 'Profile saved and synced.'
-          : 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.')
+        const syncPromise = syncNow(undefined, { userId: user.id })
+        // If the timeout wins, a later rejection must not become unhandled.
+        void syncPromise.catch(() => {})
+        const timedOut = Symbol('onboarding-sync-timeout')
+        const res = await Promise.race([
+          syncPromise,
+          new Promise<typeof timedOut>((resolve) => {
+            timer = setTimeout(() => resolve(timedOut), 8_000)
+          }),
+        ])
+        if (res === timedOut) {
+          setSyncNote('Saved on this device — cloud sync will finish later.')
+        } else {
+          const synced = res
+          const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
+          setSyncNote(synced && synced.push.failed === 0 && left === 0
+            ? 'Profile saved and synced.'
+            : 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.')
+        }
       } catch {
         // Pull-stage errors are rethrown after the push; judge by whether the profile was drained.
         const left = await db.sync_queue.where('table').equals('profiles').filter((q) => q.record_id === uid).count()
@@ -77,13 +122,16 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
           ? 'Profile saved and synced.'
           : 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.')
       } finally {
+        if (timer !== undefined) clearTimeout(timer)
         setSaving(false)
       }
     }
     setStep(3)
   }
 
-  if (done) return null
+  if (done || profileAlreadySetUp) return null
+  // Don't flash the card before the local profile lookup resolves.
+  if (!savedInFlow && profileLookup === undefined) return null
 
   return (
     <div className="card space-y-3" data-testid="onboarding-flow">
