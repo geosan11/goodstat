@@ -369,6 +369,8 @@ export interface GoodstatEvent {
   updated_at: string
   /** Local-only structured rules (not a column on public.events yet); stripped before cloud upsert. */
   competition_rules?: CompetitionRules | null
+  /** Optional banner/flyer image (public Storage URL or local compressed data URL). Local-only until migration 0018 adds the column. */
+  banner_url?: string | null
 }
 
 /** A player registration for an event, carrying a unique human-readable registration number. */

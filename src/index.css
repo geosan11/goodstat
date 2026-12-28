@@ -111,9 +111,10 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
   font-size: 0.875rem;
 }
 .input::placeholder { color: var(--muted); }
+.input:focus::placeholder { color: transparent; }
 .input:focus { outline: 2px solid var(--brand); outline-offset: 1px; border-color: transparent; }
 .btn {
-  min-height: 42px;
+  min-height: 36px;
   border-radius: 0.75rem;
   background: var(--action);
   color: var(--action-fg);
@@ -127,7 +128,7 @@ body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
 .btn:disabled { opacity: 0.5; }
 /* Featured accent CTA (onboarding, posting): #e63d3a with near-black label. */
 .btn-brand {
-  min-height: 42px;
+  min-height: 36px;
   border-radius: 0.75rem;
   background: var(--brand-fill);
   color: var(--brand-ink);

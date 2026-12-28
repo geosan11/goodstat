@@ -8,6 +8,7 @@ import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBann
 import { computeEventPool, formatNaira, matchesOrganizerInvite } from '../lib/events'
 import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
+import { EventBannerField } from '../components/EventBannerField'
 import { EMPTY_COMPETITION_RULES_DRAFT, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
 
 type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
@@ -48,6 +49,7 @@ export function EventsPage() {
   const [creating, setCreating] = useState(false)
   const [rulesDraft, setRulesDraft] = useState<CompetitionRulesDraft>(EMPTY_COMPETITION_RULES_DRAFT)
   const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
+  const [bannerUrl, setBannerUrl] = useState<string | null>(null)
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -114,6 +116,7 @@ export function EventsPage() {
         jersey_notes: jerseyNotes,
         bank_account_info: bankInfo,
         competition_rules: rulesCheck.rules,
+        banner_url: bannerUrl,
       })
       setCreateOpen(false)
       setTitle('')
@@ -122,6 +125,7 @@ export function EventsPage() {
       setBankInfo('')
       setRulesDraft(EMPTY_COMPETITION_RULES_DRAFT)
       setRulesErrors({})
+      setBannerUrl(null)
       navigate('/events/' + created.id)
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not create event.')
@@ -161,6 +165,8 @@ export function EventsPage() {
               Collect registrations, issue reg numbers, and invite co-organizers.
             </p>
           </div>
+
+          <EventBannerField value={bannerUrl} onChange={setBannerUrl} userId={uid} />
 
           <label className="block text-xs font-semibold text-muted">
             Event title
@@ -278,7 +284,7 @@ export function EventsPage() {
             aria-selected={filter === val}
             onClick={() => setFilter(val)}
             className={
-              'min-h-9 rounded-full px-3 text-xs font-bold transition-colors ' +
+              'min-h-[32px] rounded-full px-3 text-xs font-bold transition-colors ' +
               (filter === val
                 ? 'bg-brand-fill text-white'
                 : 'border border-line bg-surface text-muted hover:text-fg')
@@ -314,6 +320,15 @@ export function EventsPage() {
                   data-testid={'event-card-' + ev.id}
                   className="card block space-y-3 transition-colors hover:bg-surface-2/40"
                 >
+                  {ev.banner_url && (
+                    <img
+                      src={ev.banner_url}
+                      alt=""
+                      loading="lazy"
+                      data-testid={'event-card-banner-' + ev.id}
+                      className="aspect-[16/9] w-full rounded-xl object-cover"
+                    />
+                  )}
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">

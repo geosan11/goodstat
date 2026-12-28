@@ -38,8 +38,8 @@ function NumberField({
             inputMode="numeric"
             min={min}
             step={1}
-            placeholder={placeholder}
-            className={'input min-h-11 text-sm font-normal tabular-nums' + (prefix ? ' pl-7' : '')}
+            placeholder={prefix ? undefined : placeholder}
+            className={'input min-h-[36px] text-sm font-normal tabular-nums' + (prefix ? ' pl-9' : '')}
             value={value}
             aria-invalid={error ? true : undefined}
             aria-describedby={error ? id + '-error' : undefined}
@@ -79,7 +79,7 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
                 aria-checked={active}
                 onClick={() => set('gender_division', d.value)}
                 className={
-                  'min-h-11 rounded-xl px-2 text-xs font-extrabold transition-colors ' +
+                  'min-h-[32px] rounded-xl px-2 text-xs font-extrabold transition-colors ' +
                   (active ? 'bg-brand-fill text-white' : 'bg-surface text-fg')
                 }
               >

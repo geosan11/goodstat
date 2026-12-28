@@ -15,7 +15,11 @@ export function CompetitionBanner() {
 
   return (
     <Link to={to} className="card flex items-center gap-3" data-testid="competition-banner">
-      <span aria-hidden className="h-10 w-1 shrink-0 rounded-full bg-brand-fill" />
+      {match?.banner_url ? (
+        <img src={match.banner_url} alt="" loading="lazy" data-testid="competition-banner-image" className="h-14 w-20 shrink-0 rounded-xl object-cover" />
+      ) : (
+        <span aria-hidden className="h-10 w-1 shrink-0 rounded-full bg-brand-fill" />
+      )}
       <span className="min-w-0 flex-1">
         <span className="overline block">Jan 2, 2027</span>
         <span className="mt-0.5 block text-[17px] font-extrabold leading-tight text-fg">16-team tournament</span>

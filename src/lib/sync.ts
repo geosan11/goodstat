@@ -154,7 +154,8 @@ function isMissingVideoColumnError(reason: string): boolean {
 }
 
 /** competition_rules is kept on the local Dexie event; not a column on public.events yet. */
-export const LOCAL_ONLY_EVENT_KEYS = ['competition_rules'] as const
+/** banner_url stays local until migration 0018_event_banners adds the column on public.events. */
+export const LOCAL_ONLY_EVENT_KEYS = ['competition_rules', 'banner_url'] as const
 
 function stripLocalEventFields(row: Record<string, unknown>): Record<string, unknown> {
   const rest = { ...row }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
+import { EventBannerField } from '../components/EventBannerField'
 import { useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -301,6 +302,15 @@ export function EventDetailPage() {
 
   return (
     <section className="space-y-4">
+      {event.banner_url && (
+        <img
+          src={event.banner_url}
+          alt={event.title + ' banner'}
+          data-testid="event-detail-banner"
+          className="aspect-[16/9] w-full rounded-2xl object-cover"
+        />
+      )}
+
       <div className="flex items-center justify-between gap-2">
         <BackButton to="/events" />
         <div className="flex items-center gap-2">
@@ -365,6 +375,17 @@ export function EventDetailPage() {
           </div>
         </div>
       </div>
+
+      {canManageRoster && (
+        <div className="card">
+          <EventBannerField
+            value={event.banner_url ?? null}
+            showPreview={false}
+            userId={uid}
+            onChange={async (url) => { await updateEventLocal(event.id, { banner_url: url }) }}
+          />
+        </div>
+      )}
 
       {/* Inline Pending Co-Organizer Invite for this event */}
       <PendingEventInvitesBanner

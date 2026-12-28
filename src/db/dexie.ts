@@ -1259,7 +1259,8 @@ export async function createCompetitionAlertLocal(gameId: string, organizerName?
 
 /** Cloud payload for an event: competition_rules stays on this device (no public.events column yet). */
 export function eventSyncPayload(event: LocalEvent): Record<string, unknown> {
-  const { competition_rules: _rules, ...rest } = stripLocal(event)
+  const { competition_rules: _rules, banner_url: _banner, ...rest } = stripLocal(event)
+  void _banner
   void _rules
   return rest
 }
@@ -1275,6 +1276,7 @@ export async function createEventLocal(input: {
   jersey_notes?: string | null
   bank_account_info?: string | null
   competition_rules?: CompetitionRules | null
+  banner_url?: string | null
 }): Promise<LocalEvent> {
   const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
   if (!title) throw new Error('Event title is required.')
@@ -1301,6 +1303,7 @@ export async function createEventLocal(input: {
     created_at: ts,
     updated_at: ts,
     ...(input.competition_rules ? { competition_rules: input.competition_rules } : {}),
+    ...(input.banner_url ? { banner_url: input.banner_url } : {}),
     _dirty: 1,
   }
   const defaults: LocalEventChecklistItem[] = DEFAULT_CHECKLIST_ITEMS.map((item, idx) => ({
@@ -1328,7 +1331,7 @@ export async function createEventLocal(input: {
 
 export async function updateEventLocal(
   eventId: string,
-  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status'>>,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url'>>,
 ): Promise<LocalEvent | null> {
   let updated: LocalEvent | null = null
   const ts = nowIso()
@@ -1345,6 +1348,7 @@ export async function updateEventLocal(
       ...(patch.jersey_notes !== undefined ? { jersey_notes: patch.jersey_notes?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
       ...(patch.bank_account_info !== undefined ? { bank_account_info: patch.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
       ...(patch.status !== undefined ? { status: patch.status as EventStatus } : {}),
+      ...(patch.banner_url !== undefined ? { banner_url: patch.banner_url || null } : {}),
       updated_at: ts,
       _dirty: 1,
     }
