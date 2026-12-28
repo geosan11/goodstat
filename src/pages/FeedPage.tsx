@@ -179,7 +179,7 @@ export function FeedPage() {
             <p className="type-meta mt-0.5 truncate">{liveGame.court_name || 'Court'}</p>
           </div>
           <div className="shrink-0 text-right">
-            <p className="text-3xl font-black leading-none tracking-tight tabular-nums text-fg">
+            <p className="text-2xl font-black leading-none tracking-tight tabular-nums text-fg">
               {liveGame.home_score} <span className="text-muted">–</span> {liveGame.away_score}
             </p>
             <p className="type-meta mt-1">Tap to open</p>
@@ -324,7 +324,7 @@ export function FeedPage() {
       {visible.length === 0 ? (
         <div className="card space-y-2 text-center" data-testid="feed-empty">
           <p className="overline">Nothing here yet</p>
-          <h2 className="text-lg font-black">Be the first to post</h2>
+          <h2 className="text-base font-black">Be the first to post</h2>
           <p className="text-sm text-muted">
             Drop court updates, run times, or game recaps here. Posts save on this device, even offline.
           </p>
@@ -361,24 +361,24 @@ export function FeedPage() {
                     {categoryLabel(p.category)}
                   </span>
                 </div>
-                {p.body ? <p className="whitespace-pre-wrap break-words text-[15px] leading-relaxed">{p.body}</p> : null}
+                {p.body ? <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{p.body}</p> : null}
                 {(p.video_duration_sec != null || p.video_url) && <FeedVideoPlayer post={p} />}
                 {p.game_id && (
                   linked ? (
-                    <Link to={'/games/' + p.game_id} className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5">
+                    <Link to={'/games/' + p.game_id} className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-3.5 py-2.5">
                       <span className="min-w-0">
                         <span className="overline block">{gStatus === 'live' ? 'Live card' : gStatus === 'completed' ? 'Final' : 'Scheduled'}</span>
                         <span className="block truncate text-sm font-bold">{gTitle}</span>
                       </span>
-                      <span className="shrink-0 text-xl font-black tabular-nums">{gHome} – {gAway}</span>
+                      <span className="shrink-0 text-lg font-black tabular-nums">{gHome} – {gAway}</span>
                     </Link>
                   ) : (
-                    <div className="flex items-center justify-between gap-3 rounded-2xl border border-line bg-surface-2 px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-3 rounded-2xl bg-surface-2 px-3.5 py-2.5">
                       <span className="min-w-0">
                         <span className="overline block">{gStatus === 'live' ? 'Live card' : gStatus === 'completed' ? 'Final' : 'Game'}</span>
                         <span className="block truncate text-sm font-bold">{gTitle ?? 'Game'}</span>
                       </span>
-                      <span className="shrink-0 text-xl font-black tabular-nums">{gHome ?? 0} – {gAway ?? 0}</span>
+                      <span className="shrink-0 text-lg font-black tabular-nums">{gHome ?? 0} – {gAway ?? 0}</span>
                     </div>
                   )
                 )}

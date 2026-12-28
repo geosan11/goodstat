@@ -222,7 +222,7 @@ export function ProfilePage() {
               {showcase && (
                 <span
                   data-testid="profile-playstyle-tag"
-                  className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand"
                 >
                   <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand-fill" />
                   {showcase.playstyle.label}
@@ -246,7 +246,7 @@ export function ProfilePage() {
 
         {/* Compact PPG · RPG · APG · FG% mini-strip */}
         <div
-          className="grid grid-cols-4 divide-x divide-line border-t border-line bg-surface-2/45 text-center tabular-nums"
+          className="grid grid-cols-4 bg-surface-2/45 text-center tabular-nums"
           data-testid="profile-mini-stats"
         >
           <div className="px-1.5 py-2">

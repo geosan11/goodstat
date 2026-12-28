@@ -63,17 +63,17 @@ function TrendBadge({ trend, prefix = '', suffix = '', testId }: { trend: StatTr
 /** Horizontal spreadsheet-style stat grid: muted header row on top, bold values underneath. */
 function StatGrid({ cols }: { cols: { label: string; value: string | number; hint?: string; title?: string }[] }) {
   return (
-    <div className="no-scrollbar overflow-x-auto rounded-xl border border-line">
+    <div className="no-scrollbar overflow-x-auto rounded-xl bg-surface-2/30">
       <table className="w-full table-fixed border-collapse text-center tabular-nums">
         <thead>
-          <tr className="divide-x divide-line border-b border-line bg-surface-2/60">
+          <tr className="bg-surface-2/60">
             {cols.map((c) => (
               <th key={c.label} scope="col" title={c.title} className="px-1 py-1.5 text-[10px] font-semibold uppercase leading-tight tracking-[0.06em] text-muted">{c.label}</th>
             ))}
           </tr>
         </thead>
         <tbody>
-          <tr className="divide-x divide-line">
+          <tr>
             {cols.map((c) => (
               <td key={c.label} title={c.title} className="px-1 py-2 align-top">
                 <span className="block text-base font-extrabold leading-none text-fg">{c.value}</span>
@@ -171,7 +171,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
           <p className="px-3.5 pb-3 text-xs text-muted">No courts recorded yet.</p>
         ) : (
           <table className="w-full table-fixed border-collapse">
-            <thead className="border-y border-line bg-surface-2/60">
+            <thead className="bg-surface-2/60">
               <tr>
                 <th className={th + ' w-[34%] !text-left'}>Court</th>
                 <th className={th}>GP</th>
@@ -183,7 +183,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
             </thead>
             <tbody>
               {data.courts.map((c) => (
-                <tr key={c.courtName} className="border-b border-line last:border-b-0" data-testid="player-court-row">
+                <tr key={c.courtName} className="odd:bg-surface-2/25" data-testid="player-court-row">
                   <td className="truncate px-2 py-2 text-xs font-bold text-fg">{c.courtName}</td>
                   <td className={td}>{c.gamesPlayed}</td>
                   <td className={td}>{record(c.wins, c.losses, c.ties)}</td>
@@ -203,7 +203,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
           <p className="px-3.5 pb-3 text-xs text-muted">No named teams in this player's completed games yet.</p>
         ) : (
           <table className="w-full table-fixed border-collapse">
-            <thead className="border-y border-line bg-surface-2/60">
+            <thead className="bg-surface-2/60">
               <tr>
                 <th className={th + ' w-[40%] !text-left'}>Team</th>
                 <th className={th}>GP</th>
@@ -213,7 +213,7 @@ function CourtsTab({ data }: { data: PlayerProfileStats }) {
             </thead>
             <tbody>
               {data.teamsPlayed.map((t) => (
-                <tr key={t.teamName} className="border-b border-line last:border-b-0" data-testid="player-team-row">
+                <tr key={t.teamName} className="odd:bg-surface-2/25" data-testid="player-team-row">
                   <td className="truncate px-2 py-2 text-xs font-bold text-fg">{t.teamName}</td>
                   <td className={td}>{t.gamesPlayed}</td>
                   <td className={td}>{record(t.wins, t.losses, t.ties)}</td>
@@ -354,7 +354,7 @@ function PlayerPostCard({ post }: { post: FeedPost }) {
       {post.game_id && (
         <Link
           to={'/games/' + post.game_id}
-          className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2 px-3 py-2"
+          className="flex items-center justify-between gap-2 rounded-xl bg-surface-2 px-3 py-2"
         >
           <span className="min-w-0">
             <span className="overline block">{post.game_status === 'live' ? 'Live card' : post.game_status === 'completed' ? 'Final' : 'Game'}</span>
@@ -642,11 +642,11 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <h1 className="min-w-0 truncate text-lg font-black leading-tight tracking-tight text-fg sm:text-xl">{h.displayName}</h1>
+                      <h1 className="min-w-0 truncate text-base font-black leading-tight tracking-tight text-fg sm:text-lg">{h.displayName}</h1>
                       <span
                         data-testid="player-playstyle-tag"
                         title={showcase.playstyle.detail}
-                        className="inline-flex shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold tracking-wide text-brand"
                       >
                         <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-brand-fill" />
                         {showcase.playstyle.label}
@@ -677,7 +677,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                 {!data.found && <p className="mt-1.5 text-xs text-muted">No profile or completed games found for this player.</p>}
               </div>
 
-              <div className="border-t border-line" data-testid="player-kpis">
+              <div data-testid="player-kpis">
                 <div className="flex items-center justify-between gap-2 px-3.5 pt-2">
                   <span className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted tabular-nums">
                     {c.gamesPlayed} GP{c.gamesPlayed > 0 ? ` · ${record(c.wins, c.losses, c.ties)} W-L` : ''}
@@ -687,12 +687,12 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                     aria-label="View full stats"
                     data-testid="profile-more-stats-btn"
                     onClick={() => setPane('stats')}
-                    className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-brand/30 bg-brand-soft px-2.5 text-[11px] font-extrabold text-brand"
+                    className="inline-flex min-h-9 shrink-0 items-center rounded-full bg-brand-soft px-2.5 text-[11px] font-extrabold text-brand"
                   >
                     More →
                   </button>
                 </div>
-                <div className="grid grid-cols-3 divide-x divide-line pb-1">
+                <div className="grid grid-cols-3 pb-1">
                   <HeroStatCell value={fmt1(c.averages.pts)} label="PPG" />
                   <HeroStatCell value={fmt1(c.averages.reb)} label="RPG" />
                   <HeroStatCell value={fmt1(c.averages.ast)} label="APG" />
@@ -766,7 +766,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                   neutral={c.gamesPlayed === 0}
                 />
               </div>
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.06em] text-muted">
                 <span className="inline-flex flex-wrap items-center gap-1.5 tabular-nums">
                   <span>{fmt1(c.averages.pts)} PPG</span>
                   <TrendBadge trend={showcase.trends.ppg} prefix="PPG" testId="trend-ppg" />
@@ -779,7 +779,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                 )}
               </div>
               <div
-                className="grid grid-cols-3 divide-x divide-line border-t border-line bg-surface-2/45"
+                className="grid grid-cols-3 bg-surface-2/45"
                 data-testid="player-efficiency-bar"
               >
                 <EfficiencyCell label="FG%" pct={sh.fgPct} made={sh.fgm} att={sh.fga} trend={showcase.trends.fgPct} testId="trend-fg" />
@@ -788,7 +788,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               </div>
             </section>
 
-            <div className="flex border-b border-line" role="tablist" aria-label="Player stats sections">
+            <div className="flex" role="tablist" aria-label="Player stats sections">
               {TABS.map((t) => {
                 const active = tab === t.key
                 return (
@@ -818,7 +818,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                     <Link to="/" className="btn mt-3 inline-flex items-center justify-center">Go to games</Link>
                   </div>
                 ) : (
-                  <div className="card !p-0 divide-y divide-line overflow-hidden" data-testid="player-match-list">
+                  <div className="card !p-0 overflow-hidden" data-testid="player-match-list">
                     {data.matches.map((m) => <PlayerMatchLogRow key={m.gameId} match={m} />)}
                   </div>
                 )}

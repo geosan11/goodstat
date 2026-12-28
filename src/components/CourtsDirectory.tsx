@@ -211,7 +211,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                 key={c.slug}
                 data-testid="courts-directory-row"
                 data-slug={c.slug}
-                className={'rounded-xl border p-3 transition-colors ' + (act && act.completedGames > 0 ? 'border-brand/25 bg-surface' : 'border-line bg-surface')}
+                className='rounded-xl bg-surface p-3 shadow-[var(--card-shadow)] transition-colors'
               >
                 <div className="flex items-start justify-between gap-2">
                   <button
@@ -230,7 +230,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                     <p className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5 text-[11px] text-muted">
                       <span className="truncate">{c.area} · {c.lga}</span>
                       {c.indoor !== null && (
-                        <span className={'shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ' + (c.indoor ? 'bg-brand-fill text-white' : 'border border-line')}>
+                        <span className={'shrink-0 rounded-full px-1.5 py-px text-[10px] font-bold ' + (c.indoor ? 'bg-brand-fill text-white' : 'bg-surface-2 text-fg')}>
                           {c.indoor ? 'Indoor' : 'Outdoor'}
                         </span>
                       )}
@@ -245,12 +245,12 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                   <FollowButton compact targetType="court" targetId={courtTargetId(c.name)} label={c.name} />
                 </div>
 
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 pt-1">
                   {king ? (
                     <Link
                       to={'/players/' + encodeURIComponent(king.key)}
                       data-testid="court-king-badge"
-                      className="inline-flex min-w-0 items-center gap-1.5 rounded-full border border-brand/25 bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-fg hover:underline"
+                      className="inline-flex min-w-0 items-center gap-1.5 rounded-full bg-brand-soft/60 px-2.5 py-1 text-[11px] font-bold text-fg hover:underline"
                     >
                       <span className="text-brand" aria-hidden>
                         <AchievementIcon name="crown" className="h-3.5 w-3.5" />
@@ -305,7 +305,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                 <p className="text-xs font-semibold text-muted">{selected.area} · {selected.lga}</p>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   {selected.indoor !== null && (
-                    <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (selected.indoor ? 'bg-brand-fill text-white' : 'border border-line text-fg')}>
+                    <span className={'rounded-full px-2 py-0.5 text-[10px] font-bold ' + (selected.indoor ? 'bg-brand-fill text-white' : 'bg-surface-2 text-fg')}>
                       {selected.indoor ? 'Indoor' : 'Outdoor'}
                     </span>
                   )}
@@ -314,7 +314,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                       href={'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(selected.lat + ',' + selected.lng)}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex items-center rounded-full border border-line bg-surface-2 px-2.5 py-0.5 text-[10px] font-bold text-fg hover:underline"
+                      className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-0.5 text-[10px] font-bold text-fg hover:underline"
                     >
                       Directions ↗
                     </a>
@@ -324,17 +324,17 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
               <FollowButton compact targetType="court" targetId={courtTargetId(selected.name)} label={selected.name} />
             </div>
 
-            <div className="grid grid-cols-3 gap-2 rounded-xl border border-line bg-surface-2/50 p-3 text-center tabular-nums">
+            <div className="grid grid-cols-3 gap-2 rounded-xl bg-surface-2/60 p-3 text-center tabular-nums">
               <div>
-                <p className="text-lg font-black text-fg">{selected.activity?.completedGames ?? 0}</p>
+                <p className="text-base font-black text-fg">{selected.activity?.completedGames ?? 0}</p>
                 <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Runs</p>
               </div>
               <div>
-                <p className="text-lg font-black text-fg">{selected.activity?.uniquePlayers ?? 0}</p>
+                <p className="text-base font-black text-fg">{selected.activity?.uniquePlayers ?? 0}</p>
                 <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Players</p>
               </div>
               <div>
-                <p className="text-lg font-black text-fg">{(selected.activity?.avgPts ?? 0).toFixed(1)}</p>
+                <p className="text-base font-black text-fg">{(selected.activity?.avgPts ?? 0).toFixed(1)}</p>
                 <p className="text-[10px] font-bold uppercase tracking-[0.06em] text-muted">Avg Pts</p>
               </div>
             </div>
@@ -342,7 +342,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
             {selected.activity && selected.activity.topPerformers.length > 0 ? (
               <div className="space-y-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-[0.08em] text-muted">Top Performers Here</h3>
-                <ul className="divide-y divide-line rounded-xl border border-line bg-surface">
+                <ul className="space-y-1 rounded-xl bg-surface-2/40 p-1">
                   {selected.activity.topPerformers.map((p, idx) => (
                     <li key={p.key} className="flex items-center justify-between gap-2 px-3 py-2">
                       <Link
@@ -364,7 +364,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
                 </ul>
               </div>
             ) : (
-              <p className="rounded-xl border border-line bg-surface-2/40 p-3 text-center text-xs text-muted">
+              <p className="rounded-xl bg-surface-2/40 p-3 text-center text-xs text-muted">
                 No completed games logged at this court yet. Finish a run here to crown the King of the Court.
               </p>
             )}

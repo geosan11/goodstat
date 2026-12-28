@@ -7,8 +7,8 @@ function ratingPillClass(rating: number | null): string {
     case 'elite': return 'badge-red-sm'
     case 'great': return 'bg-emerald-600 text-white'
     case 'good': return 'bg-amber-500 text-amber-950'
-    case 'low': return 'bg-surface-2 text-fg border border-line'
-    default: return 'bg-surface-2 text-muted border border-line'
+    case 'low': return 'bg-surface-2 text-fg'
+    default: return 'bg-surface-2 text-muted'
   }
 }
 
@@ -69,7 +69,7 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
       </button>
 
       {expanded && (
-        <div className="border-t border-line/70 bg-surface-2/40 px-3.5 py-2.5 text-xs" data-testid="player-match-expanded">
+        <div className="bg-surface-2/40 px-3.5 py-2.5 text-xs" data-testid="player-match-expanded">
           <dl className="grid grid-cols-4 gap-2 text-center tabular-nums">
             <div>
               <dt className="text-[10px] font-bold uppercase text-muted">FG</dt>

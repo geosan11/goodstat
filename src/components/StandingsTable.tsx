@@ -172,12 +172,12 @@ function TopThreePodium({ rows, cat, highlightId }: { rows: StandingsRow[]; cat:
             className={'group flex min-w-0 flex-col items-center text-center ' + height}
           >
             <div
-              className={'flex w-full flex-col items-center rounded-xl border px-2 py-2.5 transition-colors '
+              className={'flex w-full flex-col items-center rounded-xl px-2 py-2.5 transition-colors '
                 + (rank === 1
-                  ? 'border-[#e63d3a]/45 bg-brand-soft/60'
+                  ? 'bg-brand-soft/60'
                   : isMe
-                    ? 'border-brand/40 bg-brand-soft/35'
-                    : 'border-line bg-surface-2/50 group-hover:bg-surface-2')}
+                    ? 'bg-brand-soft/35'
+                    : 'bg-surface-2/60 group-hover:bg-surface-2')}
             >
               {rank === 1 && (
                 <span className="mb-1 text-brand" aria-hidden>
@@ -325,7 +325,7 @@ export function StandingsTable({
 
       {variant === 'players' && myRow && (
         <div
-          className="mx-4 mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-brand/30 bg-brand-soft/60 px-3 py-2"
+          className="mx-4 mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-brand-soft/60 px-3 py-2"
           data-testid="standings-your-rank"
         >
           <div className="flex min-w-0 items-center gap-2">
@@ -351,9 +351,9 @@ export function StandingsTable({
         <p className="px-4 py-8 text-center text-sm text-muted" data-testid="standings-table-empty">{emptyText ?? 'No completed games yet.'}</p>
       ) : (
         <div className="overflow-x-auto px-2 pb-3 pt-2">
-          <table className="w-full border-collapse">
+          <table className="w-full border-separate border-spacing-y-1">
             <thead>
-              <tr className="border-b border-line">
+              <tr>
                 <th className="w-10 px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">#</th>
                 <th className="px-2 py-2 text-left text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">{nameHeader}</th>
                 <th className={th} title="Matches played">MP</th>
@@ -386,7 +386,7 @@ export function StandingsTable({
                 )}
               </tr>
             </thead>
-            <tbody className="divide-y divide-line">
+            <tbody>
               {rows.map((row, i) => {
                 const rank = i + 1
                 const isMe = Boolean(highlightId && row.id === highlightId)

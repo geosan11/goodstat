@@ -73,7 +73,7 @@ describe('ink-wipe theme transition', () => {
     expect(keyframes.clipPath).toEqual(['circle(0px at 322px 32px)', `circle(${radius}px at 322px 32px)`])
     expect(options.pseudoElement).toBe('::view-transition-new(root)')
     expect(options.duration).toBe(520)
-    expect(btn).toHaveAttribute('aria-label', 'Theme: dark')
+    expect(btn).toHaveAttribute('data-appearance', 'dark')
 
     vt.finish()
     await waitFor(() => expect(document.documentElement.classList.contains(WIPE_CLASS)).toBe(false))
@@ -126,5 +126,62 @@ describe('ink-wipe theme transition', () => {
     expect(resolveOrigin(el)).toEqual({ x: 120, y: 40 })
     expect(resolveOrigin(null)).toEqual({ x: window.innerWidth, y: 0 })
     expect(maxRadiusFrom(0, 0, 300, 400)).toBe(500)
+  })
+})
+
+function mockScheme(opts: { dark: boolean; reduce?: boolean }) {
+  window.matchMedia = vi.fn().mockImplementation((q: string) => ({
+    matches: q.includes('prefers-reduced-motion') ? Boolean(opts.reduce) : q.includes('prefers-color-scheme: dark') ? opts.dark : false,
+    media: q,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    onchange: null,
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia
+}
+
+describe('theme toggle single click', () => {
+  const cases: Array<{ scheme: 'light' | 'dark'; stored: string | null; first: 'light' | 'dark' }> = [
+    { scheme: 'light', stored: null, first: 'dark' },
+    { scheme: 'light', stored: 'light', first: 'dark' },
+    { scheme: 'light', stored: 'dark', first: 'light' },
+    { scheme: 'dark', stored: null, first: 'light' },
+    { scheme: 'dark', stored: 'dark', first: 'light' },
+    { scheme: 'dark', stored: 'light', first: 'dark' },
+  ]
+  for (const c of cases) {
+    it(`flips the visible theme on the first click (system ${c.scheme}, stored ${c.stored ?? 'none'})`, () => {
+      mockScheme({ dark: c.scheme === 'dark' })
+      if (c.stored) {
+        localStorage.setItem('goodstat-theme', c.stored)
+        document.documentElement.setAttribute('data-theme', c.stored)
+      }
+      render(<ThemeToggle />)
+      const btn = screen.getByRole('button', { name: /theme/i })
+      const start: 'light' | 'dark' = c.stored === 'light' || c.stored === 'dark' ? c.stored : c.scheme
+      expect(btn).toHaveAttribute('data-appearance', start)
+
+      fireEvent.click(btn)
+      expect(document.documentElement.getAttribute('data-theme')).toBe(c.first)
+      expect(localStorage.getItem('goodstat-theme')).toBe(c.first)
+      expect(btn).toHaveAttribute('data-appearance', c.first)
+
+      fireEvent.click(btn)
+      expect(document.documentElement.getAttribute('data-theme')).toBe(start)
+      expect(localStorage.getItem('goodstat-theme')).toBe(start)
+      expect(btn).toHaveAttribute('data-appearance', start)
+    })
+  }
+
+  it('commits the DOM theme inside the view-transition callback on the first click from system dark', () => {
+    mockScheme({ dark: true })
+    const vt = installViewTransition()
+    render(<ThemeToggle />)
+    fireEvent.click(screen.getByRole('button', { name: /theme/i }))
+    expect(vt.start).toHaveBeenCalledTimes(1)
+    expect(document.documentElement.getAttribute('data-theme')).toBe('light')
+    expect(localStorage.getItem('goodstat-theme')).toBe('light')
   })
 })

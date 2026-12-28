@@ -287,7 +287,7 @@ export function StandingsPage() {
       {tab === 'players' ? (
         <div className="space-y-3" role="tabpanel">
           {activeCourt !== ALL_COURTS && (
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-1.5" data-testid="court-filter-follow">
+            <div className="flex items-center justify-between gap-2 rounded-xl bg-surface px-3 py-1.5" data-testid="court-filter-follow">
               <span className="min-w-0 truncate text-xs font-bold">{activeCourt}</span>
               <FollowButton compact targetType="court" targetId={courtTargetId(activeCourt)} label={activeCourt} />
             </div>
@@ -310,7 +310,7 @@ export function StandingsPage() {
           {courtRows.length > 0 && (
             <details className="card group !py-2.5" data-testid="standings-follow-courts">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow courts for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
-              <ul className="mt-2 divide-y divide-line">
+              <ul className="mt-2 space-y-0.5">
                 {courtRows.map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
                     <span className="min-w-0 truncate text-xs font-semibold">{c.name}</span>
@@ -334,7 +334,7 @@ export function StandingsPage() {
           {teamRows.length > 0 && (
             <details className="card group !py-2.5" data-testid="standings-follow-teams">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow teams for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
-              <ul className="mt-2 divide-y divide-line">
+              <ul className="mt-2 space-y-0.5">
                 {teamRows.map((t) => (
                   <li key={t.id} className="flex items-center justify-between gap-2 py-1.5">
                     <span className="min-w-0 truncate text-xs font-semibold">{t.name}</span>
