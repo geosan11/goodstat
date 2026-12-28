@@ -9,6 +9,7 @@ import {
   ALL_COURTS, ALL_STATES, computeCourtPlayerStandings, computeCourtStandings, computeTeamStandings, filterGamesByCourt,
   filterGamesByState, filterGamesByTimeRange, listCourts, listStates, reconcileCourtSelection, stateScopeLabel,
   sortPlayerStandingsByFgPct, sortPlayerStandingsByStat, type PlayerStatKey, type StandingsTimeRange,
+  DEFAULT_MIN_GAMES, MIN_GAMES_OPTIONS,
 } from '../lib/standings'
 import { FollowButton } from '../components/FollowButton'
 import { courtTargetId } from '../lib/followsAndAlerts'
@@ -52,6 +53,7 @@ export function StandingsPage() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [playerQuery, setPlayerQuery] = useState('')
   const [teamMode, setTeamMode] = useState<'overall' | 'form'>('overall')
+  const [minGames, setMinGames] = useState<number>(DEFAULT_MIN_GAMES)
 
   const loading = !games || !players || !events || !teams || !profiles
   const scopedGames = useMemo(() => filterGamesByTimeRange(games ?? [], timeRange), [games, timeRange])
@@ -67,17 +69,17 @@ export function StandingsPage() {
     [scopedGames, activeState, activeCourt],
   )
   const stateFiltered = activeState !== ALL_STATES
-  const activeFilterCount = (activeCourt !== ALL_COURTS ? 1 : 0) + (stateFiltered ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (tab === 'players' && playerQuery.trim() ? 1 : 0)
+  const activeFilterCount = (activeCourt !== ALL_COURTS ? 1 : 0) + (stateFiltered ? 1 : 0) + (timeRange !== 'all' ? 1 : 0) + (tab === 'players' && playerQuery.trim() ? 1 : 0) + (tab === 'players' && minGames !== DEFAULT_MIN_GAMES ? 1 : 0)
   const scopeLabel = activeCourt !== ALL_COURTS ? activeCourt : stateFiltered ? stateScopeLabel(activeState) : ALL_COURTS
   const selectState = (next: string) => {
     setState(next)
     // Drop a court selection that is not in the newly picked state.
     setCourt((prev) => reconcileCourtSelection(prev, listCourts(filterGamesByState(scopedGames, next))))
   }
-  const resetFilters = () => { setCourt(ALL_COURTS); setState(ALL_STATES); setTimeRange('all'); setPlayerQuery('') }
+  const resetFilters = () => { setCourt(ALL_COURTS); setState(ALL_STATES); setTimeRange('all'); setPlayerQuery(''); setMinGames(DEFAULT_MIN_GAMES) }
 
   const allPlayerRows = useMemo(() => {
-    const base = computeCourtPlayerStandings(stateGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [] })
+    const base = computeCourtPlayerStandings(stateGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [], minGames })
     const sorted =
       category === 'fgPct'
         ? sortPlayerStandingsByFgPct(base)
@@ -90,18 +92,25 @@ export function StandingsPage() {
       const verified = pid ? isHooperProActive(profileById.get(pid) ?? null) : false
       return {
         id: p.key, name: p.name, avatarUrl: p.avatarUrl, verified, mp: p.mp, w: p.w, l: p.l, pct: p.pct, form: p.form,
+        verificationMix: p.verificationMix, confidence: p.confidence,
         statTotal: isStat(category) ? p.stats[category].total : undefined,
         statAvg: isStat(category) ? p.stats[category].avg : undefined,
         fgm: p.fgm, fga: p.fga, fgPct: p.fgPct,
       }
     })
-  }, [stateGames, players, events, profiles, activeCourt, category])
+  }, [stateGames, players, events, profiles, activeCourt, category, minGames])
 
   const playerRows = useMemo(() => {
     const q = playerQuery.trim().toLowerCase()
     if (!q) return allPlayerRows
     return allPlayerRows.filter((r) => r.name.toLowerCase().includes(q))
   }, [allPlayerRows, playerQuery])
+
+  const eligiblePlayerCount = useMemo(
+    () => computeCourtPlayerStandings(stateGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [], minGames: 1 }).length,
+    [stateGames, players, events, profiles, activeCourt],
+  )
+  const hiddenBelowMin = Math.max(0, eligiblePlayerCount - allPlayerRows.length)
 
   const courtRows = useMemo(() => computeCourtStandings(boardGames, players ?? [], events ?? []).map((c): StandingsRow => ({
     id: 'c:' + c.court, name: c.court, mp: c.mp, players: c.players, avgPts: c.avgPts,
@@ -242,6 +251,26 @@ export function StandingsPage() {
             </div>
           </div>
 
+          {tab === 'players' && (
+          <div>
+            <p className="type-meta mb-2">Minimum games</p>
+            <div className="flex flex-wrap gap-2" role="group" aria-label="Minimum games">
+              {MIN_GAMES_OPTIONS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={minGames === n}
+                  onClick={() => setMinGames(n)}
+                  data-testid={'standings-min-games-' + n}
+                  className={'chip-filter !min-h-8 h-8 ' + (minGames === n ? 'chip-filter-active' : '')}
+                >
+                  {n}+ {n === 1 ? 'game' : 'games'}
+                </button>
+              ))}
+            </div>
+          </div>
+          )}
+
           <div>
                 <p className="type-meta mb-2">State</p>
                 <div className="flex flex-wrap gap-2" role="group" aria-label="State">
@@ -294,6 +323,27 @@ export function StandingsPage() {
               <FollowButton compact targetType="court" targetId={courtTargetId(activeCourt)} label={activeCourt} />
             </div>
           )}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Minimum games">
+              {MIN_GAMES_OPTIONS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={minGames === n}
+                  onClick={() => setMinGames(n)}
+                  data-testid={'standings-min-games-pill-' + n}
+                  className={'chip-filter !min-h-8 h-8 px-3 text-[11px] font-bold ' + (minGames === n ? 'chip-filter-active' : '')}
+                >
+                  {n}+
+                </button>
+              ))}
+            </div>
+            <p className="type-meta" data-testid="standings-min-games-note">
+              {hiddenBelowMin > 0
+                ? hiddenBelowMin + (hiddenBelowMin === 1 ? ' player' : ' players') + ' hidden below ' + minGames + (minGames === 1 ? ' game' : ' games')
+                : 'Ranked: min ' + minGames + (minGames === 1 ? ' game' : ' games') + ' · verification-weighted rates'}
+            </p>
+          </div>
           <StandingsTable
             variant="players"
             rows={playerRows}

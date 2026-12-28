@@ -38,6 +38,9 @@ export interface StandingsRow {
   fga?: number
   fgPct?: number | null
   sub?: string | null
+  /** Compact verification mix / confidence for ranked player rows, e.g. "2 Official · 1 Self-logged". */
+  verificationMix?: string | null
+  confidence?: 'High' | 'Medium' | 'Low' | null
 }
 
 export interface StandingsTableProps {
@@ -401,6 +404,7 @@ export function StandingsTable({
                 const nameContent = (
                   <>
                     <RowAvatar row={row} variant={variant} />
+                    <span className="flex min-w-0 flex-col">
                     <span className="min-w-0 flex items-center gap-1.5">
                       <span className="truncate text-sm font-bold text-fg">{row.name}</span>
                       {isMe && (
@@ -417,6 +421,17 @@ export function StandingsTable({
                           ✓
                         </span>
                       )}
+                    </span>
+                    {variant === 'players' && row.confidence && (
+                      <span
+                        className="mt-0.5 truncate text-[10px] font-semibold leading-tight text-muted"
+                        data-testid="standings-confidence"
+                        data-confidence={row.confidence}
+                        title={'Verification confidence: ' + row.confidence + (row.verificationMix ? ' · ' + row.verificationMix : '')}
+                      >
+                        {row.confidence} confidence{row.verificationMix ? ' · ' + row.verificationMix : ''}
+                      </span>
+                    )}
                     </span>
                   </>
                 )

@@ -51,6 +51,7 @@ describe('Upgraded Leaderboards, Courts & Profile Achievements UI', () => {
     localStorage.setItem(snapKey, JSON.stringify({ 'n:chidi': 1, 'n:bola': 2, 'n:ada': 3 }))
 
     render(<AuthProvider><MemoryRouter><StandingsPage /></MemoryRouter></AuthProvider>)
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
 
     expect(screen.getByTestId('standings-podium')).toBeInTheDocument()
@@ -68,8 +69,16 @@ describe('Upgraded Leaderboards, Courts & Profile Achievements UI', () => {
     await addPlayer('g1', 'Ada', 'home'); await addPlayer('g1', 'Chidi', 'away')
     await addEvents('g1', 'Ada', 'fg2_made', 6)
     await addEvents('g1', 'Chidi', 'fg2_made', 2)
+    // King of the Court is a ranked list, so players need the default 3 completed games.
+    for (const id of ['g2', 'g3']) {
+      await addGame(id, 'Rowe Park Sports Centre', 1)
+      await addPlayer(id, 'Ada', 'home'); await addPlayer(id, 'Chidi', 'away')
+      await addEvents(id, 'Ada', 'fg2_made', 3)
+      await addEvents(id, 'Chidi', 'fg2_made', 1)
+    }
 
     render(<AuthProvider><MemoryRouter><StandingsPage /></MemoryRouter></AuthProvider>)
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
     await userEvent.click(screen.getByRole('tab', { name: 'Courts' }))
 

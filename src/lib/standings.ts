@@ -1,7 +1,8 @@
 // Flashscore-style standings & leaderboards, computed client-side from real local
 // Dexie rows only (games, game_players, game_events, teams, profiles). No invented data.
 import { boxScores, teamPoints } from './stats'
-import type { Game, GameEvent, GamePlayer, Profile, Side, Team } from './types'
+import type { Game, GameEvent, GamePlayer, GameVerificationStatus, Profile, Side, Team } from './types'
+import { gameVerification, verificationMix } from './gameVerification'
 import { LAGOS_COURTS } from '../data/lagosCourts'
 
 export const UNLISTED_COURT = 'Unlisted court'
@@ -25,7 +26,7 @@ export interface StatTotalAvg {
 }
 
 type StandingsGame = Pick<Game, 'id' | 'status' | 'court_name' | 'team_id' | 'played_at' | 'home_score' | 'away_score'>
-  & Partial<Pick<Game, 'home_label' | 'away_label' | 'created_at'>>
+  & Partial<Pick<Game, 'home_label' | 'away_label' | 'created_at' | 'verification_status' | 'period_elapsed_seconds'>>
 type StandingsPlayer = Pick<GamePlayer, 'id' | 'game_id' | 'user_id' | 'guest_name' | 'side'>
   & Partial<Pick<GamePlayer, 'avatar_url'>>
 type StandingsEvent = Pick<GameEvent, 'game_id' | 'game_player_id' | 'event_type' | 'voided'>
@@ -52,6 +53,22 @@ export interface CourtPlayerStanding {
   stats: Record<PlayerStatKey, StatTotalAvg>
   /** Last 5 decided games, oldest first (newest last). */
   form: FormResult[]
+  /** Verification-weighted win rate used for fair ranking (0-1, 3 decimals). */
+  rankPct: number
+  /** Verification-weighted scoring rate used as the overall tie-breaker (per game, or per 36 when every game tracks minutes). */
+  rankPpg: number
+  /** Verification-weighted per-game (or per-36) rate per stat category, used for stat leaderboards. */
+  rankRates: Record<PlayerStatKey, number>
+  /** Verification-weighted FG% (0-100), or null when 0 weighted FGA. */
+  rankFgPct: number | null
+  /** Which rate basis the ranking used. */
+  rateBasis: RateBasis
+  /** Games by verification status. */
+  verificationCounts: Record<GameVerificationStatus, number>
+  /** Compact mix, e.g. "2 Official · 1 Self-logged". */
+  verificationMix: string
+  /** Simple confidence tier from the average verification weight. */
+  confidence: ConfidenceTier
 }
 
 export interface CourtStanding {
@@ -266,13 +283,84 @@ export function listCourts(games: StandingsGame[]): string[] {
     .map(([, label]) => label)
 }
 
+/** Minimum completed games before a player appears in ranked lists. */
+export const DEFAULT_MIN_GAMES = 3
+export const MIN_GAMES_OPTIONS: readonly number[] = [1, 3, 5, 10]
+
+/** Ranking weight per game verification status (official > coach confirmed > self-logged). */
+export const VERIFICATION_WEIGHTS: Record<GameVerificationStatus, number> = {
+  official: 1.0,
+  coach_confirmed: 0.8,
+  self_logged: 0.5,
+}
+
+export type RateBasis = 'per_game' | 'per_36'
+export type ConfidenceTier = 'High' | 'Medium' | 'Low'
+
+/** Confidence tier from the average verification weight across a player's games. */
+export function confidenceTier(avgWeight: number): ConfidenceTier {
+  if (avgWeight >= VERIFICATION_WEIGHTS.coach_confirmed) return 'High'
+  if (avgWeight >= (VERIFICATION_WEIGHTS.coach_confirmed + VERIFICATION_WEIGHTS.self_logged) / 2) return 'Medium'
+  return 'Low'
+}
+
+/** Tracked game minutes from the settled period clocks, or null when no time was recorded (never invented). */
+export function trackedGameMinutes(g: { period_elapsed_seconds?: number[] | null }): number | null {
+  const periods = g.period_elapsed_seconds
+  if (!Array.isArray(periods) || periods.length === 0) return null
+  const secs = periods.reduce((s, n) => s + (typeof n === 'number' && Number.isFinite(n) && n > 0 ? n : 0), 0)
+  return secs > 0 ? secs / 60 : null
+}
+
+export function normalizeMinGames(n: number | null | undefined): number {
+  return typeof n === 'number' && Number.isFinite(n) ? Math.max(1, Math.floor(n)) : DEFAULT_MIN_GAMES
+}
+
 export interface CourtPlayerOptions {
   profiles?: Pick<Profile, 'id' | 'display_name' | 'handle' | 'avatar_url'>[]
+  /** Minimum completed games to be ranked. Defaults to DEFAULT_MIN_GAMES (3). */
+  minGames?: number
+}
+
+interface RankAcc {
+  mp: number
+  weight: number
+  wWeight: number
+  decidedWeight: number
+  wTotals: Record<PlayerStatKey, number>
+  wFgm: number
+  wFga: number
+  wMinutes: number
+  allTimed: boolean
+  counts: Record<GameVerificationStatus, number>
+  statuses: GameVerificationStatus[]
+}
+
+/**
+ * Verification-weighted rates. Per-36 is used only when every one of the player's games
+ * has tracked clock minutes; otherwise per-game. Minutes are never invented.
+ */
+function rankFields(a: RankAcc, boardTimed: boolean) {
+  const per36 = boardTimed && a.allTimed && a.wMinutes > 0
+  const denom = per36 ? a.wMinutes / 36 : a.weight
+  const rate = (total: number) => (denom > 0 ? round1(total / denom) : 0)
+  const rankRates = Object.fromEntries(PLAYER_STAT_KEYS.map((k) => [k, rate(a.wTotals[k])])) as Record<PlayerStatKey, number>
+  return {
+    rankPct: a.decidedWeight > 0 ? round3(a.wWeight / a.decidedWeight) : 0,
+    rankPpg: rankRates.pts,
+    rankRates,
+    rankFgPct: a.wFga > 0 ? round1((a.wFgm / a.wFga) * 100) : null,
+    rateBasis: (per36 ? 'per_36' : 'per_game') as RateBasis,
+    verificationCounts: a.counts,
+    verificationMix: verificationMix(a.statuses.map((s) => ({ verification_status: s }))),
+    confidence: confidenceTier(a.mp > 0 ? a.weight / a.mp : 0),
+  }
 }
 
 /**
  * Player leaderboard for one court (or all courts when courtName is empty / "All Courts").
- * Sorted by win % desc, wins desc, PPG desc, name asc.
+ * Players below the minimum games threshold (default 3) are excluded.
+ * Sorted by verification-weighted win % desc, weighted scoring rate desc, wins desc, name asc.
  */
 export function computeCourtPlayerStandings(
   games: StandingsGame[],
@@ -294,6 +382,17 @@ export function computeCourtPlayerStandings(
     fgm: number
     fga: number
     decided: FormResult[]
+    weight: number
+    wWeight: number
+    decidedWeight: number
+    wTotals: Record<PlayerStatKey, number>
+    wFgm: number
+    wFga: number
+    minutes: number
+    wMinutes: number
+    allTimed: boolean
+    counts: Record<GameVerificationStatus, number>
+    statuses: GameVerificationStatus[]
   }
   const acc = new Map<string, Acc>()
   const emptyTotals = (): Record<PlayerStatKey, number> => ({ pts: 0, ast: 0, reb: 0, ft: 0, threePt: 0, twoPt: 0, stl: 0, blk: 0, tov: 0, pf: 0 })
@@ -315,6 +414,9 @@ export function computeCourtPlayerStandings(
           name: guest || profileName(prof as Profile | undefined) || 'Player',
           avatarUrl: p.avatar_url ?? prof?.avatar_url ?? null,
           mp: 0, w: 0, l: 0, ties: 0, totals: emptyTotals(), fgm: 0, fga: 0, decided: [],
+          weight: 0, wWeight: 0, decidedWeight: 0, wTotals: emptyTotals(), wFgm: 0, wFga: 0,
+          minutes: 0, wMinutes: 0, allTimed: true,
+          counts: { self_logged: 0, coach_confirmed: 0, official: 0 }, statuses: [],
         }
         acc.set(key, a)
       }
@@ -340,25 +442,52 @@ export function computeCourtPlayerStandings(
       if (r === 'W') { a.w += 1; a.decided.push('W') }
       else if (r === 'L') { a.l += 1; a.decided.push('L') }
       else a.ties += 1
+
+      // Fair ranking: weight this game by its verification status.
+      const status = gameVerification(g)
+      const wt = VERIFICATION_WEIGHTS[status]
+      a.counts[status] += 1
+      a.statuses.push(status)
+      a.weight += wt
+      if (r !== 'T') a.decidedWeight += wt
+      if (r === 'W') a.wWeight += wt
+      const gameStats: Record<PlayerStatKey, number> = {
+        pts: b.reduce((s, x) => s + x.pts, 0), ast: b.reduce((s, x) => s + x.ast, 0), reb: b.reduce((s, x) => s + x.reb, 0),
+        ft: b.reduce((s, x) => s + x.ftm, 0), threePt: b.reduce((s, x) => s + x.tpm, 0), twoPt: b.reduce((s, x) => s + x.fg2m, 0),
+        stl: b.reduce((s, x) => s + x.stl, 0), blk: b.reduce((s, x) => s + x.blk, 0), tov: b.reduce((s, x) => s + x.tov, 0),
+        pf: b.reduce((s, x) => s + x.pf, 0),
+      }
+      for (const k of PLAYER_STAT_KEYS) a.wTotals[k] += gameStats[k] * wt
+      a.wFgm += b.reduce((s, x) => s + x.fgm, 0) * wt
+      a.wFga += b.reduce((s, x) => s + x.fga, 0) * wt
+      const mins = trackedGameMinutes(g)
+      if (mins === null) a.allTimed = false
+      else { a.minutes += mins; a.wMinutes += mins * wt }
     }
   }
 
-  return [...acc.values()].map((a): CourtPlayerStanding => {
+  const minGames = normalizeMinGames(options.minGames)
+  // One rate basis for the whole board so rows stay comparable: per-36 only when every
+  // completed game in scope has tracked clock minutes, otherwise per-game for everyone.
+  const boardTimed = done.length > 0 && done.every((g) => trackedGameMinutes(g) !== null)
+
+  return [...acc.values()].filter((a) => a.mp >= minGames).map((a): CourtPlayerStanding => {
     const stats = Object.fromEntries(PLAYER_STAT_KEYS.map((k) => [k, { total: a.totals[k], avg: avgOf(a.totals[k], a.mp) }])) as Record<PlayerStatKey, StatTotalAvg>
     return {
       key: a.key, userId: a.userId, name: a.name, avatarUrl: a.avatarUrl,
       mp: a.mp, w: a.w, l: a.l, ties: a.ties, pct: winPct(a.w, a.l),
       totalPts: a.totals.pts, ppg: stats.pts.avg, fgm: a.fgm, fga: a.fga, fgPct: a.fga === 0 ? null : round1((a.fgm / a.fga) * 100), stats,
       form: a.decided.slice(-5),
+      ...rankFields(a, boardTimed),
     }
-  }).sort((x, y) => y.pct - x.pct || y.w - x.w || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key))
+  }).sort((x, y) => y.rankPct - x.rankPct || y.rankPpg - x.rankPpg || y.w - x.w || byName(x.name, y.name) || x.key.localeCompare(y.key))
 }
 
-/** Re-rank a player leaderboard by a stat category: per-game avg desc, total desc, wins desc, name asc. */
+/** Re-rank a player leaderboard by a stat category: verification-weighted rate desc, per-game avg desc, wins desc, name asc. */
 export function sortPlayerStandingsByStat(rows: CourtPlayerStanding[], stat: PlayerStatKey): CourtPlayerStanding[] {
   return [...rows].sort((x, y) =>
-    y.stats[stat].avg - x.stats[stat].avg
-    || y.stats[stat].total - x.stats[stat].total
+    (y.rankRates?.[stat] ?? y.stats[stat].avg) - (x.rankRates?.[stat] ?? x.stats[stat].avg)
+    || y.stats[stat].avg - x.stats[stat].avg
     || y.w - x.w
     || byName(x.name, y.name)
     || x.key.localeCompare(y.key))
@@ -441,12 +570,12 @@ export function computeTeamStandings(
 }
 
 
-/** Re-rank players by field-goal percentage (players with 0 FGA sort last), then FGM desc, PPG desc. */
+/** Re-rank players by verification-weighted field-goal percentage (players with 0 FGA sort last), then raw FG%, FGM desc, PPG desc. */
 export function sortPlayerStandingsByFgPct(rows: CourtPlayerStanding[]): CourtPlayerStanding[] {
   return [...rows].sort((x, y) => {
-    const xp = x.fgPct ?? -1
-    const yp = y.fgPct ?? -1
-    return yp - xp || y.fgm - x.fgm || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key)
+    const xp = x.rankFgPct ?? x.fgPct ?? -1
+    const yp = y.rankFgPct ?? y.fgPct ?? -1
+    return yp - xp || (y.fgPct ?? -1) - (x.fgPct ?? -1) || y.fgm - x.fgm || y.ppg - x.ppg || byName(x.name, y.name) || x.key.localeCompare(y.key)
   })
 }
 

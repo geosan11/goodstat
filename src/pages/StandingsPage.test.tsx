@@ -56,6 +56,7 @@ describe('StandingsPage', () => {
   it('lists real courts, filters court players, and ranks by stat categories', async () => {
     await seed()
     renderPage()
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
     await userEvent.click(screen.getByTestId('standings-filters-toggle'))
     const courtGroup = screen.getByRole('group', { name: 'Court' })
@@ -94,6 +95,7 @@ describe('StandingsPage', () => {
   it('switches to Courts and Teams tabs', async () => {
     await seed()
     renderPage()
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
 
     await userEvent.click(screen.getByRole('tab', { name: 'Courts' }))
@@ -111,6 +113,7 @@ describe('StandingsPage', () => {
     await addGame('g9', 'Rowe Park', 1)
     await addPlayer('g9', 'Ann', 'home')
     renderPage()
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
     await userEvent.click(screen.getByRole('tab', { name: 'Teams' }))
     expect(await screen.findByTestId('standings-table-empty')).toHaveTextContent('No named teams')
@@ -131,6 +134,7 @@ describe('StandingsPage', () => {
     await addPlayer('s3', 'Amina', 'home'); await addPlayer('s3', 'Audu', 'away')
 
     renderPage()
+    await userEvent.click(await screen.findByTestId('standings-min-games-pill-1'))
     await screen.findAllByTestId('standings-row')
     expect(screen.getByTestId('standings-scope')).toHaveTextContent('All Courts')
     expect(rowNames().sort()).toEqual(['Amina', 'Audu', 'Bola', 'Lanre'])
@@ -152,7 +156,8 @@ describe('StandingsPage', () => {
     expect(within(courtGroup).getAllByRole('button').map((b) => b.textContent)).toEqual(['All Courts', 'Lekki Court', 'Rowe Park Sports Centre, Yaba'])
     expect(screen.getByTestId('standings-scope')).toHaveTextContent('Lagos State')
     expect(rowNames().sort()).toEqual(['Bola', 'Lanre'])
-    expect(screen.getByTestId('standings-filters-count')).toHaveTextContent('1')
+    // Lagos state + the 1+ minimum-games override chosen above.
+    expect(screen.getByTestId('standings-filters-count')).toHaveTextContent('2')
 
     // Court-level filtering still works inside the state.
     await userEvent.click(within(courtGroup).getByRole('button', { name: 'Rowe Park Sports Centre, Yaba' }))

@@ -65,17 +65,17 @@ describe('court player standings', () => {
   it('groups courts case/space-insensitively and filters by court; ignores live games', () => {
     const { games, players, events } = fixture()
     expect(listCourts(games)).toEqual(['Court A', 'Court B', UNLISTED_COURT])
-    const a = computeCourtPlayerStandings(games, players, events, 'COURT A')
+    const a = computeCourtPlayerStandings(games, players, events, 'COURT A', { minGames: 1 })
     expect(a.map((r) => r.name).sort()).toEqual(['Ann', 'Bob', 'Cy'])
     expect(a.find((r) => r.name === 'Ann')!.mp).toBe(2)
-    const all = computeCourtPlayerStandings(games, players, events, 'All Courts')
+    const all = computeCourtPlayerStandings(games, players, events, 'All Courts', { minGames: 1 })
     expect(all.find((r) => r.name === 'Ann')!.mp).toBe(3)
     expect(all.some((r) => r.name === 'Zed')).toBe(false)
   })
 
   it('computes W/L/PCT, ties, PPG and form (newest last)', () => {
     const { games, players, events } = fixture()
-    const all = computeCourtPlayerStandings(games, players, events)
+    const all = computeCourtPlayerStandings(games, players, events, undefined, { minGames: 1 })
     const ann = all.find((r) => r.name === 'Ann')!
     expect(ann).toMatchObject({ mp: 3, w: 1, l: 1, ties: 1, totalPts: 7 })
     expect(ann.pct).toBe(0.5)
@@ -100,14 +100,14 @@ describe('court player standings', () => {
       players.push(player(id, 'Ann', 'home'), player(id, 'Opp', 'away'))
       events.push(ev(id, win ? 'Ann' : 'Opp', 'fg2_made'))
     })
-    const ann = computeCourtPlayerStandings(games, players, events, 'X').find((r) => r.name === 'Ann')!
+    const ann = computeCourtPlayerStandings(games, players, events, 'X', { minGames: 1 }).find((r) => r.name === 'Ann')!
     expect(ann.form).toEqual(['W', 'W', 'L', 'W', 'W'])
     expect(ann.w).toBe(5)
   })
 
   it('computes totals and per-game averages for every tracked stat, ignoring voided events', () => {
     const { games, players, events } = fixture()
-    const a = computeCourtPlayerStandings(games, players, events, 'Court A')
+    const a = computeCourtPlayerStandings(games, players, events, 'Court A', { minGames: 1 })
     const ann = a.find((r) => r.name === 'Ann')!
     expect(ann.stats.pts).toEqual({ total: 5, avg: 2.5 })
     expect(ann.stats.ast).toEqual({ total: 2, avg: 1 })
@@ -125,7 +125,7 @@ describe('court player standings', () => {
 
   it('sorts by stat category: avg desc, total desc, wins desc, name asc', () => {
     const { games, players, events } = fixture()
-    const a = computeCourtPlayerStandings(games, players, events, 'Court A')
+    const a = computeCourtPlayerStandings(games, players, events, 'Court A', { minGames: 1 })
     for (const k of ['pts', 'ast', 'reb', 'ft', 'threePt', 'stl', 'blk'] as const) {
       const sorted = sortPlayerStandingsByStat(a, k)
       for (let i = 1; i < sorted.length; i++) expect(sorted[i - 1]!.stats[k].avg).toBeGreaterThanOrEqual(sorted[i]!.stats[k].avg)
@@ -143,10 +143,9 @@ describe('court player standings', () => {
     const games = [game({ id: 'p1', court_name: 'Z' })]
     const players = [{ ...player('p1', 'x', 'home', 'u1'), guest_name: null }, player('p1', 'Q', 'away')]
     const rows = computeCourtPlayerStandings(games, players, [ev('p1', 'Q', 'ft_made')], 'Z', {
-      profiles: [{ id: 'u1', display_name: 'George', handle: 'geo', avatar_url: null }],
-    })
+      profiles: [{ id: 'u1', display_name: 'George', handle: 'geo', avatar_url: null }], minGames: 1 })
     expect(rows.find((r) => r.userId === 'u1')!.name).toBe('George')
-    expect(computeCourtPlayerStandings([game({ id: 'l', status: 'live' })], [], [])).toEqual([])
+    expect(computeCourtPlayerStandings([game({ id: 'l', status: 'live' })], [], [], undefined, { minGames: 1 })).toEqual([])
     expect(formatPct(0.7333)).toBe('0.733')
     expect(formatPct(0)).toBe('0.000')
   })
@@ -154,7 +153,7 @@ describe('court player standings', () => {
   it('falls back to stored final scores when a completed game has no local events', () => {
     const games = [game({ id: 's1', court_name: 'S', home_score: 21, away_score: 15 })]
     const players = [player('s1', 'H', 'home'), player('s1', 'A', 'away')]
-    const rows = computeCourtPlayerStandings(games, players, [], 'S')
+    const rows = computeCourtPlayerStandings(games, players, [], 'S', { minGames: 1 })
     expect(rows.find((r) => r.name === 'H')).toMatchObject({ w: 1, l: 0 })
     expect(computeCourtStandings(games, players, [])[0]!.avgPts).toBe(36)
   })
@@ -250,7 +249,7 @@ describe('state-level standings filter', () => {
     const { games, players, events, courtRecords } = stateFixture()
     const scoped = filterGamesByCourt(filterGamesByState(games, ALL_STATES, { courtRecords }), ALL_COURTS)
     expect(scoped).toHaveLength(games.length)
-    expect(names(computeCourtPlayerStandings(scoped, players, events))).toEqual(['Amina', 'Audu', 'Bola', 'Lanre', 'Rume', 'Tammy'])
+    expect(names(computeCourtPlayerStandings(scoped, players, events, undefined, { minGames: 1 }))).toEqual(['Amina', 'Audu', 'Bola', 'Lanre', 'Rume', 'Tammy'])
     expect(computeCourtStandings(scoped, players, events)).toHaveLength(4)
     expect(computeTeamStandings([], scoped, players, events)).toHaveLength(6)
   })
@@ -260,18 +259,18 @@ describe('state-level standings filter', () => {
     const opts = { courtRecords }
     const lagos = filterGamesByState(games, 'Lagos', opts)
     expect(lagos.map((g) => g.id)).toEqual(['l1', 'l2'])
-    expect(names(computeCourtPlayerStandings(lagos, players, events))).toEqual(['Bola', 'Lanre'])
+    expect(names(computeCourtPlayerStandings(lagos, players, events, undefined, { minGames: 1 }))).toEqual(['Bola', 'Lanre'])
     expect(computeCourtStandings(lagos, players, events).map((c) => c.court).sort()).toEqual([LAGOS_CATALOG_COURT, 'Lekki Court'].sort())
     expect(computeTeamStandings([], lagos, players, events).map((t) => t.name).sort()).toEqual(['Lagos A', 'Lagos B'])
 
     const abuja = filterGamesByState(games, 'abuja (fct)', opts)
-    expect(names(computeCourtPlayerStandings(abuja, players, events))).toEqual(['Amina', 'Audu'])
+    expect(names(computeCourtPlayerStandings(abuja, players, events, undefined, { minGames: 1 }))).toEqual(['Amina', 'Audu'])
     expect(computeTeamStandings([], abuja, players, events).map((t) => t.name).sort()).toEqual(['Abuja A', 'Abuja B'])
 
     const rivers = filterGamesByState(games, 'Rivers', opts)
     expect(rivers.map((g) => g.id)).toEqual(['r1', 'r2'])
     expect(computeCourtStandings(rivers, players, events).map((c) => c.court)).toEqual(['PH Court'])
-    expect(computeCourtPlayerStandings(rivers, players, events).find((r) => r.name === 'Rume')!.mp).toBe(2)
+    expect(computeCourtPlayerStandings(rivers, players, events, undefined, { minGames: 1 }).find((r) => r.name === 'Rume')!.mp).toBe(2)
   })
 
   it('narrows court options to the selected state and filters by court within that state', () => {
@@ -283,8 +282,8 @@ describe('state-level standings filter', () => {
     expect(listCourts(filterGamesByState(games, 'Rivers', opts))).toEqual(['PH Court'])
 
     const lekki = filterGamesByCourt(filterGamesByState(games, 'Lagos', opts), 'lekki court')
-    expect(names(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court'))).toEqual(['Bola', 'Lanre'])
-    expect(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court').find((r) => r.name === 'Bola')).toMatchObject({ w: 1, l: 0 })
+    expect(names(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court', { minGames: 1 }))).toEqual(['Bola', 'Lanre'])
+    expect(computeCourtPlayerStandings(lekki, players, events, 'Lekki Court', { minGames: 1 }).find((r) => r.name === 'Bola')).toMatchObject({ w: 1, l: 0 })
 
     // Switching state drops a court that is not in the new state, keeps one that is.
     expect(reconcileCourtSelection('Lekki Court', listCourts(filterGamesByState(games, 'Rivers', opts)))).toBe(ALL_COURTS)

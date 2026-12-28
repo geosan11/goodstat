@@ -98,7 +98,8 @@ describe('achievements engine', () => {
     expect(byId.get('court-hopper-3')!.unlocked).toBe(true)
     expect(byId.get('top-three')!.unlocked).toBe(true)
     expect(byId.get('king-of-board')!.unlocked).toBe(true)
-    expect(byId.get('king-of-court')!.unlocked).toBe(true)
+    // Each court has only 1 completed game, below the default 3-game ranking minimum.
+    expect(byId.get('king-of-court')!.unlocked).toBe(false)
     expect(byId.get('regular-5')!.unlocked).toBe(false)
     expect(byId.get('regular-5')!.percent).toBe(60)
   })
