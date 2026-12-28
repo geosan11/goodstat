@@ -7,6 +7,7 @@ import { validateHandle } from '../lib/invites'
 import { formatFgPct, formatShareDate } from '../lib/shareCards'
 import { claimStatReceipt, resolveStatClaim, type ClaimReceiptResult } from '../lib/statClaims'
 import { ShareCardSheet } from '../components/ShareCardSheet'
+import { GameVerificationById } from '../components/GameVerification'
 import type { Position, StatClaim } from '../lib/types'
 
 const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
@@ -189,6 +190,7 @@ export function ClaimStatsPage() {
               <p className="mt-2 truncate text-[11px] font-semibold text-muted">
                 {s.home_label} vs {s.away_label}
               </p>
+              <div className="mt-2"><GameVerificationById gameId={claim.game_id} /></div>
             </div>
           </div>
 

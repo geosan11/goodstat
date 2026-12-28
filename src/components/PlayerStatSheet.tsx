@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { SheetModal } from './SheetModal'
+import { GameVerificationById } from './GameVerification'
 import { isOnCourt } from '../lib/roster'
 import { boxScores } from '../lib/stats'
 import { PlayerAvatar } from './LineupBar'
@@ -105,7 +106,8 @@ export function PlayerStatSheet({
           <p className="truncate text-base font-black leading-tight" data-testid="sheet-player-name">
             {name}{positionPill(player.jersey_number) && <span className="ml-1.5 inline-flex rounded-md bg-brand-soft px-1.5 py-0.5 align-middle text-[10px] font-black text-brand" data-testid="sheet-position">{positionPill(player.jersey_number)}</span>}
           </p>
-          <span className="mt-0.5 inline-block rounded-full bg-brand-soft px-2 py-px text-[10px] font-bold uppercase tracking-wide text-brand">{sideLabel}</span>
+          <span className="mt-0.5 inline-block rounded-full bg-brand-soft px-2 py-px text-[10px] font-bold uppercase tracking-wide text-brand">{sideLabel}</span>{' '}
+          <GameVerificationById gameId={player.game_id} />
         </div>
         <button ref={closeRef} type="button" aria-label="Close player sheet" onClick={onClose}
           className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-surface-2 text-sm font-black">✕</button>

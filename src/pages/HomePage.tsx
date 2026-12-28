@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { addGamePlayerLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
 import { STARTERS_PER_SIDE } from '../lib/roster'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
+import { GameVerificationLabel } from '../components/GameVerification'
 import { useAuth } from '../auth/AuthProvider'
 import { canCreateGame, partitionGameHistory } from '../lib/plans'
 import { OnboardingFlow } from '../components/OnboardingFlow'
@@ -270,6 +271,7 @@ export function HomePage() {
                     {g.court_name ?? 'Court not set'} · {new Date(g.played_at).toLocaleDateString()}
                     {' · ' + (g.team_id ? (teamNameById.get(g.team_id) ?? 'Team') : 'Pickup')}
                   </p>
+                  <GameVerificationLabel game={g} className="mt-1" />
                 </div>
                 <div className="shrink-0 text-center">
                   <p className="flex items-baseline justify-center gap-1.5 text-2xl font-extrabold leading-none tracking-tight tabular-nums">

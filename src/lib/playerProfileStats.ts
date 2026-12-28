@@ -3,7 +3,7 @@
 // No invented data. Free throws are stored as 'ft_made' events and always shown as FT.
 import { boxScores, sumBoxScores, teamPoints } from './stats'
 import { UNLISTED_COURT, courtKey } from './standings'
-import type { Game, GameEvent, GamePlayer, Profile, Side, Team, TeamMember } from './types'
+import type { Game, GameEvent, GamePlayer, GameVerificationStatus, Profile, Side, Team, TeamMember } from './types'
 
 export type MatchResult = 'W' | 'L' | 'T'
 
@@ -45,6 +45,7 @@ export interface PlayerProfileHeader {
 
 export interface PlayerMatchLogEntry {
   gameId: string
+  verification_status?: GameVerificationStatus
   playedAt: string
   /** 'DD.MM.' */
   dateLabel: string
@@ -290,6 +291,7 @@ export function computePlayerProfileStats(input: PlayerProfileInput): PlayerProf
 
     matchesOldFirst.push({
       gameId: g.id,
+      verification_status: g.verification_status ?? 'self_logged',
       playedAt: g.played_at || g.created_at,
       dateLabel: formatDateLabel(g),
       courtName: clean(g.court_name) || UNLISTED_COURT,

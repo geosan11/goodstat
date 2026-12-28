@@ -192,6 +192,12 @@ export class GoodstatDB extends Dexie {
     // Structured competition rules: events.competition_rules is a non-indexed, local-only field,
     // so no store or index changes. Existing events simply have no rules.
     this.version(14).stores({})
+    // Game verification: non-indexed, local-only fields. Existing games read as self-logged.
+    this.version(15).stores({}).upgrade(async (tx) => {
+      await tx.table('games').toCollection().modify((g: Record<string, unknown>) => {
+        if (g.verification_status == null) g.verification_status = 'self_logged'
+      })
+    })
   }
 }
 
@@ -210,6 +216,13 @@ export const nowIso = () => monotonicIso()
 export const newId = () => crypto.randomUUID()
 
 async function enqueue(table: SyncTable, op: SyncQueueItem['op'], recordId: string, payload: Record<string, unknown>) {
+  if (table === 'games' && op === 'upsert') {
+    payload = { ...payload }
+    delete payload.verification_status
+    delete payload.verification_set_by
+    delete payload.verification_set_by_name
+    delete payload.verification_set_at
+  }
   await db.sync_queue.add({
     table, op, record_id: recordId, payload,
     created_at: nowIso(), attempts: 0, last_error: null, next_retry_at: null,
@@ -304,6 +317,7 @@ export async function createGameLocal(input: { created_by: string; team_id?: str
     id: newId(), created_by: input.created_by, team_id: input.team_id ?? null,
     title: input.title?.trim() || null, court_name: input.court_name?.trim() || null,
     played_at: ts, status: input.status ?? 'live', home_score: 0, away_score: 0,
+    verification_status: 'self_logged',
     target_score: normalizeTargetScore(input.target_score ?? DEFAULT_TARGET_SCORE),
     period_format: normalizePeriodFormat(input.period_format ?? DEFAULT_PERIOD_FORMAT),
     team_foul_limit: normalizeFoulLimit(input.team_foul_limit ?? DEFAULT_TEAM_FOUL_LIMIT),

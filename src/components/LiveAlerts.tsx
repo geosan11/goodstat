@@ -4,6 +4,7 @@ import { dismissAlert, alertHeadline, getNotifiedAlerts, markAlertNotified, show
 import { useVisibleCompetitionAlerts } from '../lib/useCompetitionAlerts'
 import { useCompetitionAlertsRealtime } from '../lib/realtime'
 import { useAuth } from '../auth/AuthProvider'
+import { GameVerificationById } from './GameVerification'
 
 /** Top live alert banner + browser notifications for started competitions. */
 export function LiveAlertBanner() {
@@ -77,7 +78,10 @@ export function LiveNowStrip() {
           <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#e63d3a] px-2 py-0.5 text-[10px] font-black tracking-wide text-white">
             <span className="h-1.5 w-1.5 rounded-full bg-white" aria-hidden /> LIVE NOW
           </span>
-          <span className="min-w-0 flex-1 truncate text-[13px] font-bold text-fg">{alertHeadline(a)}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-bold text-fg">{alertHeadline(a)}</span>
+            <GameVerificationById gameId={a.game_id} className="mt-0.5" />
+          </span>
           <span className="shrink-0 text-[11px] font-bold text-brand">Watch ›</span>
         </Link>
       ))}

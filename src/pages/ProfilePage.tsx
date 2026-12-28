@@ -15,6 +15,7 @@ import { syncNow } from '../lib/sync'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
 import { BackButton } from '../components/BackButton'
+import { VerificationSummary } from '../components/GameVerification'
 import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
 import { PlayerShareCard } from '../components/PlayerShareCard'
 import { computeCourtPlayerStandings, filterGamesByState } from '../lib/standings'
@@ -268,6 +269,7 @@ export function ProfilePage() {
             <p className="mt-0.5 text-[10px] font-bold uppercase tracking-wider text-muted">FG%</p>
           </div>
         </div>
+        {careerStats && <VerificationSummary games={careerStats.matches} className="px-3.5 py-2" />}
       </div>
 
       {isEmpty && <p className="text-xs text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}

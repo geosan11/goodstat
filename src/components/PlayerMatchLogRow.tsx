@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ratingTier, type PlayerMatchLogEntry } from '../lib/playerProfileStats'
+import { GameVerificationLabel } from './GameVerification'
+import { VERIFICATION_LABELS, gameVerification } from '../lib/gameVerification'
 
 function ratingPillClass(rating: number | null): string {
   switch (ratingTier(rating)) {
@@ -30,7 +32,7 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
     <div className="list-row" data-testid="player-match-row" data-result={match.result}>
       <button
         type="button"
-        aria-label={label}
+        aria-label={label + ', ' + VERIFICATION_LABELS[gameVerification(match)]}
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
         className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors hover:bg-surface-2/60 focus-visible:bg-surface-2/60"
@@ -44,6 +46,7 @@ export function PlayerMatchLogRow({ match }: { match: PlayerMatchLogEntry }) {
             {match.dateLabel} · {match.playerSideScore}–{match.opponentSideScore}
             {match.elapsedLabel ? ' · ' + match.elapsedLabel : ''}
           </p>
+          <GameVerificationLabel game={match} className="mt-1" />
         </div>
 
         {/* Right: Points, Result, Rating */}

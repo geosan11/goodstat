@@ -13,6 +13,7 @@ export type PlanOfferCode =
 export type TeamRole = 'owner' | 'member'
 export type InviteStatus = 'pending' | 'accepted' | 'declined' | 'revoked'
 export type GameStatus = 'scheduled' | 'live' | 'completed'
+export type GameVerificationStatus = 'self_logged' | 'coach_confirmed' | 'official'
 export type PeriodFormat = 'quarters' | 'halves'
 /** Period advance rule: by point thresholds ('points') or purely by the clock ('time'). */
 export type PeriodMode = 'points' | 'time'
@@ -148,6 +149,11 @@ export interface Game {
   scheduled_start_at?: string | null
   arrival_buffer_mins?: number | null
   traffic_level?: TrafficLevel | null
+  /** Trust label for this game. Missing on older games = 'self_logged'. Local-only until migration 0019 is synced. */
+  verification_status?: GameVerificationStatus | null
+  verification_set_by?: string | null
+  verification_set_by_name?: string | null
+  verification_set_at?: string | null
   created_at: string
   updated_at: string
 }

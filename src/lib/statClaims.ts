@@ -442,6 +442,7 @@ function buildSyntheticGame(claim: StatClaim, userId: string): LocalGame {
     venue_name: claim.court_name,
     played_at: ts,
     status: 'completed',
+    verification_status: 'self_logged',
     home_score: s.home_score,
     away_score: s.away_score,
     home_label: s.home_label,

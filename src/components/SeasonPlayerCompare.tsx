@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db } from '../db/dexie'
 import { StatCompareBars } from './StatCompareBars'
+import { VerificationSummary } from './GameVerification'
 import { CustomSelect } from './CustomSelect'
 import { useProfileAvatars } from './PlayerAvatar'
 import { seasonCompareSections, seasonPlayers, type SeasonMode } from '../lib/compare'
@@ -69,6 +70,7 @@ export function SeasonPlayerCompare() {
       ) : (
         <>
           <div className="flex gap-2">{select('left')}{select('right')}</div>
+          <VerificationSummary games={games.filter((g) => g.status === 'completed' && !g.is_forfeit)} />
           <StatCompareBars
             left={{ name: left.name, sub: left.games + (left.games === 1 ? ' game' : ' games'), headline: headline(left), headlineLabel: mode === 'averages' ? 'ppg' : 'pts', avatarUrl: left.avatarUrl || avatars.forName(left.name), kind: 'player' }}
             right={{ name: right.name, sub: right.games + (right.games === 1 ? ' game' : ' games'), headline: headline(right), headlineLabel: mode === 'averages' ? 'ppg' : 'pts', avatarUrl: right.avatarUrl || avatars.forName(right.name), kind: 'player' }}

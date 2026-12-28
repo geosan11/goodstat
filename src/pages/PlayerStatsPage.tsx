@@ -5,6 +5,7 @@ import { gamePosition } from '../lib/gamePosition'
 import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
+import { GameVerificationById, VerificationSummary } from '../components/GameVerification'
 import { BackButton } from '../components/BackButton'
 import { FollowButton } from '../components/FollowButton'
 import { ShareCardSheet } from '../components/ShareCardSheet'
@@ -359,6 +360,7 @@ function PlayerPostCard({ post }: { post: FeedPost }) {
           <span className="min-w-0">
             <span className="overline block">{post.game_status === 'live' ? 'Live card' : post.game_status === 'completed' ? 'Final' : 'Game'}</span>
             <span className="block truncate text-xs font-bold">{post.game_title ?? 'Game'}</span>
+            <GameVerificationById gameId={post.game_id} className="mt-1" />
           </span>
           <span className="shrink-0 text-sm font-black tabular-nums">{post.game_home_score ?? 0} – {post.game_away_score ?? 0}</span>
         </Link>
@@ -697,6 +699,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                   <HeroStatCell value={fmt1(c.averages.reb)} label="RPG" />
                   <HeroStatCell value={fmt1(c.averages.ast)} label="APG" />
                 </div>
+                <VerificationSummary games={data.matches} className="px-3.5 pb-2" />
               </div>
             </section>
 
@@ -787,6 +790,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
                 <EfficiencyCell label="FT%" pct={sh.ftPct} made={sh.ftm} att={sh.fta} trend={showcase.trends.ftPct} testId="trend-ft" />
               </div>
             </section>
+            <VerificationSummary games={data.matches} className="px-0.5" />
 
             <div className="flex" role="tablist" aria-label="Player stats sections">
               {TABS.map((t) => {

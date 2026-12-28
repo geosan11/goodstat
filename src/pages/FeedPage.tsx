@@ -1,3 +1,4 @@
+import { GameVerificationLabel } from '../components/GameVerification'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -177,6 +178,7 @@ export function FeedPage() {
             </span>
             <p className="type-section mt-1.5 truncate text-fg">{liveGame.title || 'Pickup game'}</p>
             <p className="type-meta mt-0.5 truncate">{liveGame.court_name || 'Court'}</p>
+            <GameVerificationLabel game={liveGame} className="mt-1" />
           </div>
           <div className="shrink-0 text-right">
             <p className="text-2xl font-black leading-none tracking-tight tabular-nums text-fg">
@@ -369,6 +371,7 @@ export function FeedPage() {
                       <span className="min-w-0">
                         <span className="overline block">{gStatus === 'live' ? 'Live card' : gStatus === 'completed' ? 'Final' : 'Scheduled'}</span>
                         <span className="block truncate text-sm font-bold">{gTitle}</span>
+                        <GameVerificationLabel game={linked} className="mt-1" />
                       </span>
                       <span className="shrink-0 text-lg font-black tabular-nums">{gHome} – {gAway}</span>
                     </Link>
@@ -377,6 +380,7 @@ export function FeedPage() {
                       <span className="min-w-0">
                         <span className="overline block">{gStatus === 'live' ? 'Live card' : gStatus === 'completed' ? 'Final' : 'Game'}</span>
                         <span className="block truncate text-sm font-bold">{gTitle ?? 'Game'}</span>
+                        <GameVerificationLabel game={null} className="mt-1" />
                       </span>
                       <span className="shrink-0 text-lg font-black tabular-nums">{gHome ?? 0} – {gAway ?? 0}</span>
                     </div>

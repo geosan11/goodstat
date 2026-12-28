@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { db } from '../db/dexie'
 import { getSupabase } from './supabase'
+import { preserveLocalGameVerification } from './gameVerification'
 import type { CompetitionAlert, CompetitionCheckin, GameEvent, Game } from './types'
 
 /**
@@ -20,7 +21,12 @@ export function useActiveGameRealtime(gameId: string | null, isLive: boolean) {
       })
       .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + gameId }, (payload) => {
         const row = payload.new as Game | undefined
-        if (row && row.id) void db.games.put({ ...row })
+        if (row && row.id) {
+          void db.transaction('rw', db.games, async () => {
+            const local = await db.games.get(row.id)
+            await db.games.put(preserveLocalGameVerification({ ...row }, local))
+          })
+        }
       })
       .subscribe()
     return () => {

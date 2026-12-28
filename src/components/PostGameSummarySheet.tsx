@@ -1,9 +1,11 @@
 import { SheetModal } from './SheetModal'
+import { GameVerificationLabel } from './GameVerification'
 import { formatPct } from '../lib/stats'
 import type { PostGameHighlights } from '../lib/postGameHighlights'
-import type { GamePlayer } from '../lib/types'
+import type { Game, GamePlayer } from '../lib/types'
 
 interface PostGameSummarySheetProps {
+  game?: Game
   open: boolean
   onClose: () => void
   highlights: PostGameHighlights | null
@@ -17,6 +19,7 @@ interface PostGameSummarySheetProps {
 
 /** Compact post-game celebration & 1-tap Share Card / Claim Link handoff sheet. */
 export function PostGameSummarySheet({
+  game,
   open,
   onClose,
   highlights,
@@ -48,6 +51,7 @@ export function PostGameSummarySheet({
             <h2 className="mt-0.5 text-lg font-black tracking-tight text-fg">
               {homeLabel} {homeScore} – {awayScore} {awayLabel}
             </h2>
+            {game && <GameVerificationLabel game={game} className="mt-1" />}
           </div>
           <button
             type="button"

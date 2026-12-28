@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
+import { VERIFICATION_LABELS, gameVerification } from '../lib/gameVerification'
 
 function initials(name: string) {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -35,11 +36,12 @@ function Circle({
   )
 }
 
-function Item({ label, children }: { label: string; children: ReactNode }) {
+function Item({ label, children, detail }: { label: string; children: ReactNode; detail?: ReactNode }) {
   return (
     <span className="flex w-[74px] shrink-0 flex-col items-center gap-1.5">
       {children}
       <span className="w-full truncate text-center text-[11px] font-semibold text-fg">{label}</span>
+      {detail}
     </span>
   )
 }
@@ -88,8 +90,8 @@ export function StoriesStrip() {
         const title = g.title ?? 'Pickup game'
         return (
           <Link key={g.id} to={'/games/' + g.id} className="shrink-0 rounded-2xl"
-            aria-label={(isLive ? 'Live game: ' : 'Game: ') + title + ', ' + g.home_score + ' to ' + g.away_score}>
-            <Item label={title}>
+            aria-label={(isLive ? 'Live game: ' : 'Game: ') + title + ', ' + g.home_score + ' to ' + g.away_score + ', ' + VERIFICATION_LABELS[gameVerification(g)]}>
+            <Item label={title} detail={<span className="-mt-1 w-full text-center text-[10px] font-semibold leading-tight text-muted" data-testid="game-verification-label" data-verification={gameVerification(g)}>{VERIFICATION_LABELS[gameVerification(g)]}</span>}>
               <Circle ring={isLive ? 'live' : 'plain'}>
                 <span className="flex flex-col items-center leading-none">
                   <span className="text-[13px] font-black tabular-nums">{g.home_score}–{g.away_score}</span>

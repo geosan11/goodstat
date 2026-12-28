@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { StatCompareBars } from './StatCompareBars'
+import { GameVerificationLabel } from './GameVerification'
 import { CustomSelect } from './CustomSelect'
 import { useProfileAvatars } from './PlayerAvatar'
 import { positionPill } from '../lib/gamePosition'
@@ -80,6 +81,10 @@ export function GameStatsPanel({ game, players, events, homeLabel, awayLabel, bo
 
   return (
     <div className="space-y-3.5" data-testid="game-stats-panel">
+      <div className="flex items-center gap-2 px-1">
+        <span className="type-meta">Game stats</span>
+        <GameVerificationLabel game={game} />
+      </div>
       <div className="card grid grid-cols-3 gap-1 !p-1.5" role="tablist" aria-label="Game stats views" data-testid="stats-tabs">
         {TABS.map((t) => {
           const on = tab === t.key

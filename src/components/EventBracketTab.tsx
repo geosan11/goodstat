@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { GameVerificationById } from './GameVerification'
 import { useNavigate } from 'react-router-dom'
 import {
   BRACKET_ROUNDS,
@@ -340,6 +341,7 @@ export function EventBracketTab({
                       </div>
                     </button>
                   )}
+                  {m.linked_game_id && <div><GameVerificationById gameId={m.linked_game_id} /></div>}
                 </div>
               )
             })}
@@ -367,6 +369,7 @@ export function EventBracketTab({
                 <p className="mt-0.5 text-xs text-muted">
                   Status: {formatBracketStatusLabel(selectedMatch.status)} · Score: {formatBracketScoreLine(selectedMatch)}
                 </p>
+                {selectedMatch.linked_game_id && <GameVerificationById gameId={selectedMatch.linked_game_id} className="mt-1" />}
               </div>
               <button
                 type="button"

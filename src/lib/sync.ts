@@ -1,6 +1,7 @@
 import { trackEvent } from './analytics'
 import { db, newId, getMeta, memberKey, setMeta, feedPostSyncPayload, type LocalFeedPost } from '../db/dexie'
 import { mergeTicketRedemptionAuthority } from './tickets'
+import { preserveLocalGameVerification, stripLocalGameFields } from './gameVerification'
 import { dataUrlToBlob, FEED_VIDEO_BUCKET, videoExtension } from './feedVideo'
 import { getSupabase } from './supabase'
 import type { AnalyticsEventEntry, ErrorLogEntry, SyncQueueItem, SyncTable } from './types'
@@ -280,7 +281,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
         result.requests++
         try {
           if (op === 'upsert') {
-            const rows = batch.map((b) => (table === 'events' ? stripLocalEventFields(b.payload) : b.payload))
+            const rows = batch.map((b) => (table === 'events' ? stripLocalEventFields(b.payload) : table === 'games' ? stripLocalGameFields(b.payload) : b.payload))
             await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId }))
               : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId }))
               : table === 'marketplace_listings' && pushUserId ? rows.map((r) => ({ ...r, seller_user_id: pushUserId }))
@@ -473,6 +474,10 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
           const merged = mergeTicketRedemptionAuthority(localTicket, remoteTicket)
           const keepDirty = Boolean(localTicket && localTicket._dirty)
           await tbl.put({ ...merged, _dirty: keepDirty ? 1 : 0 } as never)
+          continue
+        }
+        if (table === 'games' && local) {
+          await tbl.put(preserveLocalGameVerification(r, local) as never)
           continue
         }
         if (table === 'events' && local) {

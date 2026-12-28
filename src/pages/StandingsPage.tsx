@@ -15,6 +15,7 @@ import { courtTargetId } from '../lib/followsAndAlerts'
 import { CourtsDirectory } from '../components/CourtsDirectory'
 import { SheetModal } from '../components/SheetModal'
 import { BackButton } from '../components/BackButton'
+import { VerificationSummary } from '../components/GameVerification'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
@@ -119,6 +120,7 @@ export function StandingsPage() {
         <header>
           <h1 className="page-title">Standings &amp; Leaderboards</h1>
           <p className="mt-1 text-xs text-muted">Ranked from your completed games on this device.</p>
+          <VerificationSummary games={boardGames.filter((g) => g.status === 'completed' && !g.is_forfeit)} className="mt-1" />
         </header>
       </div>
 

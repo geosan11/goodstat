@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useParams } from 'react-router-dom'
 import { BackButton } from '../components/BackButton'
+import { GameVerificationLabel, GameVerificationPanel } from '../components/GameVerification'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addGamePlayerLocal,
@@ -623,6 +624,7 @@ export function GameLogPage() {
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold" data-testid="period-status">
+        <GameVerificationLabel game={game} />
         <span className="rounded-full border border-line bg-surface px-3 py-1" data-testid="period-badge">
           {periodBadge}
         </span>
@@ -954,6 +956,8 @@ export function GameLogPage() {
         </div>
       )}
 
+      <GameVerificationPanel key={game.id} game={game} userId={user?.id ?? localUid} email={user?.email ?? null} />
+
       {/* Progressive disclosure: collapse team stats & box score while live; expanded when completed */}
       {game.status !== 'completed' && (
         <button
@@ -1096,6 +1100,7 @@ export function GameLogPage() {
         onAdded={(name, side, onCourt) => setSubMsg('+ Added ' + name + ' to ' + (side === 'home' ? homeLabel : awayLabel) + (onCourt ? ' · on court' : ' · bench'))}
       />
       <PostGameSummarySheet
+        game={game}
         open={Boolean(celebrationHighlights)}
         onClose={() => setCelebrationHighlights(null)}
         highlights={celebrationHighlights}
