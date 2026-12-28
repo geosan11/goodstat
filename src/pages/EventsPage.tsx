@@ -7,6 +7,8 @@ import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { computeEventPool, formatNaira, matchesOrganizerInvite } from '../lib/events'
 import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
+import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
+import { EMPTY_COMPETITION_RULES_DRAFT, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
 
 type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
 
@@ -44,6 +46,8 @@ export function EventsPage() {
   const [bankInfo, setBankInfo] = useState('')
   const [err, setErr] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
+  const [rulesDraft, setRulesDraft] = useState<CompetitionRulesDraft>(EMPTY_COMPETITION_RULES_DRAFT)
+  const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -90,6 +94,9 @@ export function EventsPage() {
     const parsedMax = Number(maxPlayers || '24')
     if (!Number.isFinite(parsedFee) || parsedFee < 0) { setErr('Registration fee must be 0 or more.'); return }
     if (!Number.isFinite(parsedMax) || parsedMax < 2) { setErr('Capacity must be at least 2 players.'); return }
+    const rulesCheck = validateCompetitionRulesDraft(rulesDraft)
+    setRulesErrors(rulesCheck.errors)
+    if (!rulesCheck.ok || !rulesCheck.rules) { setErr('Check the competition rules below.'); return }
 
     setCreating(true)
     try {
@@ -106,12 +113,15 @@ export function EventsPage() {
         max_players: parsedMax,
         jersey_notes: jerseyNotes,
         bank_account_info: bankInfo,
+        competition_rules: rulesCheck.rules,
       })
       setCreateOpen(false)
       setTitle('')
       setCourtChoice(null)
       setJerseyNotes('')
       setBankInfo('')
+      setRulesDraft(EMPTY_COMPETITION_RULES_DRAFT)
+      setRulesErrors({})
       navigate('/events/' + created.id)
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not create event.')
@@ -144,7 +154,7 @@ export function EventsPage() {
       />
 
       {createOpen && (
-        <form onSubmit={handleCreate} data-testid="create-event-form" className="card space-y-3.5">
+        <form onSubmit={handleCreate} noValidate data-testid="create-event-form" className="card space-y-3.5">
           <div>
             <h2 className="section-title">Launch a Competition Event</h2>
             <p className="mt-0.5 text-xs text-muted">
@@ -207,6 +217,12 @@ export function EventsPage() {
               />
             </label>
           </div>
+
+          <CompetitionRulesFields
+            value={rulesDraft}
+            errors={rulesErrors}
+            onChange={(next) => { setRulesDraft(next); if (Object.keys(rulesErrors).length) setRulesErrors({}) }}
+          />
 
           <button
             type="button"

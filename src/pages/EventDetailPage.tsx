@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
 import { useParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
@@ -568,6 +569,8 @@ export function EventDetailPage() {
               </p>
             </div>
           )}
+
+          <CompetitionRulesBlock rules={event.competition_rules} />
 
           {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
           {event.jersey_notes && (

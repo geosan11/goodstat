@@ -329,6 +329,27 @@ export type OrganizerInviteStatus = 'pending' | 'accepted' | 'declined'
 export type OrganizerPayoutStatus = 'unpaid' | 'processing' | 'paid'
 export type OrganizerPayoutMethod = 'manual' | 'paystack'
 
+export type GenderDivision = 'all_female' | 'all_male' | 'mixed'
+
+/** Structured competition rules set by the organizer at event creation (stored locally on the event). */
+export interface CompetitionRules {
+  gender_division: GenderDivision
+  male_team_count?: number | null
+  female_team_count?: number | null
+  /** Required players per team. */
+  roster_size: number
+  /** Minimum female players per team (0 for all-male events). */
+  min_female_players: number
+  /** Whether the coach counts toward the roster cap. Default false. */
+  coach_counts_toward_cap: boolean
+  male_prize_winner_ngn?: number | null
+  male_prize_runner_up_ngn?: number | null
+  female_prize_winner_ngn?: number | null
+  female_prize_runner_up_ngn?: number | null
+  /** Free-text rules, displayed verbatim. */
+  custom_rules?: string | null
+}
+
 /** Competition / launch event with registration fees, jersey/court logistics, and co-organizers (migration 0012). */
 export interface GoodstatEvent {
   id: string
@@ -346,6 +367,8 @@ export interface GoodstatEvent {
   deleted_at: string | null
   created_at: string
   updated_at: string
+  /** Local-only structured rules (not a column on public.events yet); stripped before cloud upsert. */
+  competition_rules?: CompetitionRules | null
 }
 
 /** A player registration for an event, carrying a unique human-readable registration number. */

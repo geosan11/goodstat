@@ -22,7 +22,7 @@ import {
 import type { MarketplaceCondition } from '../lib/marketplace'
 import { buildAlertTargets } from '../lib/followsAndAlerts'
 import type {
-  BracketMatch, EventChecklistItem, EventOrganizer, EventRegistration, EventScanLog, EventStaff, EventStaffRole, EventStatus,
+  BracketMatch, CompetitionRules, EventChecklistItem, EventOrganizer, EventRegistration, EventScanLog, EventStaff, EventStaffRole, EventStatus,
   EventTicket, GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
   OrganizerPayoutStatus, RegistrationPaymentStatus, ScanMode, TicketPassType, UserFollow,
 } from '../lib/types'
@@ -189,6 +189,9 @@ export class GoodstatDB extends Dexie {
       scan_logs: 'id, event_id, ticket_id, mode, scanned_at, result',
       event_staff: 'id, event_id, host_user_id, staff_user_id, staff_contact, updated_at, _dirty',
     })
+    // Structured competition rules: events.competition_rules is a non-indexed, local-only field,
+    // so no store or index changes. Existing events simply have no rules.
+    this.version(14).stores({})
   }
 }
 
@@ -1254,6 +1257,13 @@ export async function createCompetitionAlertLocal(gameId: string, organizerName?
 // Events, Player Registration, Co-Organizer Invites & Payouts (v10)
 // ---------------------------------------------------------------------------
 
+/** Cloud payload for an event: competition_rules stays on this device (no public.events column yet). */
+export function eventSyncPayload(event: LocalEvent): Record<string, unknown> {
+  const { competition_rules: _rules, ...rest } = stripLocal(event)
+  void _rules
+  return rest
+}
+
 export async function createEventLocal(input: {
   host_user_id: string
   host_name?: string | null
@@ -1264,6 +1274,7 @@ export async function createEventLocal(input: {
   max_players: number
   jersey_notes?: string | null
   bank_account_info?: string | null
+  competition_rules?: CompetitionRules | null
 }): Promise<LocalEvent> {
   const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
   if (!title) throw new Error('Event title is required.')
@@ -1289,6 +1300,7 @@ export async function createEventLocal(input: {
     deleted_at: null,
     created_at: ts,
     updated_at: ts,
+    ...(input.competition_rules ? { competition_rules: input.competition_rules } : {}),
     _dirty: 1,
   }
   const defaults: LocalEventChecklistItem[] = DEFAULT_CHECKLIST_ITEMS.map((item, idx) => ({
@@ -1305,7 +1317,7 @@ export async function createEventLocal(input: {
   }))
   await db.transaction('rw', db.events, db.event_checklist_items, db.sync_queue, async () => {
     await db.events.put(event)
-    await enqueue('events', 'upsert', event.id, stripLocal(event))
+    await enqueue('events', 'upsert', event.id, eventSyncPayload(event))
     for (const c of defaults) {
       await db.event_checklist_items.put(c)
       await enqueue('event_checklist_items', 'upsert', c.id, stripLocal(c))
@@ -1337,7 +1349,7 @@ export async function updateEventLocal(
       _dirty: 1,
     }
     await db.events.put(next)
-    await enqueue('events', 'upsert', next.id, stripLocal(next))
+    await enqueue('events', 'upsert', next.id, eventSyncPayload(next))
     updated = next
   })
   return updated

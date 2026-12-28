@@ -153,6 +153,15 @@ function isMissingVideoColumnError(reason: string): boolean {
   return m.includes('video_url') || m.includes('video_poster_url') || m.includes('video_duration_sec') || m.includes('pgrst204')
 }
 
+/** competition_rules is kept on the local Dexie event; not a column on public.events yet. */
+export const LOCAL_ONLY_EVENT_KEYS = ['competition_rules'] as const
+
+function stripLocalEventFields(row: Record<string, unknown>): Record<string, unknown> {
+  const rest = { ...row }
+  for (const key of LOCAL_ONLY_EVENT_KEYS) delete rest[key]
+  return rest
+}
+
 function stripVideoFields(row: Record<string, unknown>): Record<string, unknown> {
   const { video_url: _u, video_poster_url: _p, video_duration_sec: _d, ...rest } = row
   void _u; void _p; void _d
@@ -270,7 +279,7 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
         result.requests++
         try {
           if (op === 'upsert') {
-            const rows = batch.map((b) => b.payload)
+            const rows = batch.map((b) => (table === 'events' ? stripLocalEventFields(b.payload) : b.payload))
             await remote.upsert(table, table === 'feedback' && pushUserId ? rows.map((r) => ({ ...r, user_id: pushUserId }))
               : table === 'feed_posts' && pushUserId ? rows.map((r) => ({ ...r, author_id: pushUserId }))
               : table === 'marketplace_listings' && pushUserId ? rows.map((r) => ({ ...r, seller_user_id: pushUserId }))
@@ -463,6 +472,15 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
           const merged = mergeTicketRedemptionAuthority(localTicket, remoteTicket)
           const keepDirty = Boolean(localTicket && localTicket._dirty)
           await tbl.put({ ...merged, _dirty: keepDirty ? 1 : 0 } as never)
+          continue
+        }
+        if (table === 'events' && local) {
+          const prev = local as Record<string, unknown>
+          const incoming = { ...r }
+          for (const key of LOCAL_ONLY_EVENT_KEYS) {
+            if (incoming[key] === undefined && prev[key] !== undefined) incoming[key] = prev[key]
+          }
+          await tbl.put(incoming as never)
           continue
         }
         if (table === 'profiles' && local) {
