@@ -16,7 +16,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** Public privacy policy. Must stay reachable without signing in (Google OAuth branding links here). */
 export function PrivacyPage() {
   return (
-    <article className="space-y-6">
+    <article className="mx-auto max-w-xl space-y-6 px-3.5 pb-8 pt-3 lg:max-w-5xl lg:px-6">
       <header className="space-y-3">
         <BrandLockup variant="stacked" className="mx-auto h-24 w-auto" />
         <h1 className="page-title">Privacy Policy</h1>

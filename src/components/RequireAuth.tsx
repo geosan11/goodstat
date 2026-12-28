@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { rememberReturnPath } from '../lib/authReturn'
+import { takeOAuthCallbackMessage } from '../lib/oauth'
 
 /** Full-screen loader shown while the session is being restored (covers the app chrome, no content leak). */
 export function AuthLoadingScreen() {
@@ -30,6 +31,9 @@ export function RequireAuth({ children }: { children?: ReactNode }) {
   if (!user) {
     const from = location.pathname + location.search + location.hash
     rememberReturnPath(from)
+    // Layout no longer mounts for signed-out visitors, so stash any Google/OAuth error
+    // returned on this URL here; the redirect to /auth drops the query/hash.
+    takeOAuthCallbackMessage()
     return <Navigate to="/auth" replace state={{ from }} />
   }
   return children ?? <Outlet />

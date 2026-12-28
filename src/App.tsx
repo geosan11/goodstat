@@ -41,8 +41,12 @@ export default function App() {
         <SyncBoot />
         <BrowserRouter>
           <Routes>
-            <Route element={<Layout />}>
-              <Route element={<RequireAuth />}>
+            {/* Public routes render outside the app shell: no header, nav or dock. */}
+            <Route path="auth" element={<AuthPage />} />
+            <Route path="privacy" element={<PrivacyPage />} />
+            {/* Auth gate sits ABOVE Layout, so signed-out visitors never mount the app chrome. */}
+            <Route element={<RequireAuth />}>
+              <Route element={<Layout />}>
                 <Route index element={<HomePage />} />
                 <Route path="feed" element={<FeedPage />} />
                 <Route path="marketplace" element={<MarketplacePage />} />
@@ -59,8 +63,6 @@ export default function App() {
                 <Route path="claim/:token" element={<ClaimStatsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
-              <Route path="auth" element={<AuthPage />} />
-              <Route path="privacy" element={<PrivacyPage />} />
             </Route>
           </Routes>
         </BrowserRouter>

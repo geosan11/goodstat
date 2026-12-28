@@ -65,3 +65,31 @@ class InertWebSocket {
 if (typeof window !== 'undefined') {
   ;(globalThis as { WebSocket: unknown }).WebSocket = InertWebSocket
 }
+
+// The auth gate now confirms a cached session with the server (supabase.auth.getUser()
+// → GET /auth/v1/user) before treating it as signed in. The fake session seeded by
+// signInForTest() carries the access token 'test-access-token', which the real server
+// would reject, so answer that one request locally with the seeded user. Every other
+// token (e.g. a stale/expired one) falls through to the real fetch, as before.
+const realFetch = globalThis.fetch?.bind(globalThis)
+if (typeof realFetch === 'function') {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    if (/\/auth\/v1\/user(\?|$)/.test(url)) {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined))
+      if (headers.get('authorization') === 'Bearer test-access-token') {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i)
+          if (!key || !/^sb-.*-auth-token$/.test(key)) continue
+          try {
+            const stored = JSON.parse(localStorage.getItem(key) ?? 'null') as { access_token?: string; user?: unknown } | null
+            if (stored?.access_token === 'test-access-token' && stored.user) {
+              return new Response(JSON.stringify(stored.user), { status: 200, headers: { 'Content-Type': 'application/json' } })
+            }
+          } catch { /* not a session entry */ }
+        }
+      }
+    }
+    return realFetch(input, init)
+  }) as typeof fetch
+}

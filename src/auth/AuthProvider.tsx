@@ -47,24 +47,85 @@ async function reconcileLocalUser(nextUserId: string | null) {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
-  const [loading, setLoading] = useState(isSupabaseConfigured)
+  // Always start loading so the auth gate shows the full-screen loader on first paint
+  // until the stored session (if any) has been checked with the server.
+  const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     const sb = getSupabase()
-    if (!sb) return
-    let active = true
-    sb.auth.getSession().then(async ({ data }) => {
-      if (!active) return
-      await reconcileLocalUser(data.session?.user?.id ?? null)
-      if (data.session?.user) void afterSignIn(data.session.user)
-      setSession(data.session)
+    if (!sb) {
+      setSession(null)
       setLoading(false)
-    })
-    const { data: sub } = sb.auth.onAuthStateChange((_event, s) => {
+      return
+    }
+    let active = true
+    // Until the initial server check finishes, auth-state events must not publish a
+    // cached (possibly stale) session. A SIGNED_OUT that arrives meanwhile is remembered and applied after.
+    let initialCheckDone = false
+    let signedOutDuringCheck = false
+
+    const applyEvent = (event: string, s: Session | null) => {
       void reconcileLocalUser(s?.user?.id ?? null).then(() => {
-        if (s?.user && (_event === 'SIGNED_IN' || _event === 'INITIAL_SESSION')) void afterSignIn(s.user)
+        if (s?.user && event === 'SIGNED_IN') void afterSignIn(s.user)
       })
       setSession(s)
+    }
+
+    /** Drop a cached session the server did not confirm and purge it from local storage. */
+    const rejectCachedSession = async () => {
+      await sb.auth.signOut({ scope: 'local' }).catch(() => {})
+      if (!active) return
+      setSession(null)
+    }
+
+    void (async () => {
+      let cached: Session | null = null
+      try {
+        const { data } = await sb.auth.getSession()
+        cached = data.session
+        if (cached) {
+          // Stale-session guard: a session in localStorage is only trusted once the
+          // server confirms the token belongs to a real, current user.
+          const { data: checked, error } = await sb.auth.getUser()
+          if (!active) return
+          if (error || !checked.user) {
+            await rejectCachedSession()
+          } else {
+            // getUser() may have refreshed the token; re-read so the session carries fresh tokens.
+            const { data: fresh } = await sb.auth.getSession()
+            const confirmed = fresh.session ?? cached
+            await reconcileLocalUser(checked.user.id)
+            void afterSignIn(checked.user)
+            if (!active) return
+            setSession({ ...confirmed, user: checked.user })
+          }
+        } else {
+          await reconcileLocalUser(null)
+          if (!active) return
+          setSession(null)
+        }
+      } catch {
+        if (!active) return
+        if (cached) await rejectCachedSession()
+        else setSession(null)
+      } finally {
+        if (active) {
+          initialCheckDone = true
+          setLoading(false)
+          // A sign-out (e.g. from another tab) during the check wins over a confirmed session.
+          if (signedOutDuringCheck) setSession(null)
+        }
+      }
+    })()
+
+    const { data: sub } = sb.auth.onAuthStateChange((event, s) => {
+      // INITIAL_SESSION only echoes the cached localStorage session, which may be stale.
+      if (event === 'INITIAL_SESSION') return
+      if (!initialCheckDone) {
+        if (event === 'SIGNED_OUT') signedOutDuringCheck = true
+        return
+      }
+      applyEvent(event, s)
     })
     return () => { active = false; sub.subscription.unsubscribe() }
   }, [])

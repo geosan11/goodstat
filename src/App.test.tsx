@@ -21,20 +21,21 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     // Only shown when this build has no Supabase env (a local .env may configure it).
     if (!isSupabaseConfigured) expect(await screen.findByText(/Local preview/)).toBeInTheDocument()
     else expect(screen.queryByText(/Local preview/)).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Games' })).toBeInTheDocument()
+    // The auth gate confirms the cached session with the server before the app shell mounts.
+    expect(await screen.findByRole('link', { name: 'Games' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Teams' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument()
   })
 
   it('does not offer a demo bypass when unconfigured', async () => {
     render(<App />)
-    await userEvent.click(screen.getByRole('link', { name: 'Profile' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Profile' }))
     expect(screen.queryByRole('button', { name: /demo/i })).not.toBeInTheDocument()
   })
 
   it('saves an empty player profile locally to Dexie', async () => {
     render(<App />)
-    await userEvent.click(screen.getByRole('link', { name: 'Profile' }))
+    await userEvent.click(await screen.findByRole('link', { name: 'Profile' }))
     // Bottom-nav Profile now opens the 2-screen Player Card (/players); tap Edit Profile to reach /profile
     await userEvent.click(await screen.findByRole('link', { name: /Edit profile/i }))
     expect(await screen.findByText('Set up your player profile')).toBeInTheDocument()

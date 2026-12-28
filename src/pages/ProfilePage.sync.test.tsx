@@ -20,6 +20,7 @@ vi.mock('../lib/supabase', () => ({
   getSupabase: () => ({
     auth: {
       getSession: async () => ({ data: { session: { user: { id: UID, email: 'p@example.com', user_metadata: {} } } } }),
+      getUser: async () => ({ data: { user: { id: UID, email: 'p@example.com', user_metadata: {} } }, error: null }),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe() {} } } }),
       signOut: async () => ({ error: null }),
     },
