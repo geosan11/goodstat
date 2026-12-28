@@ -17,6 +17,8 @@ import { CourtsDirectory } from '../components/CourtsDirectory'
 import { SheetModal } from '../components/SheetModal'
 import { BackButton } from '../components/BackButton'
 import { VerificationSummary } from '../components/GameVerification'
+import { MostImprovedSection } from '../components/MostImprovedSection'
+import { computeMostImproved } from '../lib/mostImproved'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
@@ -111,6 +113,12 @@ export function StandingsPage() {
     [stateGames, players, events, profiles, activeCourt],
   )
   const hiddenBelowMin = Math.max(0, eligiblePlayerCount - allPlayerRows.length)
+
+  const mostImproved = useMemo(() => {
+    const rows = computeMostImproved(stateGames, players ?? [], events ?? [], activeCourt, { profiles: profiles ?? [], minGames })
+    const q = playerQuery.trim().toLowerCase()
+    return q ? rows.filter((r) => r.name.toLowerCase().includes(q)) : rows
+  }, [stateGames, players, events, profiles, activeCourt, minGames, playerQuery])
 
   const courtRows = useMemo(() => computeCourtStandings(boardGames, players ?? [], events ?? []).map((c): StandingsRow => ({
     id: 'c:' + c.court, name: c.court, mp: c.mp, players: c.players, avgPts: c.avgPts,
@@ -354,6 +362,7 @@ export function StandingsPage() {
             snapshotScope={timeRange}
             emptyText={playerQuery.trim() ? 'No player matches your search.' : 'No players recorded in completed games at this court yet.'}
           />
+          <MostImprovedSection rows={mostImproved} />
         </div>
       ) : tab === 'courts' ? (
         <div className="space-y-3" role="tabpanel">
