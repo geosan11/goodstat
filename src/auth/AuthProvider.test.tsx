@@ -155,4 +155,45 @@ describe('AuthProvider initial session check', () => {
     emit('SIGNED_OUT', null)
     await waitFor(() => expect(probe()).toHaveAttribute('data-user', 'none'))
   })
+  describe('offline / network failures keep the cached session', () => {
+    const cases: [string, () => Promise<unknown>][] = [
+      ['returns AuthRetryableFetchError', async () => ({ data: { user: null }, error: { name: 'AuthRetryableFetchError', message: 'Failed to fetch', status: 0 } })],
+      ['returns a status 0 fetch error', async () => ({ data: { user: null }, error: { name: 'AuthUnknownError', message: 'fetch failed', status: 0 } })],
+      ['returns a network TypeError', async () => ({ data: { user: null }, error: new TypeError('Failed to fetch') })],
+      ['throws AuthRetryableFetchError', async () => { throw Object.assign(new Error('Service unavailable'), { name: 'AuthRetryableFetchError', status: 503 }) }],
+      ['throws a network TypeError', async () => { throw new TypeError('Failed to fetch') }],
+    ]
+    for (const [label, impl] of cases) {
+      it(`keeps the cached session and does not sign out when getUser() ${label}`, async () => {
+        fake.cached = CACHED
+        fake.getUser = impl
+        renderProvider()
+        await waitFor(() => expect(probe()).toHaveAttribute('data-loading', 'false'))
+        expect(probe()).toHaveAttribute('data-user', 'user-1')
+        expect(fake.signOut).not.toHaveBeenCalled()
+      })
+    }
+  })
+
+  describe('server rejections still clear the cached session', () => {
+    for (const status of [401, 403]) {
+      it(`rejects a cached session on a ${status} AuthApiError and signs out locally`, async () => {
+        fake.cached = CACHED
+        fake.getUser = async () => ({ data: { user: null }, error: { name: 'AuthApiError', message: 'invalid JWT', status } })
+        renderProvider()
+        await waitFor(() => expect(probe()).toHaveAttribute('data-loading', 'false'))
+        expect(probe()).toHaveAttribute('data-user', 'none')
+        expect(fake.signOut).toHaveBeenCalledWith({ scope: 'local' })
+      })
+    }
+
+    it('rejects a cached session when getUser() throws a server AuthApiError', async () => {
+      fake.cached = CACHED
+      fake.getUser = async () => { throw Object.assign(new Error('invalid JWT'), { name: 'AuthApiError', status: 401 }) }
+      renderProvider()
+      await waitFor(() => expect(probe()).toHaveAttribute('data-loading', 'false'))
+      expect(probe()).toHaveAttribute('data-user', 'none')
+      expect(fake.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    })
+  })
 })

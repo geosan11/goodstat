@@ -19,7 +19,7 @@ export function AuthPage() {
   useEffect(() => {
     if (!auth.user && stateFrom !== undefined) rememberReturnPath(stateFrom)
   }, [stateFrom, auth.user])
-  const [mode, setMode] = useState<Mode>('signin')
+  const [mode, setMode] = useState<Mode>('signup')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   // An OAuth error returned in the URL, or one found by the app shell on another route.

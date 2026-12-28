@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Session, User } from '@supabase/supabase-js'
+import { isAuthRetryableFetchError, type Session, type User } from '@supabase/supabase-js'
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import { clearLocalUserData, getMeta, setMeta } from '../db/dexie'
 import { claimInvitesAndSync, friendlyOAuthStartError, oauthRedirectTo, seedProfileFromIdentity } from '../lib/oauth'
@@ -45,6 +45,20 @@ async function reconcileLocalUser(nextUserId: string | null) {
   await setMeta('last_auth_user_id', nextUserId)
 }
 
+/**
+ * True when the server check failed because the network was unreachable (offline,
+ * fetch failure, transient 5xx) rather than because the server rejected the token.
+ */
+function isNetworkAuthError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false
+  const e = error as { name?: unknown; status?: unknown; message?: unknown }
+  if (isAuthRetryableFetchError(error) || e.name === 'AuthRetryableFetchError') return true
+  if (error instanceof TypeError || e.name === 'TypeError') return true
+  if (e.status === 0) return true
+  const msg = typeof e.message === 'string' ? e.message : ''
+  return /failed to fetch|network ?error|network request failed|load failed|offline/i.test(msg)
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [session, setSession] = useState<Session | null>(null)
   // Always start loading so the auth gate shows the full-screen loader on first paint
@@ -71,6 +85,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setSession(s)
     }
 
+    /** Keep a cached session when the server could not be reached (offline). */
+    const keepCachedSession = async (cachedSession: Session) => {
+      await reconcileLocalUser(cachedSession.user?.id ?? null)
+      if (!active) return
+      setSession(cachedSession)
+    }
+
     /** Drop a cached session the server did not confirm and purge it from local storage. */
     const rejectCachedSession = async () => {
       await sb.auth.signOut({ scope: 'local' }).catch(() => {})
@@ -88,7 +109,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           // server confirms the token belongs to a real, current user.
           const { data: checked, error } = await sb.auth.getUser()
           if (!active) return
-          if (error || !checked.user) {
+          if (error && isNetworkAuthError(error)) {
+            // Offline / network failure: the token was not rejected, so keep the cached session.
+            await keepCachedSession(cached)
+          } else if (error || !checked.user) {
             await rejectCachedSession()
           } else {
             // getUser() may have refreshed the token; re-read so the session carries fresh tokens.
@@ -104,9 +128,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           if (!active) return
           setSession(null)
         }
-      } catch {
+      } catch (err) {
         if (!active) return
-        if (cached) await rejectCachedSession()
+        // A thrown network error (offline) keeps the cached session; anything else is treated as unconfirmed.
+        if (cached && isNetworkAuthError(err)) await keepCachedSession(cached)
+        else if (cached) await rejectCachedSession()
         else setSession(null)
       } finally {
         if (active) {
