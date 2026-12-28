@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
+import { HANDLE_TAKEN_MSG, isHandleTaken } from '../lib/handleUniqueness'
 import { isHooperProActive, isOrganizerActive, planSummaryLabel } from '../lib/plans'
 import { UpgradeSheet } from '../components/UpgradeSheet'
 import type { Position } from '../lib/types'
@@ -94,6 +95,7 @@ export function ProfilePage() {
     if (!uid) return
     const hErr = handle ? validateHandle(handle) : null
     if (hErr) { setMsg(hErr); return }
+    if (handle && await isHandleTaken(handle, uid)) { setMsg(HANDLE_TAKEN_MSG); return }
     if (!isValidHeightCm(heightCm)) { setMsg('Height must be between 100 and 260 cm.'); return }
     const ts = nowIso()
     await saveProfileLocal({

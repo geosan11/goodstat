@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { validateHandle } from '../lib/invites'
+import { HANDLE_TAKEN_MSG, isHandleTaken } from '../lib/handleUniqueness'
 import { formatFgPct, formatShareDate } from '../lib/shareCards'
 import { claimStatReceipt, resolveStatClaim, type ClaimReceiptResult } from '../lib/statClaims'
 import { ShareCardSheet } from '../components/ShareCardSheet'
@@ -80,6 +81,10 @@ export function ClaimStatsPage() {
         return
       }
     }
+    if (handle.trim() && await isHandleTaken(handle, uid)) {
+      setErrorMsg(HANDLE_TAKEN_MSG)
+      return
+    }
     setClaiming(true)
     try {
       const res = await claimStatReceipt({
@@ -96,6 +101,8 @@ export function ClaimStatsPage() {
       } else {
         setClaimedResult(res)
       }
+    } catch (e) {
+      setErrorMsg(e instanceof Error ? e.message : 'Could not claim these stats.')
     } finally {
       setClaiming(false)
     }

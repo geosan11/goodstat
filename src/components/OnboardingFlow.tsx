@@ -4,6 +4,7 @@ import { db, getLocalUserId, getMeta, nowIso, saveProfileLocal } from '../db/dex
 import { syncNow } from '../lib/sync'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
+import { HANDLE_TAKEN_MSG, isHandleTaken } from '../lib/handleUniqueness'
 import type { Position } from '../lib/types'
 import { HeightInputs } from './HeightInputs'
 import { AvatarPicker } from './AvatarPicker'
@@ -70,6 +71,7 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
     if (!isValidHeightCm(heightCm)) { setErr('Height must be between 100 and 260 cm.'); return }
     setErr(null)
     const uid = await getLocalUserId(user?.id ?? null)
+    if (handle && await isHandleTaken(handle, uid)) { setErr(HANDLE_TAKEN_MSG); return }
     const ts = nowIso()
     const existing = await db.profiles.get(uid)
     // Mark before the write so the live profile query cannot hide step 3.

@@ -7,6 +7,7 @@ import { HeightInputs } from '../components/HeightInputs'
 import { CustomSelect } from '../components/CustomSelect'
 import { LAGOS_COURTS, searchLagosCourts } from '../data/lagosCourts'
 import { normalizeHandle, validateHandle } from '../lib/invites'
+import { HANDLE_TAKEN_MSG, isHandleTaken } from '../lib/handleUniqueness'
 import { isValidHeightCm } from '../lib/height'
 import type { Position } from '../lib/types'
 import {
@@ -73,6 +74,11 @@ export function OnboardingPage() {
     try {
       const uid = await getLocalUserId(user?.id ?? null)
       const existing = await db.profiles.get(uid)
+      if (username && await isHandleTaken(username, uid)) {
+        setErr(HANDLE_TAKEN_MSG)
+        setSaving(false)
+        return
+      }
       const ts = nowIso()
       const weight = weightKg === '' ? null : Number(weightKg)
       await saveProfileLocal({

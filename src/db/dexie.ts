@@ -39,6 +39,7 @@ import {
   EVENT_TITLE_MAX, generateRegistrationNumber, matchesOrganizerInvite, normalizeContact, ORGANIZER_ROLE_MAX,
   type UserIdentity,
 } from '../lib/events'
+import { HANDLE_TAKEN_MSG, isHandleTaken } from '../lib/handleUniqueness'
 
 export type LocalProfile = Profile & LocalFlags
 export type LocalTeam = Team & LocalFlags
@@ -234,6 +235,11 @@ async function enqueue(table: SyncTable, op: SyncQueueItem['op'], recordId: stri
  * batched sync. Nothing here touches the network.
  */
 export async function saveProfileLocal(profile: LocalProfile) {
+  // Block assigning a handle another account already uses. Keeping your own handle is allowed,
+  // and existing duplicates are never renamed.
+  if (profile.handle && await isHandleTaken(profile.handle, profile.id)) {
+    throw new Error(HANDLE_TAKEN_MSG)
+  }
   const row: LocalProfile = {
     ...profile,
     subscription_status: profile.subscription_status ?? 'free',
