@@ -40,6 +40,32 @@ export function isFollowing(
   return follows.some((f) => f.follower_user_id === followerId && f.target_type === type && f.target_id === targetId && isActiveFollow(f))
 }
 
+/**
+ * The user id behind a follow target that represents a person, or null for courts, teams and guest players.
+ * player targets are 'u:<id>'; organizer targets are the organizer's user id.
+ */
+export function followTargetUserId(type: FollowTargetType, targetId: string | null | undefined): string | null {
+  if (!targetId) return null
+  if (type === 'organizer') return targetId
+  if (type === 'player' && targetId.startsWith('u:') && targetId.length > 2) return targetId.slice(2)
+  return null
+}
+
+/**
+ * True when the person behind this target actively follows the viewer (as a player 'u:<viewer>'
+ * or as an organizer), i.e. the viewer can "Follow back".
+ */
+export function targetFollowsViewer(
+  follows: readonly Pick<UserFollow, 'follower_user_id' | 'target_type' | 'target_id' | 'deleted_at'>[],
+  viewerId: string | null | undefined,
+  type: FollowTargetType,
+  targetId: string | null | undefined,
+): boolean {
+  const other = followTargetUserId(type, targetId)
+  if (!viewerId || !other || other === viewerId) return false
+  return isFollowing(follows, other, 'player', 'u:' + viewerId) || isFollowing(follows, other, 'organizer', viewerId)
+}
+
 export interface AlertTargets {
   court_key: string | null
   court_keys?: string[]
