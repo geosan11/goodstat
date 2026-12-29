@@ -112,6 +112,69 @@ export function resolveWebhookPlanOffer(
   return null
 }
 
+export type PaystackPlanCodes = Pick<PaystackEnv, 'PAYSTACK_PLAN_HOOPER_MONTHLY' | 'PAYSTACK_PLAN_ORGANIZER_MONTHLY' | 'PAYSTACK_PLAN_CODE'>
+
+const BILLING_SETTINGS_TIMEOUT_MS = 3_000
+
+function nonEmptyPlanCode(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() : undefined
+}
+
+/** Reads current plan codes on every call so database changes apply without a redeploy. */
+export async function loadPaystackPlanCodes(env: PaystackEnv): Promise<PaystackPlanCodes> {
+  const fallback: PaystackPlanCodes = {
+    PAYSTACK_PLAN_HOOPER_MONTHLY: env.PAYSTACK_PLAN_HOOPER_MONTHLY || env.PAYSTACK_PLAN_CODE || undefined,
+    PAYSTACK_PLAN_ORGANIZER_MONTHLY: env.PAYSTACK_PLAN_ORGANIZER_MONTHLY || undefined,
+    PAYSTACK_PLAN_CODE: env.PAYSTACK_PLAN_CODE || undefined,
+  }
+  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY
+  if (!serviceRoleKey) return fallback
+  const supabaseUrl = env.SUPABASE_URL ?? env.VITE_SUPABASE_URL
+
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const warn = (reason: string) => {
+    console.warn('[paystack] Could not read billing_settings; using environment plan codes (' + reason + ').')
+    return fallback
+  }
+  try {
+    if (!supabaseUrl) return warn('Supabase URL missing')
+    const sb = createClient(supabaseUrl, serviceRoleKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    })
+    const timeout = new Promise<null>((resolve) => {
+      timer = setTimeout(() => {
+        resolve(null)
+      }, BILLING_SETTINGS_TIMEOUT_MS)
+    })
+    const result = await Promise.race([
+      sb.from('billing_settings')
+        .select('hooper_monthly_plan_code, organizer_monthly_plan_code')
+        .eq('id', 1)
+        .abortSignal(controller.signal)
+        .maybeSingle(),
+      timeout,
+    ])
+    if (!result) {
+      controller.abort()
+      return warn('timeout')
+    }
+    if (result.error) return warn(result.error.code || 'database error')
+    const dbHooper = nonEmptyPlanCode(result.data?.hooper_monthly_plan_code)
+    const dbOrganizer = nonEmptyPlanCode(result.data?.organizer_monthly_plan_code)
+    return {
+      PAYSTACK_PLAN_HOOPER_MONTHLY: dbHooper ?? fallback.PAYSTACK_PLAN_HOOPER_MONTHLY,
+      PAYSTACK_PLAN_ORGANIZER_MONTHLY: dbOrganizer ?? fallback.PAYSTACK_PLAN_ORGANIZER_MONTHLY,
+      // Keep legacy recognition only when the database has not replaced the Hooper plan.
+      PAYSTACK_PLAN_CODE: dbHooper ? undefined : fallback.PAYSTACK_PLAN_CODE,
+    }
+  } catch {
+    return warn(controller.signal.aborted ? 'timeout' : 'database error')
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+}
+
 /**
  * Verifies the x-paystack-signature header using HMAC-SHA512 + timingSafeEqual.
  * Always pass the raw unparsed request body bytes/string.
@@ -472,6 +535,15 @@ export async function processPaystackInitialize(input: {
     return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
   }
 
+  let paystackPlanCode = check.paystackPlanCode
+  if (check.offer.billingMode === 'recurring' && check.offer.envPlanKey) {
+    const plans = await loadPaystackPlanCodes(input.env)
+    paystackPlanCode =
+      plans[check.offer.envPlanKey] ||
+      (check.offer.code === 'hooper_pro_monthly' ? plans.PAYSTACK_PLAN_CODE : undefined) ||
+      undefined
+  }
+
   const payload: Record<string, unknown> = {
     email: verifiedUser.email,
     amount: check.offer.amountKobo,
@@ -483,8 +555,8 @@ export async function processPaystackInitialize(input: {
       product: check.offer.code,
     },
   }
-  if (check.paystackPlanCode) {
-    payload.plan = check.paystackPlanCode
+  if (paystackPlanCode) {
+    payload.plan = paystackPlanCode
   }
 
   const doFetch = input.fetchImpl ?? fetch
@@ -716,7 +788,21 @@ export async function processPaystackWebhook(input: {
     return { status: 400, body: { error: 'Invalid JSON payload.' } }
   }
 
-  const update = extractWebhookUpdate(payload, input.env)
+  let webhookEnv: PaystackPlanCodes = input.env
+  const event = payload?.event
+  const metadataPlan = payload?.data?.metadata?.plan_code
+  const webhookPlan = payload?.data?.plan?.plan_code
+  if (
+    typeof event === 'string' &&
+    mapPaystackEventToStatus(event) &&
+    !(typeof metadataPlan === 'string' && metadataPlan.trim()) &&
+    typeof webhookPlan === 'string' &&
+    webhookPlan.trim()
+  ) {
+    webhookEnv = await loadPaystackPlanCodes(input.env)
+  }
+
+  const update = extractWebhookUpdate(payload, webhookEnv)
   if (!update) {
     // Still allow verified event_ticket charges that carry no subscription plan_code.
     const meta = (payload?.data?.metadata ?? {}) as Record<string, unknown>
