@@ -141,7 +141,7 @@ export function AddHighlightModal({
           onClick={handleClose}
           disabled={Boolean(stage)}
           aria-label="Close Add Highlight"
-          className="flex h-11 w-11 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+          className="flex h-9 w-9 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
         >
           ✕
         </button>
@@ -234,7 +234,7 @@ export function AddHighlightModal({
             type="button"
             onClick={handleClose}
             disabled={Boolean(stage)}
-            className="btn-ghost min-h-11 flex-1 text-xs font-bold"
+            className="btn-ghost flex-1 text-xs font-bold"
           >
             Cancel
           </button>
@@ -242,7 +242,7 @@ export function AddHighlightModal({
             type="submit"
             disabled={busy || !file}
             data-testid="highlight-submit-btn"
-            className="btn-brand min-h-11 flex-1 text-xs font-bold"
+            className="btn-brand flex-1 text-xs font-bold"
           >
             {stage ? 'Uploading…' : 'Post Highlight'}
           </button>

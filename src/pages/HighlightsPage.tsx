@@ -129,7 +129,7 @@ export function HighlightsPage() {
           type="button"
           onClick={() => setAddOpen(true)}
           data-testid="add-highlight-btn"
-          className="btn-brand min-h-11 px-4 text-xs font-bold"
+          className="btn-brand px-4 text-xs font-bold"
         >
           + Add Highlight
         </button>

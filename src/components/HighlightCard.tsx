@@ -184,7 +184,7 @@ export function HighlightCard({
             aria-label={liked ? 'Unlike highlight' : 'Like highlight'}
             data-testid="highlight-like-btn"
             className={
-              'inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ' +
+              'inline-flex items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ' +
               (liked ? 'bg-brand-soft text-brand' : 'text-muted hover:bg-surface-2 hover:text-fg')
             }
           >
@@ -208,7 +208,7 @@ export function HighlightCard({
             onClick={() => onOpenComments(highlight)}
             aria-label="Open comments"
             data-testid="highlight-comment-btn"
-            className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+            className="inline-flex items-center gap-1.5 rounded-full px-3 text-xs font-bold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
           >
             <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
@@ -222,7 +222,7 @@ export function HighlightCard({
           onClick={() => void handleShare()}
           aria-label="Share highlight"
           data-testid="highlight-share-btn"
-          className="inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 text-xs font-bold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
+          className="inline-flex items-center gap-1.5 rounded-full px-3 text-xs font-bold text-muted transition-colors hover:bg-surface-2 hover:text-fg"
         >
           <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
             <circle cx="18" cy="5" r="3" />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addGamePlayerLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
@@ -80,6 +80,8 @@ export function HomePage() {
   const [selectedTeamId, setSelectedTeamId] = useState('')
   const [startFormOpen, setStartFormOpen] = useState(false)
   const [setupOpen, setSetupOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const creatingRef = useRef(false)
 
 
   useEffect(() => {
@@ -96,67 +98,74 @@ export function HomePage() {
   const teamNameById = new Map(teams.map((t) => [t.id, t.name]))
 
   async function createFromSetup(setup: GameSetupResult) {
-    if (!allowedToCreate) return
-    const actor = await getLocalUserId(user?.id ?? null)
-    const teamId = selectedTeamId || null
-    // Pre-seeded Lagos court with verified coordinates: pin the game so the Court Map
-    // & Leave-By Timer work without anyone dropping a pin by hand.
-    const seeded = courtChoice && !courtChoice.custom ? findLagosCourtByName(courtChoice.name) : findLagosCourtByName(court)
-    const seededPin = seeded && seeded.lat != null && seeded.lng != null ? seeded : null
-    const comp = setup.competition
-    const compHasPin = comp?.venue_lat != null && comp?.venue_lng != null
-    const game = await createGameLocal({
-      created_by: actor,
-      team_id: teamId,
-      title: title || (teamId ? (teamNameById.get(teamId) ?? 'Team game') : 'Pickup game'),
-      court_name: court || setup.competition?.venue_name?.trim() || '',
-      // Created in the Ready / Not started state: the clock starts only when Start is tapped on court.
-      status: 'scheduled',
-      target_score: setup.target_score,
-      period_format: setup.period_format,
-      period_mode: setup.period_mode,
-      period_duration_seconds: setup.period_duration_seconds,
-      home_label: setup.home_label,
-      away_label: setup.away_label,
-      side_size: setup.side_size ?? 5,
-      court_layout: setup.court_layout ?? 'full',
-      ...(comp
-        ? {
-            is_competition: comp.is_competition,
-            venue_name: comp.venue_name.trim() || court.trim() || null,
-            venue_address: comp.venue_address.trim() || (!compHasPin ? seededPin?.address ?? null : null),
-            venue_lat: compHasPin ? comp.venue_lat : seededPin?.lat ?? comp.venue_lat,
-            venue_lng: compHasPin ? comp.venue_lng : seededPin?.lng ?? comp.venue_lng,
-            scheduled_start_at: comp.scheduled_start_at,
-            arrival_buffer_mins: comp.arrival_buffer_mins,
-            traffic_level: comp.traffic_level,
-          }
-        : seededPin
+    if (!allowedToCreate || creating || creatingRef.current) return
+    creatingRef.current = true
+    setCreating(true)
+    try {
+      const actor = await getLocalUserId(user?.id ?? null)
+      const teamId = selectedTeamId || null
+      // Pre-seeded Lagos court with verified coordinates: pin the game so the Court Map
+      // & Leave-By Timer work without anyone dropping a pin by hand.
+      const seeded = courtChoice && !courtChoice.custom ? findLagosCourtByName(courtChoice.name) : findLagosCourtByName(court)
+      const seededPin = seeded && seeded.lat != null && seeded.lng != null ? seeded : null
+      const comp = setup.competition
+      const compHasPin = comp?.venue_lat != null && comp?.venue_lng != null
+      const game = await createGameLocal({
+        created_by: actor,
+        team_id: teamId,
+        title: title || (teamId ? (teamNameById.get(teamId) ?? 'Team game') : 'Pickup game'),
+        court_name: court || setup.competition?.venue_name?.trim() || '',
+        // Created in the Ready / Not started state: the clock starts only when Start is tapped on court.
+        status: 'scheduled',
+        target_score: setup.target_score,
+        period_format: setup.period_format,
+        period_mode: setup.period_mode,
+        period_duration_seconds: setup.period_duration_seconds,
+        home_label: setup.home_label,
+        away_label: setup.away_label,
+        side_size: setup.side_size ?? 5,
+        court_layout: setup.court_layout ?? 'full',
+        ...(comp
           ? {
-              venue_name: court.trim() || seededPin.name,
-              venue_address: seededPin.address,
-              venue_lat: seededPin.lat,
-              venue_lng: seededPin.lng,
+              is_competition: comp.is_competition,
+              venue_name: comp.venue_name.trim() || court.trim() || null,
+              venue_address: comp.venue_address.trim() || (!compHasPin ? seededPin?.address ?? null : null),
+              venue_lat: compHasPin ? comp.venue_lat : seededPin?.lat ?? comp.venue_lat,
+              venue_lng: compHasPin ? comp.venue_lng : seededPin?.lng ?? comp.venue_lng,
+              scheduled_start_at: comp.scheduled_start_at,
+              arrival_buffer_mins: comp.arrival_buffer_mins,
+              traffic_level: comp.traffic_level,
             }
-          : {}),
-    })
-    const onSide: Record<Side, number> = { home: 0, away: 0 }
-    for (const p of setup.players) {
-      const on_court = onSide[p.side] < gameSideSize({ side_size: setup.side_size ?? STARTERS_PER_SIDE })
-      onSide[p.side] += 1
-      await addGamePlayerLocal({
-        game_id: game.id, guest_name: p.name, user_id: p.user_id, side: p.side, on_court,
-        avatar_url: p.user_id && p.user_id === user?.id ? (profile?.avatar_url ?? null) : null,
-        jersey_number: p.position ?? null,
+          : seededPin
+            ? {
+                venue_name: court.trim() || seededPin.name,
+                venue_address: seededPin.address,
+                venue_lat: seededPin.lat,
+                venue_lng: seededPin.lng,
+              }
+            : {}),
       })
+      const onSide: Record<Side, number> = { home: 0, away: 0 }
+      for (const p of setup.players) {
+        const on_court = onSide[p.side] < gameSideSize({ side_size: setup.side_size ?? STARTERS_PER_SIDE })
+        onSide[p.side] += 1
+        await addGamePlayerLocal({
+          game_id: game.id, guest_name: p.name, user_id: p.user_id, side: p.side, on_court,
+          avatar_url: p.user_id && p.user_id === user?.id ? (profile?.avatar_url ?? null) : null,
+          jersey_number: p.position ?? null,
+        })
+      }
+      setSetupOpen(false)
+      setStartFormOpen(false)
+      setTitle('')
+      setCourtChoice(null)
+      setCourtMissing(false)
+      setSelectedTeamId('')
+      navigate('/games/' + game.id)
+    } finally {
+      creatingRef.current = false
+      setCreating(false)
     }
-    setSetupOpen(false)
-    setStartFormOpen(false)
-    setTitle('')
-    setCourtChoice(null)
-    setCourtMissing(false)
-    setSelectedTeamId('')
-    navigate('/games/' + game.id)
   }
 
   return (
@@ -245,7 +254,7 @@ export function HomePage() {
               </p>
             )}
           </div>
-          <button className="btn h-11 min-h-0 w-full text-sm" type="submit">Create game &amp; open Quick-Log</button>
+          <button className="btn h-11 min-h-0 w-full text-sm" type="submit" disabled={creating}>{creating ? 'Creating game…' : 'Create game & open Quick-Log'}</button>
           <p className="text-xs text-muted">Next: pick the game format, add players and assign sides</p>
         </form>
         )
