@@ -224,7 +224,7 @@ export function HomePage() {
               type="button"
               onClick={() => setStartFormOpen(false)}
               aria-label="Close start game form"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
             >
               ✕
             </button>

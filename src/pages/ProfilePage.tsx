@@ -205,7 +205,7 @@ export function ProfilePage() {
         <Link
           to="/highlights?add=1"
           data-testid="profile-add-highlight-link"
-          className="inline-flex min-h-11 items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
+          className="inline-flex items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
         >
           + Add Highlight
         </Link>
@@ -323,7 +323,7 @@ export function ProfilePage() {
           })
         }}
       />
-      <Link to="/onboarding" className="link-quiet inline-flex min-h-11 items-center text-sm">Update onboarding</Link>
+      <Link to="/onboarding" className="link-quiet inline-flex items-center text-sm">Update onboarding</Link>
 
       <form onSubmit={(e) => void save(e)} className="card space-y-3">
         <AvatarPicker value={avatar} onChange={edit(setAvatar)} />

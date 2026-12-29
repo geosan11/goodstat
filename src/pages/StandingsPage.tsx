@@ -192,7 +192,7 @@ export function StandingsPage() {
           onClick={() => setFiltersOpen(true)}
           aria-expanded={filtersOpen}
           data-testid="standings-filters-toggle"
-          className={'chip-filter min-h-11 shrink-0 px-3.5 ' + (activeFilterCount > 0 ? 'chip-filter-active' : '')}
+          className={'chip-filter min-h-9 shrink-0 px-3.5 ' + (activeFilterCount > 0 ? 'chip-filter-active' : '')}
         >
           <span>Filters</span>
           {activeFilterCount > 0 && (
@@ -220,7 +220,7 @@ export function StandingsPage() {
                 type="button"
                 data-testid="standings-filters-reset"
                 onClick={resetFilters}
-                className="btn-quiet min-h-11 px-2 text-xs"
+                className="btn-quiet min-h-9 px-2 text-xs"
               >
                 Reset
               </button>
@@ -229,7 +229,7 @@ export function StandingsPage() {
               type="button"
               onClick={() => setFiltersOpen(false)}
               aria-label="Close filters"
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-surface-2 text-sm font-black"
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-surface-2 text-sm font-black"
             >
               ✕
             </button>
@@ -261,7 +261,7 @@ export function StandingsPage() {
                   type="button"
                   aria-pressed={timeRange === tr.key}
                   onClick={() => setTimeRange(tr.key)}
-                  className={'chip-filter min-h-11 ' + (timeRange === tr.key ? 'chip-filter-active' : '')}
+                  className={'chip-filter min-h-9 ' + (timeRange === tr.key ? 'chip-filter-active' : '')}
                 >
                   {tr.label}
                 </button>
@@ -298,7 +298,7 @@ export function StandingsPage() {
                       type="button"
                       aria-pressed={activeState === st}
                       onClick={() => selectState(st)}
-                      className={'chip-filter min-h-11 ' + (activeState === st ? 'chip-filter-active' : '')}
+                      className={'chip-filter min-h-9 ' + (activeState === st ? 'chip-filter-active' : '')}
                     >
                       {st}
                     </button>
@@ -315,7 +315,7 @@ export function StandingsPage() {
                   type="button"
                   aria-pressed={activeCourt === c}
                   onClick={() => setCourt(c)}
-                  className={'chip-filter min-h-11 ' + (activeCourt === c ? 'chip-filter-active' : '')}
+                  className={'chip-filter min-h-9 ' + (activeCourt === c ? 'chip-filter-active' : '')}
                 >
                   {c}
                 </button>

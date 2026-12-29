@@ -349,7 +349,7 @@ export function EventDetailPage() {
             <button
               type="button"
               onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
-              className="inline-flex min-h-11 items-center rounded-full border border-line bg-surface px-3.5 text-xs font-bold text-muted hover:text-fg"
+              className="inline-flex min-h-9 items-center rounded-full border border-line bg-surface px-3.5 text-xs font-bold text-muted hover:text-fg"
             >
               {event.status === 'open' ? 'Close reg' : 'Reopen'}
             </button>
@@ -416,7 +416,7 @@ export function EventDetailPage() {
                 setRulesSaveErr(null)
                 setRulesEditorOpen(true)
               }}
-              className="btn-ghost inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              className="btn-ghost inline-flex items-center rounded-full px-4 text-xs font-bold"
             >
               {rulesEditorOpen ? 'Close rules editor' : 'Edit Rules'}
             </button>
@@ -425,7 +425,7 @@ export function EventDetailPage() {
                 type="button"
                 data-testid="restore-event-button"
                 onClick={() => { void updateEventLocal(event.id, { status: 'open' }) }}
-                className="btn-brand inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+                className="btn-brand inline-flex items-center rounded-full px-4 text-xs font-bold"
               >
                 Restore Event
               </button>
@@ -434,7 +434,7 @@ export function EventDetailPage() {
                 type="button"
                 data-testid="cancel-event-button"
                 onClick={() => setCancelConfirmOpen(true)}
-                className="inline-flex min-h-11 items-center rounded-full bg-surface-2 px-4 text-xs font-bold text-danger"
+                className="inline-flex min-h-9 items-center rounded-full bg-surface-2 px-4 text-xs font-bold text-danger"
               >
                 Cancel Event
               </button>
