@@ -55,6 +55,10 @@ export interface StandingsTableProps {
   emptyText?: string
   /** Optional key suffix for rank snapshot persistence (e.g. time range). */
   snapshotScope?: string
+  /** Render only the first N ranked rows. Ranks, deltas, the podium and the entry count use all rows. */
+  visibleCount?: number
+  /** Reveal more rows when "Jump to you" points at a row that is not rendered yet. */
+  onRevealRows?: (needed: number) => void
 }
 
 const pillBase = 'chip-filter h-9 shrink-0 px-3 text-[11px] font-bold uppercase tracking-[0.06em]'
@@ -215,7 +219,7 @@ const td = 'px-2 py-2.5 text-right text-sm tabular-nums'
 
 /** Flashscore-inspired standings table with FLIP rank-movement animations and rank-delta pills. */
 export function StandingsTable({
-  rows, variant, title, category, onCategoryChange, mode, onModeChange, highlightId, emptyText, snapshotScope,
+  rows, variant, title, category, onCategoryChange, mode, onModeChange, highlightId, emptyText, snapshotScope, visibleCount, onRevealRows,
 }: StandingsTableProps) {
   const [innerMode, setInnerMode] = useState<StandingsMode>('overall')
   const [innerCat, setInnerCat] = useState<PlayerCategory>('overall')
@@ -303,9 +307,24 @@ export function StandingsTable({
   const myRow = myIndex >= 0 ? rows[myIndex] : null
   const myDelta = myRow ? deltas[myRow.id] : undefined
 
+  const pendingJump = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    if (!pendingJump.current || pendingJump.current !== highlightId) return
+    const el = rowEls.current.get(pendingJump.current)
+    if (el) {
+      pendingJump.current = null
+      el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
+    }
+  }, [visibleCount, highlightId])
+
   function jumpToSelf() {
     if (!highlightId) return
     const el = rowEls.current.get(highlightId)
+    if (!el && onRevealRows && myIndex >= 0) {
+      pendingJump.current = highlightId
+      onRevealRows(myIndex + 1)
+      return
+    }
     el?.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' })
   }
 
@@ -390,7 +409,7 @@ export function StandingsTable({
               </tr>
             </thead>
             <tbody>
-              {rows.map((row, i) => {
+              {(visibleCount == null ? rows : rows.slice(0, visibleCount)).map((row, i) => {
                 const rank = i + 1
                 const isMe = Boolean(highlightId && row.id === highlightId)
                 const delta = deltas[row.id]

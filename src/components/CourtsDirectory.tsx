@@ -8,6 +8,8 @@ import { courtTargetId } from '../lib/followsAndAlerts'
 import { LAGOS_COURTS, lagosCourtAreas, searchLagosCourts, type LagosCourt } from '../data/lagosCourts'
 import { computeCourtActivityMap, courtKey, UNLISTED_COURT, type CourtActivity } from '../lib/standings'
 import type { Game, GameEvent, GamePlayer, Profile } from '../lib/types'
+import { useBatchedRows } from '../lib/listPaging'
+import { ListLoadMore } from './ListLoadMore'
 
 type QuickFilter = 'all' | 'active' | 'indoor' | 'outdoor'
 
@@ -136,6 +138,8 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
     })
   }, [allCourts, quickFilter, area, query])
 
+  const batch = useBatchedRows(courts, [quickFilter, area, query.trim().toLowerCase()].join('|'))
+
   function logAtCourt(courtName: string) {
     setSelected(null)
     navigate('/', { state: { startGame: true, courtName } })
@@ -202,7 +206,7 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
         </p>
       ) : (
         <ul className="space-y-2" data-testid="courts-directory-list">
-          {courts.map((c) => {
+          {courts.slice(0, batch.visibleCount).map((c) => {
             const act = c.activity
             const king = act?.kingOfCourt ?? null
             const lastLabel = formatLastPlayed(act?.lastPlayedAt ?? null)
@@ -279,6 +283,9 @@ export function CourtsDirectory({ games = [], players = [], events = [], profile
             )
           })}
         </ul>
+      )}
+      {courts.length > 0 && (
+        <ListLoadMore sentinelRef={batch.sentinelRef} loadingMore={false} done={batch.done} testId="courts-directory-load-more" />
       )}
 
       <SheetModal

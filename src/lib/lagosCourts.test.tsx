@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen, within } from '@testing-library/react'
+import { act, cleanup, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router-dom'
 import { AuthProvider } from '../auth/AuthProvider'
@@ -217,9 +217,40 @@ describe('Pre-seeded courts directory follow', () => {
     await user.click(screen.getByRole('tab', { name: 'Courts' }))
     const dir = await screen.findByTestId('courts-directory')
     const rows = within(dir).getAllByTestId('courts-directory-row')
-    expect(rows).toHaveLength(37)
-    expect(within(dir).getAllByTestId('follow-court')).toHaveLength(37)
+    expect(rows).toHaveLength(10)
+    expect(within(dir).getAllByTestId('follow-court')).toHaveLength(10)
     expect(within(rows[0]).getByText(/Outdoor|Indoor/)).toBeInTheDocument()
+
+    // All 37 courts remain reachable by scrolling, 10 at a time.
+    let callback: IntersectionObserverCallback | null = null
+    class IO {
+      constructor(cb: IntersectionObserverCallback) { callback = cb }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+      takeRecords() { return [] }
+    }
+    vi.stubGlobal('IntersectionObserver', IO)
+    try {
+      // Remount so the sentinel attaches to the stubbed observer.
+      cleanup()
+      render(<AuthProvider><MemoryRouter><StandingsPage /></MemoryRouter></AuthProvider>)
+      await user.click(await screen.findByRole('tab', { name: 'Courts' }))
+      const remounted = await screen.findByTestId('courts-directory')
+      for (let i = 0; i < 3; i++) {
+        expect(within(remounted).getByTestId('courts-directory-load-more')).toBeInTheDocument()
+        await act(async () => {
+          callback?.([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver)
+        })
+      }
+      const all = within(remounted).getAllByTestId('courts-directory-row')
+      expect(all).toHaveLength(37)
+      expect(new Set(all.map((r) => r.getAttribute('data-slug'))).size).toBe(37)
+      expect(within(remounted).getAllByTestId('follow-court')).toHaveLength(37)
+      expect(within(remounted).queryByTestId('courts-directory-load-more')).not.toBeInTheDocument()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('searches the directory and follows / unfollows a court with target type court', async () => {

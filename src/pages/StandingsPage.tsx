@@ -19,6 +19,8 @@ import { BackButton } from '../components/BackButton'
 import { VerificationSummary } from '../components/GameVerification'
 import { MostImprovedSection } from '../components/MostImprovedSection'
 import { computeMostImproved } from '../lib/mostImproved'
+import { useBatchedRows } from '../lib/listPaging'
+import { ListLoadMore } from '../components/ListLoadMore'
 
 type Tab = 'players' | 'courts' | 'teams'
 const TABS: { key: Tab; label: string }[] = [
@@ -127,6 +129,14 @@ export function StandingsPage() {
   const teamRows = useMemo(() => computeTeamStandings(teams ?? [], boardGames, players ?? [], events ?? []).map((t): StandingsRow => ({
     id: t.teamId, name: t.name, mp: t.mp, w: t.w, l: t.l, pct: t.pct, form: t.form,
   })), [boardGames, teams, players, events])
+
+  // Rankings are computed from ALL games above; only the rendered rows are batched 10 at a time.
+  const playerBatch = useBatchedRows(playerRows, [tab, activeCourt, activeState, category, timeRange, playerQuery.trim().toLowerCase(), minGames].join('|'))
+  const courtBatch = useBatchedRows(courtRows, [tab, activeCourt, activeState, timeRange].join('|'))
+  const teamBatch = useBatchedRows(teamRows, [tab, activeCourt, activeState, timeRange, teamMode].join('|'))
+
+  const followCourtBatch = useBatchedRows(courtRows, [tab, activeCourt, activeState, timeRange, 'follow-courts'].join('|'))
+  const followTeamBatch = useBatchedRows(teamRows, [tab, activeCourt, activeState, timeRange, teamMode, 'follow-teams'].join('|'))
 
   const hasCompleted = (games ?? []).some((g) => g.status === 'completed' && !g.is_forfeit)
 
@@ -360,25 +370,34 @@ export function StandingsPage() {
             onCategoryChange={setCategory}
             highlightId={uid ? 'u:' + uid : null}
             snapshotScope={timeRange}
+            visibleCount={playerBatch.visibleCount}
+            onRevealRows={playerBatch.ensureVisible}
             emptyText={playerQuery.trim() ? 'No player matches your search.' : 'No players recorded in completed games at this court yet.'}
           />
+          {playerRows.length > 0 && (
+            <ListLoadMore sentinelRef={playerBatch.sentinelRef} loadingMore={false} done={playerBatch.done} testId="standings-players-load-more" />
+          )}
           <MostImprovedSection rows={mostImproved} />
         </div>
       ) : tab === 'courts' ? (
         <div className="space-y-3" role="tabpanel">
           <CourtsDirectory games={games ?? []} players={players ?? []} events={events ?? []} profiles={profiles ?? []} />
-          <StandingsTable variant="courts" rows={courtRows} title="Courts" emptyText="No completed games at any court yet." />
+          <StandingsTable variant="courts" rows={courtRows} title="Courts" visibleCount={courtBatch.visibleCount} emptyText="No completed games at any court yet." />
+          {courtRows.length > 0 && (
+            <ListLoadMore sentinelRef={courtBatch.sentinelRef} loadingMore={false} done={courtBatch.done} testId="standings-courts-load-more" />
+          )}
           {courtRows.length > 0 && (
             <details className="card group !py-2.5" data-testid="standings-follow-courts">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow courts for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
               <ul className="mt-2 space-y-0.5">
-                {courtRows.map((c) => (
+                {courtRows.slice(0, followCourtBatch.visibleCount).map((c) => (
                   <li key={c.id} className="flex items-center justify-between gap-2 py-1.5">
                     <span className="min-w-0 truncate text-xs font-semibold">{c.name}</span>
                     <FollowButton compact targetType="court" targetId={courtTargetId(c.name)} label={c.name} />
                   </li>
                 ))}
               </ul>
+              <ListLoadMore sentinelRef={followCourtBatch.sentinelRef} loadingMore={false} done={followCourtBatch.done} testId="standings-follow-courts-load-more" />
             </details>
           )}
         </div>
@@ -390,19 +409,24 @@ export function StandingsPage() {
             title="Teams"
             mode={teamMode}
             onModeChange={setTeamMode}
+            visibleCount={teamBatch.visibleCount}
             emptyText="No named teams in completed games yet. Give the sides names (e.g. “Younger Guys” vs “Veterans”) when starting a game."
           />
+          {teamRows.length > 0 && (
+            <ListLoadMore sentinelRef={teamBatch.sentinelRef} loadingMore={false} done={teamBatch.done} testId="standings-teams-load-more" />
+          )}
           {teamRows.length > 0 && (
             <details className="card group !py-2.5" data-testid="standings-follow-teams">
               <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-bold select-none"><span>Follow teams for live start alerts</span><span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span></summary>
               <ul className="mt-2 space-y-0.5">
-                {teamRows.map((t) => (
+                {teamRows.slice(0, followTeamBatch.visibleCount).map((t) => (
                   <li key={t.id} className="flex items-center justify-between gap-2 py-1.5">
                     <span className="min-w-0 truncate text-xs font-semibold">{t.name}</span>
                     <FollowButton compact targetType="team" targetId={t.id} label={t.name} />
                   </li>
                 ))}
               </ul>
+              <ListLoadMore sentinelRef={followTeamBatch.sentinelRef} loadingMore={false} done={followTeamBatch.done} testId="standings-follow-teams-load-more" />
             </details>
           )}
         </div>

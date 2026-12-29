@@ -177,3 +177,63 @@ export async function readAscPage<T extends { id: string }>(opts: {
     done: items.length <= size,
   }
 }
+
+/**
+ * Batch rendering for a list that must be computed in full (e.g. rankings).
+ * Shows the first `pageSize` rows, then `pageSize` more each time the sentinel nears the bottom.
+ * The cursor is an index into the computed list. Changing `resetKey` (filters) goes back to the first page.
+ */
+export function useBatchedRows<T>(rows: readonly T[], resetKey: string, pageSize = LIST_PAGE_SIZE) {
+  const [state, setState] = useState({ key: resetKey, count: pageSize })
+  const busy = useRef(false)
+  // A new filter set shows its first page immediately, before the stored count is reset.
+  if (state.key !== resetKey) {
+    setState({ key: resetKey, count: pageSize })
+    busy.current = false
+  }
+  const count = state.key === resetKey ? state.count : pageSize
+  useEffect(() => { busy.current = false }, [count, resetKey])
+
+  const visibleCount = Math.min(count, rows.length)
+  const done = count >= rows.length
+  const doneRef = useRef(done)
+  doneRef.current = done
+
+  const loadMore = useCallback(() => {
+    if (busy.current || doneRef.current) return
+    busy.current = true
+    setState((prev) => prev.key === resetKey ? { key: resetKey, count: prev.count + pageSize } : prev)
+  }, [pageSize, resetKey])
+
+  const ensureVisible = useCallback((needed: number) => {
+    setState((prev) => {
+      const current = prev.key === resetKey ? prev.count : pageSize
+      const next = Math.ceil(needed / pageSize) * pageSize
+      return next > current ? { key: resetKey, count: next } : prev
+    })
+  }, [pageSize, resetKey])
+
+  const observer = useRef<IntersectionObserver | null>(null)
+  const nodeRef = useRef<Element | null>(null)
+  const loadMoreRef = useRef(loadMore)
+  loadMoreRef.current = loadMore
+
+  const observe = useCallback(() => {
+    observer.current?.disconnect()
+    observer.current = null
+    const node = nodeRef.current
+    if (!node || typeof IntersectionObserver === 'undefined') return
+    observer.current = new IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadMoreRef.current()
+    }, { rootMargin: '300px 0px' })
+    observer.current.observe(node)
+  }, [])
+
+  const sentinelRef = useCallback((node: Element | null) => {
+    nodeRef.current = node
+    observe()
+  }, [observe])
+  useEffect(() => () => observer.current?.disconnect(), [])
+
+  return { visibleCount, done, loadMore, ensureVisible, sentinelRef, cursor: visibleCount }
+}
