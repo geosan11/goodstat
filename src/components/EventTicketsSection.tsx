@@ -206,34 +206,49 @@ export function EventTicketsSection({
 
   return (
     <div className="space-y-4">
-      {/* Live 16-Team Paid Progress & Dynamic Prize Pot */}
-      <div className="card space-y-2.5" data-testid="tournament-pot-card">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="overline">Tournament Pot · {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of Team Fees</span>
-            <p className="type-title mt-0.5 tabular-nums text-fg" data-testid="dynamic-prize-pot">
-              {formatNaira(progress.dynamicPrizePotNgn)}
-            </p>
+      {isHost ? (
+        <>
+        {/* Live 16-Team Paid Progress & Dynamic Prize Pot */}
+        <div className="card space-y-2.5" data-testid="tournament-pot-card">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <span className="overline">Tournament Pot · {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of Team Fees</span>
+              <p className="type-title mt-0.5 tabular-nums text-fg" data-testid="dynamic-prize-pot">
+                {formatNaira(progress.dynamicPrizePotNgn)}
+              </p>
+            </div>
+            <div className="text-right">
+              <p className="text-sm font-extrabold tabular-nums text-brand" data-testid="paid-teams-count">
+                {progress.paidTeams}/{progress.maxTeams} Teams Paid
+              </p>
+              <p className="text-[11px] text-muted tabular-nums">
+                Target pot {formatNaira(progress.targetPrizePotNgn)}
+              </p>
+            </div>
           </div>
-          <div className="text-right">
-            <p className="text-sm font-extrabold tabular-nums text-brand" data-testid="paid-teams-count">
-              {progress.paidTeams}/{progress.maxTeams} Teams Paid
-            </p>
-            <p className="text-[11px] text-muted tabular-nums">
-              Target pot {formatNaira(progress.targetPrizePotNgn)}
-            </p>
+          <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
+            <div
+              className="h-full rounded-full bg-brand-fill transition-all"
+              style={{ width: progress.pct + '%' }}
+            />
           </div>
+          <p className="text-[11px] text-muted">
+            Spectator tickets ({paidSpectatorCount}) and Fuel Packs ({paidSnackCount}) are tracked separately and never take team roster slots.
+          </p>
         </div>
-        <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
-          <div
-            className="h-full rounded-full bg-brand-fill transition-all"
-            style={{ width: progress.pct + '%' }}
-          />
+
+        </>
+      ) : (
+        <div className="card space-y-2.5" data-testid="tournament-pot-card">
+          <span className="overline">Tournament Pot · {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of Team Fees</span>
+          <p className="text-sm font-bold text-fg" data-testid="tournament-pot-terms">
+            Prize pool: {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of collected team entry fees
+          </p>
+          <p className="text-[11px] text-muted">
+            Spectator tickets and Fuel Packs are tracked separately and never take team roster slots.
+          </p>
         </div>
-        <p className="text-[11px] text-muted">
-          Spectator tickets ({paidSpectatorCount}) and Fuel Packs ({paidSnackCount}) are tracked separately and never take team roster slots.
-        </p>
-      </div>
+        )}
 
       {/* User's Active QR Ticket Passes */}
       {ownTickets.length > 0 && (

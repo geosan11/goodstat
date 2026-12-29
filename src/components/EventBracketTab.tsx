@@ -23,7 +23,7 @@ import type { BracketMatch, BracketRound, GoodstatEvent } from '../lib/types'
 interface Props {
   event: GoodstatEvent
   matches: readonly BracketMatch[]
-  paidTeamCount: number
+  paidTeamCount?: number
   canManageBracket: boolean
   canOfficialize: boolean
   actorUserId: string
@@ -168,7 +168,7 @@ export function EventBracketTab({
             <div>
               <h2 className="type-section text-fg">16-Team Knockout Bracket</h2>
               <p className="type-meta text-muted">
-                {paidTeamCount}/16 paid teams · 15 games (R16 → QF → SF → Final)
+                {actorUserId === event.host_user_id && paidTeamCount != null ? paidTeamCount + '/16 paid teams · ' : ''}15 games (R16 → QF → SF → Final)
               </p>
             </div>
             <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 rounded-full border border-line bg-surface-2 px-3 text-xs font-bold text-fg">

@@ -372,12 +372,14 @@ export function EventDetailPage() {
           <div>
             <p className="overline">Organizer · Team threshold</p>
             <dl className="mt-1">
-              <div className="flex items-baseline justify-between gap-3 py-1">
-                <dt className="text-xs font-semibold text-muted">Registered teams</dt>
-                <dd data-testid="registered-team-count" className="text-sm font-bold text-fg tabular-nums">
-                  {registeredTeamCount} (minimum {MIN_TEAM_THRESHOLD})
-                </dd>
-              </div>
+              {isHost && (
+                <div className="flex items-baseline justify-between gap-3 py-1">
+                  <dt className="text-xs font-semibold text-muted">Registered teams</dt>
+                  <dd data-testid="registered-team-count" className="text-sm font-bold text-fg tabular-nums">
+                    {registeredTeamCount} (minimum {MIN_TEAM_THRESHOLD})
+                  </dd>
+                </div>
+              )}
               <div className="flex items-baseline justify-between gap-3 py-1">
                 <dt className="text-xs font-semibold text-muted">Entry-fee target</dt>
                 <dd data-testid="entry-fee-target" className="text-right text-sm font-bold text-fg tabular-nums">
@@ -387,14 +389,16 @@ export function EventDetailPage() {
                   </span>
                 </dd>
               </div>
-              <div className="flex items-baseline justify-between gap-3 py-1">
-                <dt className="text-xs font-semibold text-muted">Collected entry fees</dt>
-                <dd className="text-sm font-bold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</dd>
-              </div>
+              {isHost && (
+                <div className="flex items-baseline justify-between gap-3 py-1">
+                  <dt className="text-xs font-semibold text-muted">Collected entry fees</dt>
+                  <dd className="text-sm font-bold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</dd>
+                </div>
+              )}
             </dl>
           </div>
 
-          {!isCancelled && registeredTeamCount < MIN_TEAM_THRESHOLD && (
+          {isHost && !isCancelled && registeredTeamCount < MIN_TEAM_THRESHOLD && (
             <p data-testid="min-team-warning" role="status" className="rounded-xl bg-brand-fill/10 px-3 py-2.5 text-xs font-bold text-brand">
               {MIN_TEAM_WARNING}
             </p>
@@ -523,32 +527,38 @@ export function EventDetailPage() {
             <p className="text-base font-extrabold text-brand tabular-nums">
               {event.registration_fee_ngn > 0 ? formatNaira(event.registration_fee_ngn) : 'Free'}
             </p>
-            <p className="text-[11px] font-semibold text-muted tabular-nums">
-              {pool.totalRegistered}/{event.max_players} spots
-            </p>
+            {isHost && (
+              <>
+              <p className="text-[11px] font-semibold text-muted tabular-nums">
+                {pool.totalRegistered}/{event.max_players} spots
+              </p>
+              </>
+            )}
           </div>
         </div>
 
-        <div className="space-y-1.5">
-          <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
-            <span className="text-fg">
-              {event.registration_fee_ngn > 0
-                ? formatNaira(pool.collectedNgn) + ' collected'
-                : pool.totalRegistered + ' registered'}
-            </span>
-            <span className="text-muted">
-              {event.registration_fee_ngn > 0
-                ? 'Target ' + formatNaira(pool.targetPoolNgn) + ' (' + pool.paidCount + '/' + pool.totalRegistered + ' paid)'
-                : pool.spotsRemaining + ' spots left'}
-            </span>
+        {isHost && (
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
+              <span className="text-fg">
+                {event.registration_fee_ngn > 0
+                  ? formatNaira(pool.collectedNgn) + ' collected'
+                  : pool.totalRegistered + ' registered'}
+              </span>
+              <span className="text-muted">
+                {event.registration_fee_ngn > 0
+                  ? 'Target ' + formatNaira(pool.targetPoolNgn) + ' (' + pool.paidCount + '/' + pool.totalRegistered + ' paid)'
+                  : pool.spotsRemaining + ' spots left'}
+              </span>
+            </div>
+            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
+              <div
+                className="h-full rounded-full bg-brand-fill transition-all"
+                style={{ width: pool.collectionPct + '%' }}
+              />
+            </div>
           </div>
-          <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
-            <div
-              className="h-full rounded-full bg-brand-fill transition-all"
-              style={{ width: pool.collectionPct + '%' }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {canManageRoster && (
@@ -766,7 +776,7 @@ export function EventDetailPage() {
             </div>
           )}
 
-          <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={pool.collectedNgn} />
+          <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={isHost ? pool.collectedNgn : 0} showPaymentFigures={isHost} />
 
           {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
           {event.jersey_notes && (
@@ -798,7 +808,7 @@ export function EventDetailPage() {
         <EventBracketTab
           event={event}
           matches={bracketMatches}
-          paidTeamCount={pool.paidCount}
+          paidTeamCount={isHost ? pool.paidCount : undefined}
           canManageBracket={canManageRoster}
           canOfficialize={canOfficializeBracket}
           actorUserId={uid ?? 'local'}
@@ -811,9 +821,9 @@ export function EventDetailPage() {
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5">
               {([
-                ['all', 'All (' + activeRegs.length + ')'],
-                ['paid', 'Paid (' + pool.paidCount + ')'],
-                ['pending', 'Pending (' + pool.pendingCount + ')'],
+                ['all', isHost ? 'All (' + activeRegs.length + ')' : 'All'],
+                ['paid', isHost ? 'Paid (' + pool.paidCount + ')' : 'Paid'],
+                ['pending', isHost ? 'Pending (' + pool.pendingCount + ')' : 'Pending'],
               ] as [RosterFilter, string][]).map(([val, label]) => (
                 <button
                   key={val}
@@ -962,22 +972,26 @@ export function EventDetailPage() {
               </span>
             </div>
             <div className="grid grid-cols-3 gap-2 text-center">
-              <div className="rounded-xl bg-surface-2 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-muted">Collected</p>
-                <p className="mt-0.5 text-xs font-extrabold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</p>
-              </div>
+              {isHost && (
+                <div className="rounded-xl bg-surface-2 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-muted">Collected</p>
+                  <p className="mt-0.5 text-xs font-extrabold text-fg tabular-nums">{formatNaira(pool.collectedNgn)}</p>
+                </div>
+              )}
               <div className="rounded-xl bg-surface-2 p-2.5">
                 <p className="text-[10px] font-bold uppercase text-muted">Org Payouts</p>
                 <p className="mt-0.5 text-xs font-extrabold text-fg tabular-nums">{formatNaira(pool.agreedPayoutsNgn)}</p>
                 <p className="text-[10px] text-muted tabular-nums">{formatNaira(pool.paidPayoutsNgn)} paid</p>
               </div>
-              <div className="rounded-xl bg-surface-2 p-2.5">
-                <p className="text-[10px] font-bold uppercase text-muted">Net Pool</p>
-                <p className={'mt-0.5 text-xs font-extrabold tabular-nums ' + (pool.netPoolNgn >= 0 ? 'text-ok' : 'text-danger')}>
-                  {formatNaira(pool.netPoolNgn)}
-                </p>
-                <p className="text-[10px] text-muted">after prep</p>
-              </div>
+              {isHost && (
+                <div className="rounded-xl bg-surface-2 p-2.5">
+                  <p className="text-[10px] font-bold uppercase text-muted">Net Pool</p>
+                  <p className={'mt-0.5 text-xs font-extrabold tabular-nums ' + (pool.netPoolNgn >= 0 ? 'text-ok' : 'text-danger')}>
+                    {formatNaira(pool.netPoolNgn)}
+                  </p>
+                  <p className="text-[10px] text-muted">after prep</p>
+                </div>
+              )}
             </div>
           </div>
 
@@ -1247,9 +1261,9 @@ export function EventDetailPage() {
             </div>
             <p className="text-xs text-muted tabular-nums">
               Planned logistics: <span className="font-bold text-fg">{formatNaira(pool.checklistBudgetNgn)}</span>
-              {' · '}Collected: <span className="font-bold text-fg">{formatNaira(pool.collectedNgn)}</span>
+              {isHost && <>{' · '}Collected: <span className="font-bold text-fg">{formatNaira(pool.collectedNgn)}</span></>}
             </p>
-            {pool.checklistBudgetNgn > 0 && pool.collectedNgn >= pool.checklistBudgetNgn && (
+            {isHost && pool.checklistBudgetNgn > 0 && pool.collectedNgn >= pool.checklistBudgetNgn && (
               <p className="rounded-lg bg-ok/15 px-2.5 py-1.5 text-xs font-bold text-ok">
                 Collected fees cover the planned jersey &amp; court budget!
               </p>

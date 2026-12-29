@@ -229,7 +229,9 @@ export function EventScannerPage() {
         <span className="overline">Offline Staff Scanner · {event.event_code}</span>
         <h1 className="type-title text-fg">{event.title}</h1>
         <p className="text-xs text-muted">
-          {cachedPaidCount} paid passes cached locally for offline validation.
+          {event.host_user_id === uid
+            ? cachedPaidCount + ' paid passes cached locally for offline validation.'
+            : 'Passes are available locally for offline validation.'}
         </p>
         {syncMsg && <p className="text-xs font-semibold text-fg">{syncMsg}</p>}
       </div>

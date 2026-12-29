@@ -310,7 +310,7 @@ export function EventsPage() {
             const evChk = checklist.filter((c) => c.event_id === ev.id)
             const pool = computeEventPool(ev, evRegs, evOrgs, evChk)
             const ownReg = evRegs.find((r) => !r.deleted_at && r.payment_status !== 'refunded' && r.user_id === uid)
-            const isHost = ev.host_user_id === uid
+            const isHost = Boolean(uid && ev.host_user_id === uid)
             const isCoOrg = evOrgs.some((o) => !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity))
 
             return (
@@ -367,30 +367,38 @@ export function EventsPage() {
                       <p className="text-sm font-extrabold text-fg tabular-nums">
                         {ev.registration_fee_ngn > 0 ? formatNaira(ev.registration_fee_ngn) : 'Free'}
                       </p>
-                      <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
-                        {pool.totalRegistered}/{ev.max_players} spots
-                      </p>
+                      {isHost && (
+                        <>
+                        <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                          {pool.totalRegistered}/{ev.max_players} spots
+                        </p>
+                        </>
+                      )}
                     </div>
                   </div>
 
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px] font-semibold text-muted tabular-nums">
-                      <span>
-                        {ev.registration_fee_ngn > 0
-                          ? formatNaira(pool.collectedNgn) + ' / ' + formatNaira(pool.targetPoolNgn) + ' pool'
-                          : pool.totalRegistered + ' registered'}
-                      </span>
-                      <span>
-                        {pool.paidCount} paid · {pool.checklistCompletedCount}/{pool.checklistTotalCount} prep
-                      </span>
+                  {isHost ? (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between text-[11px] font-semibold text-muted tabular-nums">
+                        <span>
+                          {ev.registration_fee_ngn > 0
+                            ? formatNaira(pool.collectedNgn) + ' / ' + formatNaira(pool.targetPoolNgn) + ' pool'
+                            : pool.totalRegistered + ' registered'}
+                        </span>
+                        <span>
+                          {pool.paidCount} paid · {pool.checklistCompletedCount}/{pool.checklistTotalCount} prep
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
+                        <div
+                          className="h-full rounded-full bg-brand-fill transition-all"
+                          style={{ width: pool.collectionPct + '%' }}
+                        />
+                      </div>
                     </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-2">
-                      <div
-                        className="h-full rounded-full bg-brand-fill transition-all"
-                        style={{ width: pool.collectionPct + '%' }}
-                      />
-                    </div>
-                  </div>
+                  ) : (
+                    <p className="text-[11px] font-semibold text-muted tabular-nums">{pool.checklistCompletedCount}/{pool.checklistTotalCount} prep</p>
+                  )}
                 </Link>
               </li>
             )

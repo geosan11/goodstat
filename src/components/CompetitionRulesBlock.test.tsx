@@ -16,15 +16,15 @@ const base: CompetitionRules = {
 
 describe('CompetitionRulesBlock', () => {
   it('renders nothing for legacy events without rules', () => {
-    const { container } = render(<CompetitionRulesBlock rules={undefined} />)
+    const { container } = render(<CompetitionRulesBlock showPaymentFigures rules={undefined} />)
     expect(container).toBeEmptyDOMElement()
-    const second = render(<CompetitionRulesBlock rules={null} />)
+    const second = render(<CompetitionRulesBlock showPaymentFigures rules={null} />)
     expect(second.container).toBeEmptyDOMElement()
   })
 
   it('renders mixed rules with both divisions, the live percentage prize pool and verbatim custom rules', () => {
     // 10 male vs 6 female of ₦160,000 collected at 50% = ₦80,000 pool → ₦50,000 male / ₦30,000 female.
-    render(<CompetitionRulesBlock rules={base} collectedEntryFeesNgn={160000} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={base} collectedEntryFeesNgn={160000} />)
     expect(screen.getByTestId('rules-division')).toHaveTextContent('Mixed')
     expect(screen.getByTestId('rules-male-teams')).toHaveTextContent('10 teams')
     expect(screen.getByTestId('rules-female-teams')).toHaveTextContent('6 teams')
@@ -46,26 +46,26 @@ describe('CompetitionRulesBlock', () => {
   })
 
   it('uses 70% when the organizer selected it and defaults legacy rules without prize_percent to 50%', () => {
-    const { unmount } = render(<CompetitionRulesBlock rules={{ ...base, prize_percent: 70 }} collectedEntryFeesNgn={100000} />)
+    const { unmount } = render(<CompetitionRulesBlock showPaymentFigures rules={{ ...base, prize_percent: 70 }} collectedEntryFeesNgn={100000} />)
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('70% of collected entry fees')
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦70,000')
     unmount()
     const legacy = { ...base } as CompetitionRules
     delete legacy.prize_percent
-    render(<CompetitionRulesBlock rules={legacy} collectedEntryFeesNgn={100000} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={legacy} collectedEntryFeesNgn={100000} />)
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('50% of collected entry fees')
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦50,000')
   })
 
   it('ignores legacy fixed prize amounts and shows ₦0 before any fees are collected', () => {
-    render(<CompetitionRulesBlock rules={{ ...base, male_prize_winner_ngn: 500000, female_prize_winner_ngn: 300000 }} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={{ ...base, male_prize_winner_ngn: 500000, female_prize_winner_ngn: 300000 }} />)
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦0')
     expect(screen.queryByText('₦500,000')).not.toBeInTheDocument()
     expect(screen.queryByText('₦300,000')).not.toBeInTheDocument()
   })
 
   it('renders all-male rules without female teams, minimum female players or female prizes', () => {
-    render(<CompetitionRulesBlock rules={{ ...base, gender_division: 'all_male', min_female_players: 0, coach_counts_toward_cap: true }} collectedEntryFeesNgn={100000} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={{ ...base, gender_division: 'all_male', min_female_players: 0, coach_counts_toward_cap: true }} collectedEntryFeesNgn={100000} />)
     expect(screen.getByTestId('rules-division')).toHaveTextContent('All Male')
     expect(screen.getByTestId('rules-male-teams')).toBeInTheDocument()
     expect(screen.queryByTestId('rules-female-teams')).not.toBeInTheDocument()
@@ -76,7 +76,7 @@ describe('CompetitionRulesBlock', () => {
   })
 
   it('renders all-female rules without male teams or male prizes', () => {
-    render(<CompetitionRulesBlock rules={{ ...base, gender_division: 'all_female', min_female_players: 8 }} collectedEntryFeesNgn={100000} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={{ ...base, gender_division: 'all_female', min_female_players: 8 }} collectedEntryFeesNgn={100000} />)
     expect(screen.getByTestId('rules-division')).toHaveTextContent('All Female')
     expect(screen.queryByTestId('rules-male-teams')).not.toBeInTheDocument()
     expect(screen.getByTestId('rules-female-teams')).toHaveTextContent('6 teams')
@@ -86,7 +86,7 @@ describe('CompetitionRulesBlock', () => {
   })
 
   it('uses no borders or dividers (spacing and surface only)', () => {
-    render(<CompetitionRulesBlock rules={base} />)
+    render(<CompetitionRulesBlock showPaymentFigures rules={base} />)
     const block = screen.getByTestId('competition-rules-block')
     expect(block.className).toContain('card')
     expect(block.querySelectorAll('[class*="border"], hr')).toHaveLength(0)

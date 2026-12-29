@@ -28,11 +28,11 @@ function PrizeRows({ title, prize, prefix }: { title: string; prize: DivisionPri
  * Read-only competition rules on the Event Detail Overview tab. Renders nothing for legacy events.
  * Prizes are computed live: prize_percent% of collected entry fees, split across configured divisions.
  */
-export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0 }: { rules?: CompetitionRules | null; collectedEntryFeesNgn?: number }) {
+export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0, showPaymentFigures = false }: { rules?: CompetitionRules | null; collectedEntryFeesNgn?: number; showPaymentFigures?: boolean }) {
   if (!rules || !rules.gender_division) return null
   const male = hasMaleDivision(rules.gender_division)
   const female = hasFemaleDivision(rules.gender_division)
-  const pool = computeLivePrizePool(rules, collectedEntryFeesNgn)
+  const pool = computeLivePrizePool(rules, showPaymentFigures ? collectedEntryFeesNgn : 0)
   const teams = (n: number) => n + (n === 1 ? ' team' : ' teams')
   return (
     <section data-testid="competition-rules-block" aria-labelledby="event-rules-heading" className="card space-y-2">
@@ -53,22 +53,41 @@ export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0 }: { ru
           testId="rules-coach"
         />
       </dl>
-      <div className="pt-2" data-testid="live-prize-pool">
-        <p className="overline">Prize pool</p>
-        <dl>
-          <Row
-            label={pool.prizePercent + '% of collected entry fees'}
-            value={formatNaira(pool.totalPrizePoolNgn)}
-            testId="prize-pool-total"
-          />
-          <Row label="Collected entry fees" value={formatNaira(pool.collectedEntryFeesNgn)} testId="prize-pool-collected" />
-        </dl>
-        <p className="text-[11px] text-muted" data-testid="prize-pool-derived-note">
-          Winner and runner-up amounts are derived from the {pool.prizePercent}% prize share and update as entry fees are collected.
-        </p>
-      </div>
-      {male && pool.male && <PrizeRows title="Male division prizes" prize={pool.male} prefix="male" />}
-      {female && pool.female && <PrizeRows title="Female division prizes" prize={pool.female} prefix="female" />}
+      {showPaymentFigures ? (
+        <>
+        <div className="pt-2" data-testid="live-prize-pool">
+          <p className="overline">Prize pool</p>
+          <dl>
+            <Row
+              label={pool.prizePercent + '% of collected entry fees'}
+              value={formatNaira(pool.totalPrizePoolNgn)}
+              testId="prize-pool-total"
+            />
+            <Row label="Collected entry fees" value={formatNaira(pool.collectedEntryFeesNgn)} testId="prize-pool-collected" />
+          </dl>
+          <p className="text-[11px] text-muted" data-testid="prize-pool-derived-note">
+            Winner and runner-up amounts are derived from the {pool.prizePercent}% prize share and update as entry fees are collected.
+          </p>
+        </div>
+        {male && pool.male && <PrizeRows title="Male division prizes" prize={pool.male} prefix="male" />}
+        {female && pool.female && <PrizeRows title="Female division prizes" prize={pool.female} prefix="female" />}
+        </>
+      ) : (
+        <div className="pt-2" data-testid="private-prize-terms">
+          <p className="overline">Prize pool</p>
+          <p className="mt-1 text-sm font-bold text-fg">
+            Prize pool: {pool.prizePercent}% of entry fees · Winner 70% / Runner-up 30%
+          </p>
+          {male && female && (
+            <p className="mt-1 text-[11px] text-muted">
+              Split between the male and female divisions
+              {rules.male_team_count && rules.female_team_count && rules.male_team_count > 0 && rules.female_team_count > 0
+                ? ' in proportion to their configured team counts.'
+                : ' equally.'}
+            </p>
+          )}
+        </div>
+      )}
       {rules.custom_rules && rules.custom_rules.trim() && (
         <div className="pt-2">
           <p className="overline">Other rules</p>
