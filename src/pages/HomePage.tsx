@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { addGamePlayerLocal, createGameLocal, db, getLocalUserId } from '../db/dexie'
@@ -23,6 +23,9 @@ import { findLagosCourtByName } from '../data/lagosCourts'
 import { CompetitionBanner } from '../components/CompetitionBanner'
 import { CompetitionPopup } from '../components/CompetitionPopup'
 import { clearFreshSignIn, needsOnboarding, peekFreshSignIn } from '../lib/onboarding'
+import { usePagedList } from '../lib/listPaging'
+import { loadHomeGamesPage } from '../lib/gamesPaging'
+import { ListLoadMore } from '../components/ListLoadMore'
 
 export function HomePage() {
   const { user, configured } = useAuth()
@@ -67,7 +70,6 @@ export function HomePage() {
   }, [user, navigate])
 
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
-  const games = useLiveQuery(() => db.games.orderBy('played_at').reverse().toArray(), [], [])
   const teams = useLiveQuery(() => db.teams.toArray(), [], [])
 
   const [title, setTitle] = useState('')
@@ -85,10 +87,11 @@ export function HomePage() {
     return () => window.removeEventListener('goodstat:open-start-game', onFocusStart)
   }, [])
 
-  const allowedToCreate = canCreateGame(games.length, profile)
-  const { visible: rawVisible } = partitionGameHistory(games, profile)
-  // Hero rule: list live games first so the active game sits in the first view.
-  const visible = [...rawVisible].sort((a, b) => Number(b.status === 'live') - Number(a.status === 'live'))
+  // Batch loading: first 10 games from local Dexie, then the next 10 near the bottom.
+  const loadGamesPage = useCallback((cursor: Parameters<typeof loadHomeGamesPage>[0]) => loadHomeGamesPage(cursor), [])
+  const paged = usePagedList(loadGamesPage, 'home-games')
+  const allowedToCreate = canCreateGame(paged.items.length, profile)
+  const { visible } = partitionGameHistory(paged.items, profile)
   const teamNameById = new Map(teams.map((t) => [t.id, t.name]))
 
   async function createFromSetup(setup: GameSetupResult) {
@@ -246,7 +249,7 @@ export function HomePage() {
         )
       ) : null}
 
-      {visible.length === 0 ? (
+      {paged.loading ? null : visible.length === 0 ? (
         <p className="text-sm text-muted">No games yet. Tap Start game, add players, then tap +2. Works offline.</p>
       ) : (
         <ul className="space-y-2.5">
@@ -298,6 +301,9 @@ export function HomePage() {
             )
           })}
         </ul>
+      )}
+      {!paged.loading && visible.length > 0 && (
+        <ListLoadMore sentinelRef={paged.sentinelRef} loadingMore={paged.loadingMore} done={paged.done} testId="games-load-more" />
       )}
 
       <GameSetupModal
