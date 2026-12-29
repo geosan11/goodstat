@@ -8,6 +8,8 @@ import { ScrimmageBadge } from '../components/ScrimmageBadge'
 import { GameSetupModal, type GameSetupResult } from '../components/GameSetupModal'
 import { GameVerificationLabel } from '../components/GameVerification'
 import { useAuth } from '../auth/AuthProvider'
+import { AuthLoadingScreen } from '../components/RequireAuth'
+import { loadProfileAfterSignIn, rememberCompletedOnboarding } from '../lib/postSignInProfile'
 import { canCreateGame, partitionGameHistory } from '../lib/plans'
 import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
@@ -57,16 +59,34 @@ export function HomePage() {
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
 
+  // Google, magic-link and email-confirmation sign-ins return to the app root.
+  const [checkingSignIn, setCheckingSignIn] = useState(() => peekFreshSignIn())
+  const signInCheck = useRef<{ uid: string; profile: ReturnType<typeof loadProfileAfterSignIn>; done: boolean } | null>(null)
   useEffect(() => {
-    if (!user || !peekFreshSignIn()) return
+    if (!user) return
+    const authId = user.id
+    let pending = signInCheck.current
+    if (pending?.uid === authId && pending.done) return
+    if (!pending || pending.uid !== authId) {
+      if (!peekFreshSignIn()) {
+        setCheckingSignIn(false)
+        return
+      }
+      pending = { uid: authId, profile: loadProfileAfterSignIn(authId), done: false }
+      signInCheck.current = pending
+    }
+    setCheckingSignIn(true)
     let alive = true
-    void (async () => {
-      const id = await getLocalUserId(user.id)
-      const row = await db.profiles.get(id)
-      if (!alive) return
+    const decision = pending
+    void decision.profile.then((row) => {
+      if (!alive || decision.done) return
+      decision.done = true
       clearFreshSignIn()
+      rememberCompletedOnboarding(row)
       if (needsOnboarding(row)) navigate('/onboarding', { replace: true })
-    })()
+      else setOnboarded(true)
+      setCheckingSignIn(false)
+    })
     return () => { alive = false }
   }, [user, navigate])
 
@@ -167,6 +187,8 @@ export function HomePage() {
       setCreating(false)
     }
   }
+
+  if (user && checkingSignIn) return <AuthLoadingScreen />
 
   return (
     <section className="space-y-3.5">

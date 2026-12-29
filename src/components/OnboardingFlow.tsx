@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getLocalUserId, getMeta, nowIso, saveProfileLocal } from '../db/dexie'
 import { syncNow } from '../lib/sync'
@@ -16,6 +16,7 @@ const POSITIONS: Position[] = ['PG', 'SG', 'SF', 'PF', 'C']
 
 export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {}) {
   const { user } = useAuth()
+  const finishing = useRef(false)
   const [done, setDone] = useState(() => {
     try { return localStorage.getItem(STORAGE_KEY) === '1' } catch { return false }
   })
@@ -56,9 +57,40 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
     onComplete?.()
   }, [done, profileAlreadySetUp, onComplete])
 
-  function finish() {
-    setDone(true)
+  // Both Skip and the final "Start logging" button complete onboarding.
+  async function finish() {
+    if (finishing.current) return
+    finishing.current = true
     try { localStorage.setItem(STORAGE_KEY, '1') } catch { /* ignore */ }
+    try {
+      const uid = await getLocalUserId(user?.id ?? null)
+      const existing = await db.profiles.get(uid)
+      const ts = nowIso()
+      const base = existing ?? {
+        id: uid,
+        handle: null,
+        display_name: null,
+        position: null,
+        height_cm: null,
+        jersey_number: null,
+        bio: null,
+        avatar_url: null,
+        plan_tier: 'free' as const,
+        subscription_status: 'free' as const,
+        paystack_customer_code: null,
+        paystack_subscription_code: null,
+        subscription_updated_at: null,
+        created_at: ts,
+        updated_at: ts,
+      }
+      // saveProfileLocal allows a user to keep their own existing handle.
+      await saveProfileLocal({ ...base, id: uid, onboarding_completed_at: ts })
+    } catch (e) {
+      finishing.current = false
+      setErr(e instanceof Error ? e.message : 'Could not save onboarding.')
+      return
+    }
+    setDone(true)
     onComplete?.()
   }
 
@@ -141,10 +173,11 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
         <span className="overline">
           Quick setup · Step {step} of 3
         </span>
-        <button type="button" className="link-quiet inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm text-fg" onClick={finish}>
+        <button type="button" className="link-quiet inline-flex min-h-11 min-w-11 items-center justify-center px-3 text-sm text-fg" onClick={() => void finish()}>
           Skip
         </button>
       </div>
+      {err && step !== 2 && <p role="alert" className="text-xs text-danger">{err}</p>}
 
       {step === 1 && (
         <div className="space-y-2.5">
@@ -204,7 +237,7 @@ export function OnboardingFlow({ onComplete }: { onComplete?: () => void } = {})
             Tap Start game below. Stats save on this phone, even with no data.
           </p>
           {syncNote && <p role="status" className="text-xs text-muted">{syncNote}</p>}
-          <button type="button" className="btn min-h-11 w-full text-sm" onClick={finish}>
+          <button type="button" className="btn min-h-11 w-full text-sm" onClick={() => void finish()}>
             Start logging
           </button>
         </div>

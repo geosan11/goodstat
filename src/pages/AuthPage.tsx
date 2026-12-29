@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthProvider'
 import { BrandLockup } from '../components/BrandMark'
@@ -6,7 +6,8 @@ import { GoogleSignInButton, OrDivider } from '../components/GoogleSignInButton'
 import { takeOAuthCallbackMessage } from '../lib/oauth'
 import { AuthLoadingScreen } from '../components/RequireAuth'
 import { rememberReturnPath, takeReturnPath } from '../lib/authReturn'
-import { db, getLocalUserId } from '../db/dexie'
+import type { LocalProfile } from '../db/dexie'
+import { loadProfileAfterSignIn, rememberCompletedOnboarding } from '../lib/postSignInProfile'
 import { clearFreshSignIn, markFreshSignIn, needsOnboarding, peekFreshSignIn } from '../lib/onboarding'
 
 type Mode = 'signin' | 'signup' | 'magic'
@@ -46,23 +47,43 @@ export function AuthPage() {
     setBusy(false)
   }
 
+  const pendingDecision = useRef<{
+    uid: string
+    dest: string
+    profile: Promise<LocalProfile | undefined>
+  } | null>(null)
+  const decidedFor = useRef<string | null>(null)
+
   useEffect(() => {
-    if (auth.loading || !auth.user) return
-    let alive = true
-    const dest = takeReturnPath(stateFrom)
-    const destPath = dest.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
-    if (!peekFreshSignIn() || destPath !== '/') {
-      clearFreshSignIn()
-      setPostAuthTo(dest)
+    if (auth.loading) return
+    if (!auth.user) {
+      pendingDecision.current = null
+      decidedFor.current = null
       return
     }
-    void (async () => {
-      const uid = await getLocalUserId(auth.user?.id ?? null)
-      const profile = await db.profiles.get(uid)
-      if (!alive) return
+    const authId = auth.user.id
+    if (decidedFor.current === authId) return
+    let pending = pendingDecision.current
+    if (!pending || pending.uid !== authId) {
+      const dest = takeReturnPath(stateFrom)
+      const destPath = dest.split(/[?#]/)[0].replace(/\/+$/, '') || '/'
+      if (!peekFreshSignIn() || destPath !== '/') {
+        clearFreshSignIn()
+        setPostAuthTo(dest)
+        return
+      }
+      pending = { uid: authId, dest, profile: loadProfileAfterSignIn(authId) }
+      pendingDecision.current = pending
+    }
+    let alive = true
+    const decision = pending
+    void decision.profile.then((profile) => {
+      if (!alive || decidedFor.current === authId) return
+      decidedFor.current = authId
       clearFreshSignIn()
-      setPostAuthTo(needsOnboarding(profile) ? '/onboarding' : dest)
-    })()
+      rememberCompletedOnboarding(profile)
+      setPostAuthTo(needsOnboarding(profile) ? '/onboarding' : decision.dest)
+    })
     return () => { alive = false }
   }, [auth.loading, auth.user, stateFrom])
 
