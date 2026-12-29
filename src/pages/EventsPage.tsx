@@ -1,14 +1,18 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createEventLocal, db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
-import { computeEventPool, formatNaira, matchesOrganizerInvite } from '../lib/events'
+import { computeEventPool, formatNaira, matchesOrganizerInvite, normalizeContact } from '../lib/events'
+import type { EventOrganizer, GoodstatEvent } from '../lib/types'
 import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventBannerField } from '../components/EventBannerField'
+import { usePagedList, type PageCursor } from '../lib/listPaging'
+import { loadEventsPage, type PagedEvent } from '../lib/eventsPaging'
+import { ListLoadMore } from '../components/ListLoadMore'
 import { EMPTY_COMPETITION_RULES_DRAFT, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
 
 type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
@@ -27,10 +31,19 @@ export function EventsPage() {
   useEffect(() => { let alive = true; void getLocalUserId(user?.id ?? null).then((id) => { if (alive) setUid(id) }); return () => { alive = false } }, [user?.id])
 
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
-  const events = useLiveQuery(() => db.events.orderBy('event_date').toArray(), [], [])
-  const registrations = useLiveQuery(() => db.event_registrations.toArray(), [], [])
-  const organizers = useLiveQuery(() => db.event_organizers.toArray(), [], [])
-  const checklist = useLiveQuery(() => db.event_checklist_items.toArray(), [], [])
+  // Pending co-organizer invites for this user, read through the invitee indexes (not the full table).
+  const organizers = useLiveQuery(async () => {
+    const rows = new Map<string, EventOrganizer>()
+    if (uid) for (const o of await db.event_organizers.where('invitee_user_id').equals(uid).toArray()) rows.set(o.id, o)
+    for (const contact of [user?.email, profile?.handle]) {
+      if (!contact) continue
+      const norm = normalizeContact(contact)
+      for (const c of new Set([norm, '@' + norm])) {
+        for (const o of await db.event_organizers.where('invitee_contact').equals(c).toArray()) rows.set(o.id, o)
+      }
+    }
+    return [...rows.values()]
+  }, [uid, user?.email, profile?.handle], [])
 
   const [filter, setFilter] = useState<EventFilter>('all')
   const [createOpen, setCreateOpen] = useState(false)
@@ -57,35 +70,30 @@ export function EventsPage() {
     handle: profile?.handle ?? null,
   }), [uid, user?.email, profile?.handle])
 
-  const activeEvents = useMemo(
-    () => events.filter((e) => !e.deleted_at),
-    [events],
-  )
-  const eventsById = useMemo(
-    () => new Map(activeEvents.map((e) => [e.id, e])),
-    [activeEvents],
-  )
 
   const pendingInvites = useMemo(
     () => organizers.filter((o) => !o.deleted_at && o.invite_status === 'pending' && matchesOrganizerInvite(o, identity)),
     [organizers, identity],
   )
 
-  const filteredEvents = useMemo(() => {
-    return activeEvents.filter((ev) => {
-      if (filter === 'open') return ev.status === 'open'
-      if (filter === 'hosting') {
-        const isCoOrg = organizers.some(
-          (o) => o.event_id === ev.id && !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity),
-        )
-        return ev.host_user_id === uid || isCoOrg
-      }
-      if (filter === 'registered') {
-        return registrations.some((r) => r.event_id === ev.id && !r.deleted_at && r.payment_status !== 'refunded' && r.user_id === uid)
-      }
-      return true
-    })
-  }, [activeEvents, filter, organizers, registrations, uid, identity])
+  // Batch loading: first 10 events from local Dexie, then the next 10 near the bottom.
+  const loadPage = useCallback(
+    (cursor: PageCursor | null) => loadEventsPage(cursor, filter, uid, identity),
+    [filter, uid, identity],
+  )
+  const paged = usePagedList<PagedEvent>(loadPage, filter + '|' + (uid ?? '') + '|' + (identity.email ?? '') + '|' + (identity.handle ?? ''))
+  const filteredEvents = paged.items
+
+  const inviteEventIds = pendingInvites.map((o) => o.event_id).join('|')
+  const inviteEvents = useLiveQuery(
+    () => db.events.bulkGet(inviteEventIds ? inviteEventIds.split('|') : []),
+    [inviteEventIds],
+    [],
+  )
+  const eventsById = useMemo(
+    () => new Map(inviteEvents.filter((e) => e != null && !e.deleted_at).map((e) => [e!.id, e! as GoodstatEvent])),
+    [inviteEvents],
+  )
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
@@ -295,7 +303,7 @@ export function EventsPage() {
         ))}
       </div>
 
-      {filteredEvents.length === 0 ? (
+      {paged.loading ? null : filteredEvents.length === 0 ? (
         <div className="card space-y-2 py-8 text-center">
           <p className="text-sm font-bold text-fg">No events here yet</p>
           <p className="text-xs text-muted">
@@ -304,10 +312,8 @@ export function EventsPage() {
         </div>
       ) : (
         <ul className="space-y-3.5">
-          {filteredEvents.map((ev) => {
-            const evRegs = registrations.filter((r) => r.event_id === ev.id)
-            const evOrgs = organizers.filter((o) => o.event_id === ev.id)
-            const evChk = checklist.filter((c) => c.event_id === ev.id)
+          {filteredEvents.map(({ event: ev, registrations: evRegs, organizers: evOrgs, checklist: evChk }) => {
+
             const pool = computeEventPool(ev, evRegs, evOrgs, evChk)
             const ownReg = evRegs.find((r) => !r.deleted_at && r.payment_status !== 'refunded' && r.user_id === uid)
             const isHost = Boolean(uid && ev.host_user_id === uid)
@@ -404,6 +410,9 @@ export function EventsPage() {
             )
           })}
         </ul>
+      )}
+      {!paged.loading && filteredEvents.length > 0 && (
+        <ListLoadMore sentinelRef={paged.sentinelRef} loadingMore={paged.loadingMore} done={paged.done} testId="events-load-more" />
       )}
     </section>
   )

@@ -141,3 +141,39 @@ export function usePagedList<T extends { id: string }, C = PageCursor>(
     sentinelRef,
   }
 }
+
+function isAfterAscCursor<T extends { id: string }>(row: T, keyOf: (t: T) => string, cursor: PageCursor): boolean {
+  const k = keyOf(row)
+  if (k !== cursor.key) return k > cursor.key
+  return row.id > cursor.id
+}
+
+/**
+ * Ascending counterpart of readDescPage: oldest / smallest ordering key first, id ascending as tie-breaker.
+ */
+export async function readAscPage<T extends { id: string }>(opts: {
+  table: { orderBy(index: string): Collection<T, string>; where(index: string): { aboveOrEqual(key: string): Collection<T, string> } }
+  index: string
+  keyOf: (t: T) => string
+  cursor: PageCursor | null
+  size?: number
+  include?: (t: T) => boolean
+}): Promise<Page<T>> {
+  const size = opts.size ?? LIST_PAGE_SIZE
+  const base: Collection<T, string> = opts.cursor
+    ? opts.table.where(opts.index).aboveOrEqual(opts.cursor.key)
+    : opts.table.orderBy(opts.index)
+  const items: T[] = []
+  await base.until(() => items.length > size).each((row) => {
+    if (opts.cursor && !isAfterAscCursor(row, opts.keyOf, opts.cursor)) return
+    if (opts.include && !opts.include(row)) return
+    items.push(row)
+  })
+  const page = items.slice(0, size)
+  const tail = page[page.length - 1]
+  return {
+    items: page,
+    cursor: tail ? { key: opts.keyOf(tail), id: tail.id } : opts.cursor,
+    done: items.length <= size,
+  }
+}
