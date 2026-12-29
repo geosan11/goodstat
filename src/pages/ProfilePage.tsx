@@ -16,6 +16,7 @@ import { syncNow } from '../lib/sync'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
 import { BackButton } from '../components/BackButton'
+import { SignOutButton } from '../components/SignOutButton'
 import { VerificationSummary } from '../components/GameVerification'
 import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
 import { PlayerShareCard } from '../components/PlayerShareCard'
@@ -200,15 +201,18 @@ export function ProfilePage() {
 
   return (
     <section className="space-y-3.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2" data-testid="profile-header-actions">
         <BackButton to="/players" label="Back to Profile" />
-        <Link
-          to="/highlights?add=1"
-          data-testid="profile-add-highlight-link"
-          className="inline-flex min-h-9 items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
-        >
-          + Add Highlight
-        </Link>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+          <Link
+            to="/highlights?add=1"
+            data-testid="profile-add-highlight-link"
+            className="inline-flex min-h-9 items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
+          >
+            + Add Highlight
+          </Link>
+          {user && <SignOutButton />}
+        </div>
       </div>
       <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Edit profile & settings'}</h1>
 

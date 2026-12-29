@@ -7,6 +7,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { PlayerMatchLogRow } from '../components/PlayerMatchLogRow'
 import { GameVerificationById, VerificationSummary } from '../components/GameVerification'
 import { BackButton } from '../components/BackButton'
+import { SignOutButton } from '../components/SignOutButton'
 import { FollowButton } from '../components/FollowButton'
 import { ShareCardSheet } from '../components/ShareCardSheet'
 import { FeedVideoPlayer } from '../components/FeedVideoPlayer'
@@ -540,9 +541,9 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
 
   return (
     <div className="space-y-3 pb-24 lg:pb-8" data-testid="player-stats-page">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <BackButton onClick={goBack} aria-label="Back" />
-        <div className="flex items-center gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
           {latestGameObj && latestGamePlayer && (
             <button
               type="button"
@@ -573,6 +574,7 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
               Standings
             </Link>
           )}
+          {isSelf && user && <SignOutButton />}
         </div>
       </div>
 
