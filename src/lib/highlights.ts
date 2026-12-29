@@ -3,7 +3,7 @@
  * remote queries with Dexie local caching, optimistic likes & comments, and share.
  *
  * Isolated from the general sync queue so a missing remote table/bucket (e.g. before
- * migration 0022 is applied) never breaks game, event, or profile sync.
+ * migration 0023 is applied) never breaks game, event, or profile sync.
  */
 import { db, highlightLikeKey, newId, nowIso } from '../db/dexie'
 import { LIST_PAGE_SIZE, readDescPage, type Page, type PageCursor } from './listPaging'
@@ -107,7 +107,7 @@ export function getHighlightPublicUrl(videoPath: string, cachedUrl?: string | nu
   return sb.storage.from(HIGHLIGHTS_BUCKET).getPublicUrl(videoPath).data.publicUrl || null
 }
 
-/** Detects missing-table / missing-bucket errors so the UI degrades cleanly before migration 0022 is applied. */
+/** Detects missing-table / missing-bucket errors so the UI degrades cleanly before migration 0023 is applied. */
 export function isMissingRemoteTableError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false
   const e = err as { code?: string; status?: number; statusCode?: string | number; message?: string; details?: string }

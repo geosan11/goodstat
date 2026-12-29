@@ -1,4 +1,4 @@
--- 0022: Highlights (15-second max video clips, likes, comments, and Storage bucket).
+-- 0023: Highlights (15-second max video clips, likes, comments, and Storage bucket).
 -- Safe to re-run. Storage section is skipped when the storage schema is absent (e.g. local PGlite tests).
 -- NOTE: Not applied to the live project yet; the app isolates highlight queries and handles missing tables gracefully.
 

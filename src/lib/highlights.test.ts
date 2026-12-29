@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import migrationSql from '../../supabase/migrations/0022_highlights.sql?raw'
+import migrationSql from '../../supabase/migrations/0023_highlights.sql?raw'
 
 const mockState = {
   sb: null as Record<string, unknown> | null,
@@ -30,7 +30,7 @@ beforeEach(async () => {
   mockState.sb = null
 })
 
-describe('0022_highlights.sql migration', () => {
+describe('0023_highlights.sql migration', () => {
   it('defines highlights, highlight_likes, highlight_comments, RLS, and storage bucket constraints', () => {
     const sql = migrationSql
     expect(sql).toContain('create table if not exists public.highlights')
