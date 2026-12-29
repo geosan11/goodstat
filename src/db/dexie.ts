@@ -25,6 +25,7 @@ import { buildAlertTargets } from '../lib/followsAndAlerts'
 import type {
   BracketMatch, CompetitionRules, EventChecklistItem, EventOrganizer, EventRegistration, EventScanLog, EventStaff, EventStaffRole, EventStatus,
   EventTicket, GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
+  Highlight, HighlightComment, HighlightLike, HighlightShare,
   OrganizerPayoutStatus, RegistrationPaymentStatus, ScanMode, TicketPassType, UserFollow,
 } from '../lib/types'
 import {
@@ -76,6 +77,11 @@ export type LocalBracketMatch = BracketMatch & LocalFlags
 export type LocalEventTicket = EventTicket & LocalFlags
 export type LocalEventScanLog = EventScanLog & LocalFlags
 export type LocalEventStaff = EventStaff & LocalFlags
+export type LocalHighlight = Highlight
+export type LocalHighlightLike = HighlightLike & { key: string }
+export type LocalHighlightComment = HighlightComment
+export type LocalHighlightShare = HighlightShare
+export const highlightLikeKey = (highlightId: string, userId: string) => highlightId + ':' + userId
 
 export const memberKey = (teamId: string, userId: string) => teamId + ':' + userId
 
@@ -107,6 +113,10 @@ export class GoodstatDB extends Dexie {
   tickets!: EntityTable<LocalEventTicket, 'id'>
   scan_logs!: EntityTable<LocalEventScanLog, 'id'>
   event_staff!: EntityTable<LocalEventStaff, 'id'>
+  highlights!: EntityTable<LocalHighlight, 'id'>
+  highlight_likes!: EntityTable<LocalHighlightLike, 'key'>
+  highlight_comments!: EntityTable<LocalHighlightComment, 'id'>
+  highlight_shares!: EntityTable<LocalHighlightShare, 'id'>
 
   constructor(name = 'goodstat') {
     super(name)
@@ -206,6 +216,13 @@ export class GoodstatDB extends Dexie {
         if (g.side_size == null) g.side_size = 5
         if (g.court_layout == null) g.court_layout = 'full'
       })
+    })
+    // Highlights local cache (migration 0022). Kept separate from sync_queue so missing remote tables never block general sync.
+    this.version(17).stores({
+      highlights: 'id, user_id, game_id, created_at',
+      highlight_likes: 'key, highlight_id, user_id, created_at',
+      highlight_comments: 'id, highlight_id, user_id, created_at',
+      highlight_shares: 'id, highlight_id, user_id, created_at',
     })
   }
 }

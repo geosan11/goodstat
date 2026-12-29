@@ -13,6 +13,7 @@ import { OnboardingFlow } from '../components/OnboardingFlow'
 import { StoriesStrip } from '../components/StoriesStrip'
 import { StandingsShortcut } from '../components/StandingsShortcut'
 import { EventsShortcut } from '../components/EventsShortcut'
+import { HighlightsShortcut } from '../components/HighlightsShortcut'
 import { focusStartGame } from '../lib/startGame'
 import { LiveNowStrip } from '../components/LiveAlerts'
 import { FollowButton } from '../components/FollowButton'
@@ -175,6 +176,7 @@ export function HomePage() {
         <div className="flex flex-wrap items-center gap-2">
           <EventsShortcut />
           <StandingsShortcut />
+          <HighlightsShortcut />
         </div>
       </div>
 

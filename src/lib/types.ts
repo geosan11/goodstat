@@ -603,3 +603,36 @@ export interface EventStaff {
   created_at: string
   updated_at: string
 }
+
+export interface Highlight {
+  id: string
+  user_id: string
+  video_path: string
+  caption: string | null
+  game_id: string | null
+  duration_seconds: number
+  created_at: string
+  /** Optional cached public/playback URL for offline-first rendering. */
+  video_url?: string | null
+}
+
+export interface HighlightLike {
+  highlight_id: string
+  user_id: string
+  created_at: string
+}
+
+export interface HighlightComment {
+  id: string
+  highlight_id: string
+  user_id: string
+  body: string
+  created_at: string
+}
+
+export interface HighlightShare {
+  id: string
+  highlight_id: string
+  user_id: string
+  created_at: string
+}

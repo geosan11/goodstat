@@ -202,6 +202,13 @@ export function ProfilePage() {
     <section className="space-y-3.5">
       <div className="flex items-center justify-between gap-2">
         <BackButton to="/players" label="Back to Profile" />
+        <Link
+          to="/highlights?add=1"
+          data-testid="profile-add-highlight-link"
+          className="inline-flex min-h-11 items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
+        >
+          + Add Highlight
+        </Link>
       </div>
       <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Edit profile & settings'}</h1>
 
