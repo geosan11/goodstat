@@ -122,8 +122,11 @@ export function EventTeamJoinPage() {
     )
   }
 
-  const playerSlotFull = preview.player_count >= preview.player_cap
-  const selectedSlotAvailable = role === 'player' ? !playerSlotFull : !preview.coach_filled
+  const capUsed = preview.player_count + (preview.coach_counts_toward_cap && preview.coach_filled ? 1 : 0)
+  const capReached = capUsed >= preview.player_cap
+  const playerSlotFull = preview.coach_counts_toward_cap ? capReached : preview.player_count >= preview.player_cap
+  const coachSlotFull = preview.coach_filled || (preview.coach_counts_toward_cap && capReached)
+  const selectedSlotAvailable = role === 'player' ? !playerSlotFull : !coachSlotFull
   const canSubmitJoin =
     preview.is_paid &&
     preview.event_status === 'open' &&
@@ -145,6 +148,9 @@ export function EventTeamJoinPage() {
           Division: <span className="text-fg uppercase">{preview.division}</span>
           {' · '}
           {preview.is_paid ? 'Paid & confirmed' : 'Awaiting payment'}
+          {' · '}
+          Min {preview.min_players} / Max {preview.player_cap}
+          {preview.coach_counts_toward_cap ? ' (coach counts)' : ' (+ 1 coach)'}
         </p>
       </div>
 
@@ -183,13 +189,15 @@ export function EventTeamJoinPage() {
           >
             <div className="type-meta">Player</div>
             <div className="type-body text-muted">
-              {preview.player_count}/{preview.player_cap} filled
+              {preview.coach_counts_toward_cap
+                ? `${capUsed}/${preview.player_cap} cap used`
+                : `${preview.player_count}/${preview.player_cap} filled`}
             </div>
           </button>
 
           <button
             type="button"
-            disabled={preview.coach_filled}
+            disabled={coachSlotFull}
             onClick={() => setRole('coach')}
             className={
               'min-h-12 rounded-xl border px-3 text-left transition-colors ' +
@@ -200,7 +208,11 @@ export function EventTeamJoinPage() {
           >
             <div className="type-meta">Coach</div>
             <div className="type-body text-muted">
-              {preview.coach_filled ? '1/1 filled' : 'Open (1 max)'}
+              {preview.coach_filled
+                ? '1/1 filled'
+                : preview.coach_counts_toward_cap && capReached
+                  ? 'Roster cap reached'
+                  : 'Open (1 max)'}
             </div>
           </button>
         </div>

@@ -39,9 +39,11 @@ export const hasFemaleDivision = (d: GenderDivision | '' | null | undefined) => 
 export interface CompetitionRulesDraft {
   gender_division: GenderDivision | ''
   male_team_count: string
+  male_min_players: string
+  male_max_players: string
   female_team_count: string
-  roster_size: string
-  min_female_players: string
+  female_min_players: string
+  female_max_players: string
   coach_counts_toward_cap: boolean
   /** 50 or 70 (% of collected entry fees). */
   prize_percent: PrizePercent
@@ -51,9 +53,11 @@ export interface CompetitionRulesDraft {
 export const EMPTY_COMPETITION_RULES_DRAFT: CompetitionRulesDraft = {
   gender_division: '',
   male_team_count: '',
+  male_min_players: '',
+  male_max_players: '',
   female_team_count: '',
-  roster_size: '',
-  min_female_players: '',
+  female_min_players: '',
+  female_max_players: '',
   coach_counts_toward_cap: false,
   prize_percent: PRIZE_PERCENT,
   custom_rules: '',
@@ -77,12 +81,9 @@ export interface CompetitionRulesValidation {
 }
 
 /**
- * Validate the competition rules form.
+ * Validate the competition rules form with per-division male/female min & max players.
  * - A gender division is required.
- * - Team counts for each active division must be positive integers.
- * - roster_size must be a positive integer; min_female_players a non-negative integer,
- *   and roster_size >= min_female_players. All-male events always use 0 minimum female players;
- *   all-female events default a blank minimum to the roster size.
+ * - Each active division requires: team_count >= 1, min_players >= 1, max_players >= min_players.
  * - prize_percent is 50 or 70; anything else (including legacy events without it) becomes 50.
  */
 export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): CompetitionRulesValidation {
@@ -102,34 +103,33 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
   }
 
   const maleTeams = male ? positiveInt(draft.male_team_count, 'male_team_count', 'Male team count') : null
-  const femaleTeams = female ? positiveInt(draft.female_team_count, 'female_team_count', 'Female team count') : null
-  const roster = positiveInt(draft.roster_size, 'roster_size', 'Required players per team')
+  const maleMin = male ? positiveInt(draft.male_min_players, 'male_min_players', 'Male min players') : null
+  const maleMax = male ? positiveInt(draft.male_max_players, 'male_max_players', 'Male max players') : null
+  if (male && maleMin !== null && maleMax !== null && maleMax < maleMin) {
+    errors.male_max_players = 'Male max players must be at least Male min players.'
+  }
 
-  let minFemale = 0
-  if (division !== 'all_male') {
-    const raw = parseNumber(draft.min_female_players)
-    if (raw === null) {
-      if (division === 'all_female' && roster !== null) minFemale = roster
-      else if (division === 'mixed') errors.min_female_players = 'Minimum female players is required (use 0 for none).'
-    } else if (!Number.isInteger(raw) || raw < 0) {
-      errors.min_female_players = 'Minimum female players must be a whole number of 0 or more.'
-    } else {
-      minFemale = raw
-    }
-    if (roster !== null && minFemale > roster && !errors.min_female_players) {
-      errors.min_female_players = 'Minimum female players cannot be more than the required players per team.'
-    }
+  const femaleTeams = female ? positiveInt(draft.female_team_count, 'female_team_count', 'Female team count') : null
+  const femaleMin = female ? positiveInt(draft.female_min_players, 'female_min_players', 'Female min players') : null
+  const femaleMax = female ? positiveInt(draft.female_max_players, 'female_max_players', 'Female max players') : null
+  if (female && femaleMin !== null && femaleMax !== null && femaleMax < femaleMin) {
+    errors.female_max_players = 'Female max players must be at least Female min players.'
   }
 
   if (Object.keys(errors).length > 0 || !division) return { ok: false, errors, rules: null }
 
+  const maxRoster = Math.max(maleMax ?? 0, femaleMax ?? 0, 1)
   const custom = draft.custom_rules.replace(/\r\n/g, '\n').slice(0, CUSTOM_RULES_MAX)
   const rules: CompetitionRules = {
     gender_division: division,
     male_team_count: male ? maleTeams : null,
+    male_min_players: male ? maleMin : null,
+    male_max_players: male ? maleMax : null,
     female_team_count: female ? femaleTeams : null,
-    roster_size: roster as number,
-    min_female_players: minFemale,
+    female_min_players: female ? femaleMin : null,
+    female_max_players: female ? femaleMax : null,
+    roster_size: maxRoster,
+    min_female_players: division === 'all_female' ? (femaleMin ?? maxRoster) : 0,
     coach_counts_toward_cap: Boolean(draft.coach_counts_toward_cap),
     prize_percent: resolvePrizePercent(draft.prize_percent),
     custom_rules: custom.trim() ? custom : null,
@@ -137,15 +137,20 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
   return { ok: true, errors: {}, rules }
 }
 
-/** Validate an already-built CompetitionRules object (e.g. before saving). */
+/** Validate an already-built CompetitionRules object (supports legacy roster_size fallback). */
 export function validateCompetitionRules(rules: Partial<CompetitionRules> | null | undefined): CompetitionRulesValidation {
   const s = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v))
+  const fallback = rules?.roster_size
+  const male = hasMaleDivision(rules?.gender_division)
+  const female = hasFemaleDivision(rules?.gender_division)
   return validateCompetitionRulesDraft({
     gender_division: (rules?.gender_division ?? '') as GenderDivision | '',
     male_team_count: s(rules?.male_team_count),
+    male_min_players: s(rules?.male_min_players ?? (male ? fallback : null)),
+    male_max_players: s(rules?.male_max_players ?? (male ? fallback : null)),
     female_team_count: s(rules?.female_team_count),
-    roster_size: s(rules?.roster_size),
-    min_female_players: s(rules?.min_female_players),
+    female_min_players: s(rules?.female_min_players ?? (female ? fallback : null)),
+    female_max_players: s(rules?.female_max_players ?? (female ? fallback : null)),
     coach_counts_toward_cap: rules?.coach_counts_toward_cap ?? false,
     prize_percent: resolvePrizePercent(rules?.prize_percent),
     custom_rules: rules?.custom_rules ?? '',
@@ -156,16 +161,33 @@ export function validateCompetitionRules(rules: Partial<CompetitionRules> | null
 export function competitionRulesToDraft(rules: CompetitionRules | null | undefined): CompetitionRulesDraft {
   if (!rules) return { ...EMPTY_COMPETITION_RULES_DRAFT }
   const s = (v: number | null | undefined) => (v === null || v === undefined ? '' : String(v))
+  const fallback = rules.roster_size
+  const male = hasMaleDivision(rules.gender_division)
+  const female = hasFemaleDivision(rules.gender_division)
   return {
     gender_division: rules.gender_division ?? '',
     male_team_count: s(rules.male_team_count),
+    male_min_players: s(rules.male_min_players ?? (male ? fallback : null)),
+    male_max_players: s(rules.male_max_players ?? (male ? fallback : null)),
     female_team_count: s(rules.female_team_count),
-    roster_size: s(rules.roster_size),
-    min_female_players: s(rules.min_female_players),
+    female_min_players: s(rules.female_min_players ?? (female ? fallback : null)),
+    female_max_players: s(rules.female_max_players ?? (female ? fallback : null)),
     coach_counts_toward_cap: Boolean(rules.coach_counts_toward_cap),
     prize_percent: resolvePrizePercent(rules.prize_percent),
     custom_rules: rules.custom_rules ?? '',
   }
+}
+
+/** Derive total player capacity from configured divisions (clamped for legacy events.max_players). */
+export function deriveEventMaxPlayers(rules: CompetitionRules): number {
+  const maleCap = hasMaleDivision(rules.gender_division)
+    ? (rules.male_team_count ?? 0) * (rules.male_max_players ?? rules.roster_size ?? 0)
+    : 0
+  const femaleCap = hasFemaleDivision(rules.gender_division)
+    ? (rules.female_team_count ?? 0) * (rules.female_max_players ?? rules.roster_size ?? 0)
+    : 0
+  const total = maleCap + femaleCap
+  return Math.max(2, Math.min(500, total || 24))
 }
 
 export interface DivisionPrize {

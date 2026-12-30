@@ -1544,5 +1544,134 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(!!afterStartJoin.error && afterStartJoin.error.includes('event_started'), 'cannot join team after event starts')
 }
 
+// ---------------------------------------------------------------------------
+// Migration 0026: Per-division min/max player caps & coach_counts_toward_cap
+// ---------------------------------------------------------------------------
+{
+  const sql26 = readFileSync('supabase/migrations/0026_event_division_roster_limits.sql', 'utf8')
+  await db.exec(sql26)
+  await db.exec(sql26)
+  ok(true, 'migration 0026_event_division_roster_limits applies twice cleanly (idempotent)')
+
+  const anonFn26 = await db.query(`
+    select count(*)::int n
+    from information_schema.routine_privileges
+    where routine_schema = 'public'
+      and routine_name in (
+        'upsert_event_division',
+        'get_event_team_invite_preview',
+        'join_event_team_by_token',
+        'get_my_event_team_registrations',
+        'list_event_team_registrations_for_organizer'
+      )
+      and grantee in ('anon','PUBLIC')
+  `)
+  ok(anonFn26.rows[0].n === 0, 'anon/PUBLIC have zero execute grants on updated 0026 RPCs')
+
+  // Create fresh open future event for per-division min/max tests
+  const limEvRes = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players, status) values ($1, 'Limits Cup', 'LMC27', 'Rowe Park', now() + interval '10 days', 25000, 100, 'open') returning id",
+      [ids.owner],
+    ),
+  )
+  const limEvId = rows(limEvRes)[0]?.id
+
+  // Validate min_players >= 1 and max_players >= min_players
+  const badMin = await as('authenticated', ids.owner, () =>
+    db.query("select public.upsert_event_division($1, 'male', 4, 25000, 0, 5, false)", [limEvId]),
+  )
+  ok(!!badMin.error && badMin.error.includes('invalid_min_players'), 'rejects min_players < 1')
+
+  const badMax = await as('authenticated', ids.owner, () =>
+    db.query("select public.upsert_event_division($1, 'male', 4, 25000, 6, 5, false)", [limEvId]),
+  )
+  ok(!!badMax.error && badMax.error.includes('invalid_max_players'), 'rejects max_players < min_players')
+
+  // DB table check constraint also enforces min/max
+  const badCheck = await as('service_role', null, () =>
+    db.query("insert into public.event_divisions (event_id, division, team_cap, entry_fee_ngn, min_players, max_players) values ($1, 'bad', 2, 0, 8, 4)", [limEvId]),
+  )
+  ok(!!badCheck.error, 'DB constraint blocks max_players < min_players directly')
+
+  // Male: min=2, max=2, coach_counts_toward_cap=false (2 players + 1 coach allowed)
+  // Female: min=2, max=3, coach_counts_toward_cap=true (total players + coach <= 3)
+  await as('authenticated', ids.owner, () =>
+    db.query("select * from public.upsert_event_division($1, 'male', 4, 25000, 2, 2, false)", [limEvId]),
+  )
+  await as('authenticated', ids.owner, () =>
+    db.query("select * from public.upsert_event_division($1, 'female', 4, 20000, 2, 3, true)", [limEvId]),
+  )
+
+  const mUsers = []
+  for (let i = 0; i < 4; i++) {
+    const u = await db.query('insert into auth.users (email) values ($1) returning id', [`lim_${i}@team.test`])
+    const uid = u.rows[0].id
+    await db.query('update public.profiles set display_name = $1 where id = $2', [`Lim Player ${i}`, uid])
+    mUsers.push(uid)
+  }
+
+  // Male team (coach excluded from cap)
+  const mTeamRes = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.create_event_team_registration($1, 'male', 'Male Squad')", [limEvId]),
+  )
+  const mTeam = rows(mTeamRes)[0]
+  await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'LIM-M-1', 25000)", [mTeam.id]),
+  )
+
+  // Before min met: meets_min_players = false
+  const prev0 = await as('authenticated', ids.alice, () =>
+    db.query('select meets_min_players, min_players, player_cap, coach_counts_toward_cap from public.get_event_team_invite_preview($1)', [mTeam.invite_token]),
+  )
+  ok(rows(prev0)[0]?.meets_min_players === false && rows(prev0)[0]?.min_players === 2 && rows(prev0)[0]?.player_cap === 2, 'male preview reports min=2, max=2, meets_min_players=false')
+
+  await as('authenticated', mUsers[0], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [mTeam.invite_token]))
+  await as('authenticated', mUsers[1], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [mTeam.invite_token]))
+
+  const prevMet = await as('authenticated', ids.alice, () =>
+    db.query('select meets_min_players from public.get_event_team_invite_preview($1)', [mTeam.invite_token]),
+  )
+  ok(rows(prevMet)[0]?.meets_min_players === true, 'meets_min_players flips true once min_players reached')
+
+  // 3rd player blocked (male max=2), but 1 coach ALLOWED because coach_counts_toward_cap=false
+  const m3 = await as('authenticated', mUsers[2], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [mTeam.invite_token]))
+  ok(!!m3.error && m3.error.includes('roster_full'), 'male division enforces max_players=2')
+
+  const mCoach = await as('authenticated', mUsers[3], () => db.query("select * from public.join_event_team_by_token($1, 'coach')", [mTeam.invite_token]))
+  ok(!mCoach.error, 'coach can join at max_players when coach_counts_toward_cap=false')
+
+  // Female team (coach COUNTS toward cap=3)
+  const fTeamRes = await as('authenticated', ids.carol, () =>
+    db.query("select * from public.create_event_team_registration($1, 'female', 'Female Squad')", [limEvId]),
+  )
+  const fTeam = rows(fTeamRes)[0]
+  await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'LIM-F-1', 20000)", [fTeam.id]),
+  )
+
+  await as('authenticated', mUsers[0], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [fTeam.invite_token]))
+  await as('authenticated', mUsers[1], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [fTeam.invite_token]))
+  const fCoach = await as('authenticated', mUsers[2], () => db.query("select * from public.join_event_team_by_token($1, 'coach')", [fTeam.invite_token]))
+  ok(!fCoach.error, 'female coach joins slot 3 of 3 when coach_counts_toward_cap=true')
+
+  const fPlayer3 = await as('authenticated', mUsers[3], () => db.query("select * from public.join_event_team_by_token($1, 'player')", [fTeam.invite_token]))
+  ok(!!fPlayer3.error && fPlayer3.error.includes('roster_full'), '3rd female player blocked because coach counts toward max_players=3')
+
+  const fOrg = await as('authenticated', ids.owner, () =>
+    db.query("select min_players, max_players, coach_counts_toward_cap, player_count, coach_filled, meets_min_players from public.list_event_team_registrations_for_organizer($1, 'female', null)", [limEvId]),
+  )
+  ok(
+    !fOrg.error &&
+      rows(fOrg)[0]?.min_players === 2 &&
+      rows(fOrg)[0]?.max_players === 3 &&
+      rows(fOrg)[0]?.coach_counts_toward_cap === true &&
+      rows(fOrg)[0]?.player_count === 2 &&
+      rows(fOrg)[0]?.coach_filled === true &&
+      rows(fOrg)[0]?.meets_min_players === true,
+    'organizer lookup returns division min/max, coach flag, and meets_min_players',
+  )
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

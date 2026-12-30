@@ -1,17 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import {
-  EMPTY_COMPETITION_RULES_DRAFT, validateCompetitionRules, validateCompetitionRulesDraft, type CompetitionRulesDraft,
-  ENTRY_FEE_PER_PLAYER_NGN, ENTRY_FEE_TARGET_NGN, MIN_TEAM_THRESHOLD, MIN_TEAM_WARNING, PRIZE_PERCENT, PRIZE_PERCENT_OPTIONS,
-  TARGET_PLAYERS_PER_TEAM, TARGET_TEAM_COUNT, competitionRulesToDraft, computeLivePrizePool,
+  EMPTY_COMPETITION_RULES_DRAFT,
+  validateCompetitionRules,
+  validateCompetitionRulesDraft,
+  deriveEventMaxPlayers,
+  type CompetitionRulesDraft,
+  ENTRY_FEE_PER_PLAYER_NGN,
+  ENTRY_FEE_TARGET_NGN,
+  MIN_TEAM_THRESHOLD,
+  MIN_TEAM_WARNING,
+  PRIZE_PERCENT,
+  PRIZE_PERCENT_OPTIONS,
+  TARGET_PLAYERS_PER_TEAM,
+  TARGET_TEAM_COUNT,
+  competitionRulesToDraft,
+  computeLivePrizePool,
 } from './competitionRules'
 
 const mixed: CompetitionRulesDraft = {
   ...EMPTY_COMPETITION_RULES_DRAFT,
   gender_division: 'mixed',
   male_team_count: '10',
+  male_min_players: '5',
+  male_max_players: '10',
   female_team_count: '6',
-  roster_size: '8',
-  min_female_players: '2',
+  female_min_players: '5',
+  female_max_players: '8',
 }
 
 describe('validateCompetitionRulesDraft', () => {
@@ -35,35 +49,76 @@ describe('validateCompetitionRulesDraft', () => {
     expect(res.errors.gender_division).toBeTruthy()
   })
 
-  it('accepts a valid mixed event and keeps both divisions', () => {
+  it('accepts a valid mixed event and keeps separate male/female min and max players', () => {
     const res = validateCompetitionRulesDraft({ ...mixed, custom_rules: 'Line 1\nLine 2' })
     expect(res.ok).toBe(true)
     expect(res.rules).toMatchObject({
-      gender_division: 'mixed', male_team_count: 10, female_team_count: 6, roster_size: 8, min_female_players: 2,
+      gender_division: 'mixed',
+      male_team_count: 10,
+      male_min_players: 5,
+      male_max_players: 10,
+      female_team_count: 6,
+      female_min_players: 5,
+      female_max_players: 8,
       prize_percent: 50,
       custom_rules: 'Line 1\nLine 2',
     })
+    expect(deriveEventMaxPlayers(res.rules!)).toBe(148)
   })
 
-  it('accepts a valid all-male event, forces 0 minimum female players and drops female fields', () => {
+  it('accepts a valid all-male event and drops female fields', () => {
     const res = validateCompetitionRulesDraft({
-      ...mixed, gender_division: 'all_male', female_team_count: '6', min_female_players: '3',
+      ...mixed,
+      gender_division: 'all_male',
+      female_team_count: '6',
+      female_min_players: '3',
+      female_max_players: '8',
     })
     expect(res.ok).toBe(true)
-    expect(res.rules).toMatchObject({ gender_division: 'all_male', male_team_count: 10, female_team_count: null, min_female_players: 0, prize_percent: 50 })
+    expect(res.rules).toMatchObject({
+      gender_division: 'all_male',
+      male_team_count: 10,
+      male_min_players: 5,
+      male_max_players: 10,
+      female_team_count: null,
+      female_min_players: null,
+      female_max_players: null,
+      prize_percent: 50,
+    })
   })
 
-  it('accepts a valid all-female event and defaults a blank minimum female count to the roster size', () => {
-    const res = validateCompetitionRulesDraft({ ...mixed, gender_division: 'all_female', male_team_count: '', min_female_players: '' })
+  it('accepts a valid all-female event and drops male fields', () => {
+    const res = validateCompetitionRulesDraft({
+      ...mixed,
+      gender_division: 'all_female',
+      male_team_count: '',
+      male_min_players: '',
+      male_max_players: '',
+    })
     expect(res.ok).toBe(true)
-    expect(res.rules).toMatchObject({ gender_division: 'all_female', male_team_count: null, female_team_count: 6, min_female_players: 8 })
+    expect(res.rules).toMatchObject({
+      gender_division: 'all_female',
+      male_team_count: null,
+      male_min_players: null,
+      male_max_players: null,
+      female_team_count: 6,
+      female_min_players: 5,
+      female_max_players: 8,
+    })
   })
 
-  it('requires team counts for each active division', () => {
-    const res = validateCompetitionRulesDraft({ ...mixed, male_team_count: '', female_team_count: '' })
+  it('requires team counts and min/max players for each active division', () => {
+    const res = validateCompetitionRulesDraft({
+      ...EMPTY_COMPETITION_RULES_DRAFT,
+      gender_division: 'mixed',
+    })
     expect(res.ok).toBe(false)
     expect(res.errors.male_team_count).toMatch(/required/)
+    expect(res.errors.male_min_players).toMatch(/required/)
+    expect(res.errors.male_max_players).toMatch(/required/)
     expect(res.errors.female_team_count).toMatch(/required/)
+    expect(res.errors.female_min_players).toMatch(/required/)
+    expect(res.errors.female_max_players).toMatch(/required/)
   })
 
   for (const bad of ['0', '-2', '2.5', 'abc']) {
@@ -74,28 +129,12 @@ describe('validateCompetitionRulesDraft', () => {
     })
   }
 
-  it('requires a positive integer roster size', () => {
-    for (const bad of ['', '0', '-1', '7.5']) {
-      const res = validateCompetitionRulesDraft({ ...mixed, roster_size: bad })
-      expect(res.ok).toBe(false)
-      expect(res.errors.roster_size).toBeTruthy()
-    }
-  })
-
-  it('rejects a minimum female count above the roster size', () => {
-    const res = validateCompetitionRulesDraft({ ...mixed, roster_size: '8', min_female_players: '9' })
-    expect(res.ok).toBe(false)
-    expect(res.errors.min_female_players).toMatch(/cannot be more/)
-  })
-
-  it('allows minimum female players equal to the roster size', () => {
-    expect(validateCompetitionRulesDraft({ ...mixed, roster_size: '8', min_female_players: '8' }).ok).toBe(true)
-  })
-
-  it('rejects negative or decimal minimum female players, and a blank one for mixed', () => {
-    expect(validateCompetitionRulesDraft({ ...mixed, min_female_players: '-1' }).errors.min_female_players).toBeTruthy()
-    expect(validateCompetitionRulesDraft({ ...mixed, min_female_players: '1.5' }).errors.min_female_players).toBeTruthy()
-    expect(validateCompetitionRulesDraft({ ...mixed, min_female_players: '' }).errors.min_female_players).toBeTruthy()
+  it('enforces min_players >= 1 and max_players >= min_players per division', () => {
+    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '0' }).errors.male_min_players).toBeTruthy()
+    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '8', male_max_players: '7' }).errors.male_max_players).toMatch(/at least/i)
+    expect(validateCompetitionRulesDraft({ ...mixed, female_min_players: '0' }).errors.female_min_players).toBeTruthy()
+    expect(validateCompetitionRulesDraft({ ...mixed, female_min_players: '9', female_max_players: '8' }).errors.female_max_players).toMatch(/at least/i)
+    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '7', male_max_players: '7' }).ok).toBe(true)
   })
 
   it('defaults the prize share to 50% and keeps 70% when selected', () => {
@@ -105,10 +144,12 @@ describe('validateCompetitionRulesDraft', () => {
     expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 60 as never }).rules?.prize_percent).toBe(50)
   })
 
-  it('validateCompetitionRules defaults a legacy saved event without prize_percent to 50%', () => {
+  it('validateCompetitionRules defaults legacy roster_size and missing prize_percent to 50%', () => {
     const res = validateCompetitionRules({ gender_division: 'all_male', male_team_count: 8, roster_size: 10, min_female_players: 0, coach_counts_toward_cap: false })
     expect(res.ok).toBe(true)
     expect(res.rules?.prize_percent).toBe(50)
+    expect(res.rules?.male_min_players).toBe(10)
+    expect(res.rules?.male_max_players).toBe(10)
   })
 
   it('keeps the coach toggle when turned on', () => {
@@ -186,7 +227,31 @@ describe('minimum team threshold constants', () => {
 
   it('prefills the edit draft from saved rules and defaults when there are none', () => {
     expect(competitionRulesToDraft(null)).toEqual(EMPTY_COMPETITION_RULES_DRAFT)
-    const draft = competitionRulesToDraft({ gender_division: 'mixed', male_team_count: 10, female_team_count: 6, roster_size: 8, min_female_players: 2, coach_counts_toward_cap: true, prize_percent: 70, custom_rules: 'Hi' })
-    expect(draft).toMatchObject({ gender_division: 'mixed', male_team_count: '10', female_team_count: '6', roster_size: '8', min_female_players: '2', coach_counts_toward_cap: true, prize_percent: 70, custom_rules: 'Hi' })
+    const draft = competitionRulesToDraft({
+      gender_division: 'mixed',
+      male_team_count: 10,
+      male_min_players: 5,
+      male_max_players: 10,
+      female_team_count: 6,
+      female_min_players: 4,
+      female_max_players: 8,
+      roster_size: 10,
+      min_female_players: 0,
+      coach_counts_toward_cap: true,
+      prize_percent: 70,
+      custom_rules: 'Hi',
+    })
+    expect(draft).toMatchObject({
+      gender_division: 'mixed',
+      male_team_count: '10',
+      male_min_players: '5',
+      male_max_players: '10',
+      female_team_count: '6',
+      female_min_players: '4',
+      female_max_players: '8',
+      coach_counts_toward_cap: true,
+      prize_percent: 70,
+      custom_rules: 'Hi',
+    })
   })
 })

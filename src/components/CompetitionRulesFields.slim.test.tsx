@@ -47,6 +47,16 @@ describe('CompetitionRulesFields slimmer controls and prize placeholders', () =>
     render(<Harness />)
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     expect(screen.getByLabelText('Male teams')).toHaveAttribute('placeholder', 'e.g. 10')
-    expect(screen.getByLabelText('Required players per team')).toHaveAttribute('placeholder', 'e.g. 8')
+    expect(screen.getByLabelText('Male min players')).toHaveAttribute('placeholder', 'e.g. 5')
+    expect(screen.getByLabelText('Male max players')).toHaveAttribute('placeholder', 'e.g. 10')
+    expect(screen.getByLabelText('Female min players')).toHaveAttribute('placeholder', 'e.g. 5')
+    expect(screen.getByLabelText('Female max players')).toHaveAttribute('placeholder', 'e.g. 10')
+  })
+
+  it('removes ambiguous global roster fields in favor of male/female min and max inputs', async () => {
+    render(<Harness />)
+    await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
+    expect(screen.queryByLabelText('Required players per team')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Minimum female players per team')).not.toBeInTheDocument()
   })
 })

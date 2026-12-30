@@ -42,10 +42,23 @@ export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0, showPa
       </div>
       <dl>
         {male && rules.male_team_count != null && <Row label="Male teams" value={teams(rules.male_team_count)} testId="rules-male-teams" />}
+        {male && (rules.male_min_players != null || rules.male_max_players != null) && (
+          <Row
+            label="Male roster (min–max)"
+            value={`${rules.male_min_players ?? rules.roster_size}–${rules.male_max_players ?? rules.roster_size} players`}
+            testId="rules-male-roster"
+          />
+        )}
         {female && rules.female_team_count != null && <Row label="Female teams" value={teams(rules.female_team_count)} testId="rules-female-teams" />}
-        <Row label="Players per team" value={String(rules.roster_size)} testId="rules-roster-size" />
-        {rules.gender_division !== 'all_male' && (
-          <Row label="Minimum female players" value={String(rules.min_female_players)} testId="rules-min-female" />
+        {female && (rules.female_min_players != null || rules.female_max_players != null) && (
+          <Row
+            label="Female roster (min–max)"
+            value={`${rules.female_min_players ?? rules.roster_size}–${rules.female_max_players ?? rules.roster_size} players`}
+            testId="rules-female-roster"
+          />
+        )}
+        {rules.male_min_players == null && rules.male_max_players == null && rules.female_min_players == null && rules.female_max_players == null && (
+          <Row label="Players per team" value={String(rules.roster_size)} testId="rules-roster-size" />
         )}
         <Row
           label="Coach"

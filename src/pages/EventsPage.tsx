@@ -13,7 +13,7 @@ import { EventBannerField } from '../components/EventBannerField'
 import { usePagedList, type PageCursor } from '../lib/listPaging'
 import { loadEventsPage, type PagedEvent } from '../lib/eventsPaging'
 import { ListLoadMore } from '../components/ListLoadMore'
-import { EMPTY_COMPETITION_RULES_DRAFT, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
+import { EMPTY_COMPETITION_RULES_DRAFT, deriveEventMaxPlayers, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
 
 type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
 
@@ -55,7 +55,6 @@ export function EventsPage() {
   const court = courtChoice?.name ?? ''
   const [eventDate, setEventDate] = useState(defaultEventDateInput)
   const [fee, setFee] = useState('5000')
-  const [maxPlayers, setMaxPlayers] = useState('24')
   const [jerseyNotes, setJerseyNotes] = useState('')
   const [bankInfo, setBankInfo] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -101,12 +100,11 @@ export function EventsPage() {
     if (!title.trim()) { setErr('Give your event a title.'); return }
     if (!court.trim()) { setErr('Enter the court or venue name.'); return }
     const parsedFee = Number(fee || '0')
-    const parsedMax = Number(maxPlayers || '24')
     if (!Number.isFinite(parsedFee) || parsedFee < 0) { setErr('Registration fee must be 0 or more.'); return }
-    if (!Number.isFinite(parsedMax) || parsedMax < 2) { setErr('Capacity must be at least 2 players.'); return }
     const rulesCheck = validateCompetitionRulesDraft(rulesDraft)
     setRulesErrors(rulesCheck.errors)
     if (!rulesCheck.ok || !rulesCheck.rules) { setErr('Check the competition rules below.'); return }
+    const derivedMax = deriveEventMaxPlayers(rulesCheck.rules)
 
     setCreating(true)
     try {
@@ -120,7 +118,7 @@ export function EventsPage() {
         court_name: court,
         event_date: isoDate,
         registration_fee_ngn: parsedFee,
-        max_players: parsedMax,
+        max_players: derivedMax,
         jersey_notes: jerseyNotes,
         bank_account_info: bankInfo,
         competition_rules: rulesCheck.rules,
@@ -207,30 +205,17 @@ export function EventsPage() {
             />
           </label>
 
-          <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-semibold text-muted">
-              Fee (₦ NGN)
-              <input
-                type="number"
-                min={0}
-                step={500}
-                className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
-                value={fee}
-                onChange={(e) => setFee(e.target.value)}
-              />
-            </label>
-            <label className="block text-xs font-semibold text-muted">
-              Max players
-              <input
-                type="number"
-                min={2}
-                max={500}
-                className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
-                value={maxPlayers}
-                onChange={(e) => setMaxPlayers(e.target.value)}
-              />
-            </label>
-          </div>
+          <label className="block text-xs font-semibold text-muted">
+            Fee (₦ NGN)
+            <input
+              type="number"
+              min={0}
+              step={500}
+              className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+              value={fee}
+              onChange={(e) => setFee(e.target.value)}
+            />
+          </label>
 
           <CompetitionRulesFields
             value={rulesDraft}

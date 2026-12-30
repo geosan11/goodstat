@@ -24,7 +24,7 @@ describe('eventTeamRegistrations helpers', () => {
     expect(formatTeamRegError(new Error('division_full'))).toMatch(/division is full/i)
     expect(formatTeamRegError(new Error('display_name_required'))).toMatch(/display name/i)
     expect(formatTeamRegError(new Error('coach_slot_filled'))).toMatch(/already has a coach/i)
-    expect(formatTeamRegError(new Error('roster_full'))).toMatch(/10 player slots/i)
+    expect(formatTeamRegError(new Error('roster_full'))).toMatch(/maximum capacity/i)
     expect(formatTeamRegError(new Error('already_in_division'))).toMatch(/another team in this event and division/i)
     expect(formatTeamRegError(new Error('division_locked_after_payment'))).toMatch(/after payment/i)
     expect(formatTeamRegError(new Error('cannot_self_confirm_payment'))).toMatch(/cannot mark their own team as paid/i)

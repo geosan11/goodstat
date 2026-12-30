@@ -91,28 +91,33 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
         <FieldError id="gender-division-error" message={errors.gender_division} />
       </div>
 
-      {(male || female) && (
-        <div className={'grid gap-3 ' + (male && female ? 'grid-cols-2' : 'grid-cols-1')}>
-          {male && (
+      {male && (
+        <div className="space-y-2 rounded-xl bg-surface/60 p-3">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-muted">Male division</p>
+          <div className="grid grid-cols-3 gap-2">
             <NumberField id="male-team-count" label="Male teams" min={1} placeholder="e.g. 10"
               value={value.male_team_count} error={errors.male_team_count} onChange={(v) => set('male_team_count', v)} />
-          )}
-          {female && (
-            <NumberField id="female-team-count" label="Female teams" min={1} placeholder="e.g. 6"
-              value={value.female_team_count} error={errors.female_team_count} onChange={(v) => set('female_team_count', v)} />
-          )}
+            <NumberField id="male-min-players" label="Male min players" min={1} placeholder="e.g. 5"
+              value={value.male_min_players} error={errors.male_min_players} onChange={(v) => set('male_min_players', v)} />
+            <NumberField id="male-max-players" label="Male max players" min={1} placeholder="e.g. 10"
+              value={value.male_max_players} error={errors.male_max_players} onChange={(v) => set('male_max_players', v)} />
+          </div>
         </div>
       )}
 
-      <div className={'grid gap-3 ' + (division === 'all_male' ? 'grid-cols-1' : 'grid-cols-2')}>
-        <NumberField id="roster-size" label="Required players per team" min={1} placeholder="e.g. 8"
-          value={value.roster_size} error={errors.roster_size} onChange={(v) => set('roster_size', v)} />
-        {division !== 'all_male' && (
-          <NumberField id="min-female-players" label="Minimum female players per team" min={0}
-            placeholder={division === 'all_female' ? 'Defaults to roster' : 'e.g. 2'}
-            value={value.min_female_players} error={errors.min_female_players} onChange={(v) => set('min_female_players', v)} />
-        )}
-      </div>
+      {female && (
+        <div className="space-y-2 rounded-xl bg-surface/60 p-3">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-muted">Female division</p>
+          <div className="grid grid-cols-3 gap-2">
+            <NumberField id="female-team-count" label="Female teams" min={1} placeholder="e.g. 6"
+              value={value.female_team_count} error={errors.female_team_count} onChange={(v) => set('female_team_count', v)} />
+            <NumberField id="female-min-players" label="Female min players" min={1} placeholder="e.g. 5"
+              value={value.female_min_players} error={errors.female_min_players} onChange={(v) => set('female_min_players', v)} />
+            <NumberField id="female-max-players" label="Female max players" min={1} placeholder="e.g. 10"
+              value={value.female_max_players} error={errors.female_max_players} onChange={(v) => set('female_max_players', v)} />
+          </div>
+        </div>
+      )}
 
       <div className="flex min-h-11 items-center justify-between gap-3">
         <span id="coach-cap-label" className="text-xs font-semibold text-fg">

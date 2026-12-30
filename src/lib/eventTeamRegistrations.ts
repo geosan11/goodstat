@@ -11,6 +11,9 @@ export interface EventDivisionConfig {
   division: string
   team_cap: number
   entry_fee_ngn: number
+  min_players: number
+  max_players: number
+  coach_counts_toward_cap: boolean
   created_at: string
   updated_at: string
 }
@@ -36,6 +39,12 @@ export interface EventTeamRegistrationView {
   paid_at: string | null
   invite_token: string | null
   exception_note: string | null
+  min_players: number
+  max_players: number
+  coach_counts_toward_cap: boolean
+  player_count: number
+  coach_filled: boolean
+  meets_min_players: boolean
   created_at: string
   updated_at: string
   members: EventTeamMemberEntry[]
@@ -54,8 +63,12 @@ export interface OrganizerTeamRegistrationView {
   paid_at: string | null
   invite_token: string
   exception_note: string | null
+  min_players: number
+  max_players: number
+  coach_counts_toward_cap: boolean
   player_count: number
   coach_filled: boolean
+  meets_min_players: boolean
   duplicate_name_count: number
   created_at: string
   updated_at: string
@@ -73,7 +86,10 @@ export interface TeamInvitePreview {
   is_paid: boolean
   player_count: number
   player_cap: number
+  min_players: number
   coach_filled: boolean
+  coach_counts_toward_cap: boolean
+  meets_min_players: boolean
   can_join: boolean
   block_reason: string | null
   user_has_display_name: boolean
@@ -104,6 +120,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   division_full: 'This division is full. No more teams can be confirmed.',
   invalid_division: 'Enter a valid division name (1–40 characters).',
   invalid_team_cap: 'Division team cap must be between 1 and 512.',
+  invalid_min_players: 'Minimum players must be between 1 and 50.',
+  invalid_max_players: 'Maximum players must be at least the minimum players (up to 50).',
   invalid_team_name: 'Team name must be between 1 and 80 characters.',
   invalid_role: 'Choose either Player or Coach.',
   invalid_invite_token: 'This invite link is invalid or has been replaced by the team captain.',
@@ -116,7 +134,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   already_on_team: 'You are already on this team roster.',
   already_in_division: 'You are already on another team in this event and division.',
   coach_slot_filled: 'This team already has a coach. Choose Player or ask the captain to free the coach slot.',
-  roster_full: 'All 10 player slots on this team are filled.',
+  roster_full: 'This team roster has reached its maximum capacity for this division.',
   division_locked_after_payment: 'Division cannot be changed after payment is confirmed.',
   cannot_self_confirm_payment: 'Team captains cannot mark their own team as paid.',
   payment_confirmation_forbidden: 'Payment can only be confirmed by the server webhook or an event organizer.',
@@ -159,7 +177,7 @@ export async function fetchEventDivisions(eventId: string): Promise<EventDivisio
   const sb = requireClient()
   const { data, error } = await sb
     .from('event_divisions')
-    .select('id, event_id, division, team_cap, entry_fee_ngn, created_at, updated_at')
+    .select('id, event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap, created_at, updated_at')
     .eq('event_id', eventId)
     .order('division', { ascending: true })
   if (error) throw new Error(error.message)
@@ -171,6 +189,9 @@ export async function upsertEventDivision(input: {
   division: string
   teamCap: number
   entryFeeNgn?: number | null
+  minPlayers?: number
+  maxPlayers?: number
+  coachCountsTowardCap?: boolean
 }): Promise<EventDivisionConfig> {
   const sb = requireClient()
   const { data, error } = await sb.rpc('upsert_event_division', {
@@ -178,6 +199,9 @@ export async function upsertEventDivision(input: {
     p_division: input.division.trim().toLowerCase(),
     p_team_cap: Math.round(input.teamCap),
     p_entry_fee_ngn: input.entryFeeNgn === undefined || input.entryFeeNgn === null ? null : Math.max(0, Math.round(input.entryFeeNgn)),
+    p_min_players: Math.round(input.minPlayers ?? 5),
+    p_max_players: Math.round(input.maxPlayers ?? 10),
+    p_coach_counts_toward_cap: Boolean(input.coachCountsTowardCap),
   })
   if (error) throw new Error(formatTeamRegError(error))
   return data as EventDivisionConfig
@@ -197,8 +221,14 @@ export async function createEventTeamRegistration(input: {
   if (error) throw new Error(formatTeamRegError(error))
   const row = data as Record<string, unknown>
   return {
-    ...(row as unknown as Omit<EventTeamRegistrationView, 'is_delegate' | 'members'>),
+    ...(row as unknown as Omit<EventTeamRegistrationView, 'is_delegate' | 'members' | 'min_players' | 'max_players' | 'coach_counts_toward_cap' | 'player_count' | 'coach_filled' | 'meets_min_players'>),
     is_delegate: true,
+    min_players: 5,
+    max_players: 10,
+    coach_counts_toward_cap: false,
+    player_count: 0,
+    coach_filled: false,
+    meets_min_players: false,
     members: [],
   }
 }

@@ -6,9 +6,13 @@ import type { CompetitionRules } from '../lib/types'
 const base: CompetitionRules = {
   gender_division: 'mixed',
   male_team_count: 10,
+  male_min_players: 5,
+  male_max_players: 10,
   female_team_count: 6,
-  roster_size: 8,
-  min_female_players: 2,
+  female_min_players: 5,
+  female_max_players: 8,
+  roster_size: 10,
+  min_female_players: 0,
   coach_counts_toward_cap: false,
   prize_percent: 50,
   custom_rules: 'No zone defence.\n  Keep the indent.',
@@ -27,9 +31,9 @@ describe('CompetitionRulesBlock', () => {
     render(<CompetitionRulesBlock showPaymentFigures rules={base} collectedEntryFeesNgn={160000} />)
     expect(screen.getByTestId('rules-division')).toHaveTextContent('Mixed')
     expect(screen.getByTestId('rules-male-teams')).toHaveTextContent('10 teams')
+    expect(screen.getByTestId('rules-male-roster')).toHaveTextContent('5–10 players')
     expect(screen.getByTestId('rules-female-teams')).toHaveTextContent('6 teams')
-    expect(screen.getByTestId('rules-roster-size')).toHaveTextContent('8')
-    expect(screen.getByTestId('rules-min-female')).toHaveTextContent('2')
+    expect(screen.getByTestId('rules-female-roster')).toHaveTextContent('5–8 players')
     expect(screen.getByTestId('rules-coach')).toHaveTextContent('Coach excluded from cap')
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('50% of collected entry fees')
     expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦80,000')
@@ -80,7 +84,7 @@ describe('CompetitionRulesBlock', () => {
     expect(screen.getByTestId('rules-division')).toHaveTextContent('All Female')
     expect(screen.queryByTestId('rules-male-teams')).not.toBeInTheDocument()
     expect(screen.getByTestId('rules-female-teams')).toHaveTextContent('6 teams')
-    expect(screen.getByTestId('rules-min-female')).toHaveTextContent('8')
+    expect(screen.getByTestId('rules-female-roster')).toHaveTextContent('5–8 players')
     expect(screen.queryByTestId('male-prizes')).not.toBeInTheDocument()
     expect(screen.getByTestId('female-division-total')).toHaveTextContent('₦50,000')
   })

@@ -348,12 +348,16 @@ export type PrizePercent = 50 | 70
 export interface CompetitionRules {
   gender_division: GenderDivision
   male_team_count?: number | null
+  male_min_players?: number | null
+  male_max_players?: number | null
   female_team_count?: number | null
-  /** Required players per team. */
+  female_min_players?: number | null
+  female_max_players?: number | null
+  /** @deprecated Legacy single roster size kept for reading pre-division-limits events. */
   roster_size: number
-  /** Minimum female players per team (0 for all-male events). */
+  /** @deprecated Legacy co-ed minimum female players kept for reading pre-division-limits events. */
   min_female_players: number
-  /** Whether the coach counts toward the roster cap. Default false. */
+  /** Whether the coach counts toward the division max player cap. Default false. */
   coach_counts_toward_cap: boolean
   /** Share of collected entry fees paid out as prizes: 50 (default) or 70. Missing on legacy events = 50. */
   prize_percent?: PrizePercent

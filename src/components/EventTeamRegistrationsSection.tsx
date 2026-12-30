@@ -15,7 +15,6 @@ import {
   removeTeamMember,
   renameEventTeam,
   saveTeamExceptionNote,
-  TEAM_PLAYER_CAP,
   upsertEventDivision,
   type EventDivisionConfig,
   type EventTeamRegistrationView,
@@ -63,6 +62,9 @@ export function EventTeamRegistrationsSection({
   const [divInput, setDivInput] = useState('')
   const [capInput, setCapInput] = useState('16')
   const [feeInput, setFeeInput] = useState(String(defaultEntryFeeNgn || 0))
+  const [minPlayersInput, setMinPlayersInput] = useState('5')
+  const [maxPlayersInput, setMaxPlayersInput] = useState('10')
+  const [coachCountsInput, setCoachCountsInput] = useState(false)
   const [filterDivision, setFilterDivision] = useState('')
   const [filterStatus, setFilterStatus] = useState<TeamPaymentStatus | ''>('')
   const [payRefs, setPayRefs] = useState<Record<string, string>>({})
@@ -244,6 +246,9 @@ export function EventTeamRegistrationsSection({
         division: divInput,
         teamCap: Number(capInput),
         entryFeeNgn: Number(feeInput),
+        minPlayers: Number(minPlayersInput),
+        maxPlayers: Number(maxPlayersInput),
+        coachCountsTowardCap: coachCountsInput,
       })
       setDivInput('')
       setStatusMsg('Division saved.')
@@ -295,7 +300,7 @@ export function EventTeamRegistrationsSection({
       <div className="space-y-1">
         <h2 className="type-section">Team Registrations</h2>
         <p className="type-meta text-muted">
-          Captains manage their team registration separately from the roster (up to {TEAM_PLAYER_CAP} players + 1 coach).
+          Captains manage their team registration separately from the roster (each division sets its own min/max players + 1 coach max).
         </p>
       </div>
 
@@ -365,9 +370,21 @@ export function EventTeamRegistrationsSection({
                 </p>
               </div>
               <span className="type-meta text-muted tabular-nums">
-                {players.length}/{TEAM_PLAYER_CAP}P · {coach ? '1/1C' : '0/1C'}
+                {players.length}/{team.max_players}P · {coach ? '1/1C' : '0/1C'}
+                {team.coach_counts_toward_cap ? ' (incl. C)' : ''}
               </span>
             </div>
+
+            {!team.meets_min_players && (
+              <p className="type-meta text-warn" role="status">
+                Needs {Math.max(1, team.min_players - players.length)} more player{team.min_players - players.length === 1 ? '' : 's'} to meet the {team.min_players}-player minimum for the bracket.
+              </p>
+            )}
+            {team.meets_min_players && (
+              <p className="type-meta text-ok">
+                Meets minimum roster ({team.min_players}+ players).
+              </p>
+            )}
 
             {team.is_delegate && team.payment_status === 'pending' && (
               <div className="space-y-2 rounded-xl border border-line p-3">
@@ -488,36 +505,72 @@ export function EventTeamRegistrationsSection({
         <div className="card space-y-4">
           <h3 className="type-section">Organizer: Divisions & Exceptions</h3>
 
-          <form onSubmit={handleUpsertDivision} className="grid grid-cols-1 gap-2 sm:grid-cols-4">
-            <input
-              type="text"
-              value={divInput}
-              onChange={(e) => setDivInput(e.target.value)}
-              placeholder="Division (e.g. male)"
-              maxLength={40}
-              required
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
-            />
-            <input
-              type="number"
-              min={1}
-              max={512}
-              value={capInput}
-              onChange={(e) => setCapInput(e.target.value)}
-              placeholder="Team cap"
-              required
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
-            />
-            <input
-              type="number"
-              min={0}
-              value={feeInput}
-              onChange={(e) => setFeeInput(e.target.value)}
-              placeholder="Fee (NGN)"
-              required
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
-            />
-            <button type="submit" disabled={busyId === 'div-save'} className="btn-strong min-h-11">
+          <form onSubmit={handleUpsertDivision} className="space-y-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input
+                type="text"
+                value={divInput}
+                onChange={(e) => setDivInput(e.target.value)}
+                placeholder="Division (e.g. male)"
+                maxLength={40}
+                required
+                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              />
+              <input
+                type="number"
+                min={1}
+                max={512}
+                value={capInput}
+                onChange={(e) => setCapInput(e.target.value)}
+                placeholder="Team cap"
+                aria-label="Division team cap"
+                required
+                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              />
+              <input
+                type="number"
+                min={0}
+                value={feeInput}
+                onChange={(e) => setFeeInput(e.target.value)}
+                placeholder="Fee (NGN)"
+                aria-label="Division fee NGN"
+                required
+                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={minPlayersInput}
+                onChange={(e) => setMinPlayersInput(e.target.value)}
+                placeholder="Min players"
+                aria-label="Division min players"
+                required
+                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              />
+              <input
+                type="number"
+                min={1}
+                max={50}
+                value={maxPlayersInput}
+                onChange={(e) => setMaxPlayersInput(e.target.value)}
+                placeholder="Max players"
+                aria-label="Division max players"
+                required
+                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              />
+              <label className="flex min-h-11 items-center gap-2 px-1 type-meta text-fg">
+                <input
+                  type="checkbox"
+                  checked={coachCountsInput}
+                  onChange={(e) => setCoachCountsInput(e.target.checked)}
+                />
+                Coach counts in cap
+              </label>
+            </div>
+            <button type="submit" disabled={busyId === 'div-save'} className="btn-strong min-h-11 w-full">
               Save division
             </button>
           </form>
@@ -560,7 +613,7 @@ export function EventTeamRegistrationsSection({
                         )}
                       </p>
                       <p className="type-meta text-muted">
-                        {t.division.toUpperCase()} · {t.payment_status.toUpperCase()} · Manager: {t.delegate_display_name} · {t.player_count}/{TEAM_PLAYER_CAP}P · {t.coach_filled ? '1/1C' : '0/1C'}
+                        {t.division.toUpperCase()} · {t.payment_status.toUpperCase()} · Manager: {t.delegate_display_name} · {t.player_count}/{t.max_players}P (min {t.min_players}{t.coach_counts_toward_cap ? ', incl. C' : ''}) · {t.coach_filled ? '1/1C' : '0/1C'} · {t.meets_min_players ? 'Min met' : 'Below min'}
                       </p>
                     </div>
                   </div>
