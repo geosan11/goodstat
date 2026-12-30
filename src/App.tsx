@@ -17,6 +17,7 @@ import { PlayerStatsPage } from './pages/PlayerStatsPage'
 import { EventsPage } from './pages/EventsPage'
 import { EventDetailPage } from './pages/EventDetailPage'
 import { EventScannerPage } from './pages/EventScannerPage'
+import { EventTeamJoinPage } from './pages/EventTeamJoinPage'
 import { ClaimStatsPage } from './pages/ClaimStatsPage'
 import { OnboardingPage } from './pages/OnboardingPage'
 import { HighlightsPage } from './pages/HighlightsPage'
@@ -59,6 +60,7 @@ export default function App() {
                 <Route path="events" element={<EventsPage />} />
                 <Route path="events/:eventId" element={<EventDetailPage />} />
                 <Route path="events/:eventId/scan" element={<EventScannerPage />} />
+                <Route path="events/team-join/:token" element={<EventTeamJoinPage />} />
                 <Route path="highlights" element={<HighlightsPage />} />
                 <Route path="highlights/:highlightId" element={<HighlightsPage />} />
                 <Route path="profile" element={<ProfilePage />} />

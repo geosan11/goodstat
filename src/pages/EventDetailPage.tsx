@@ -25,6 +25,7 @@ import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { EventBracketTab } from '../components/EventBracketTab'
 import { EventTicketsSection } from '../components/EventTicketsSection'
+import { EventTeamRegistrationsSection } from '../components/EventTeamRegistrationsSection'
 import { matchesEventStaff } from '../lib/tickets'
 import {
   computeEventPool,
@@ -957,6 +958,17 @@ export function EventDetailPage() {
               })}
             </ul>
           )}
+
+          <div className="pt-2">
+            <EventTeamRegistrationsSection
+              eventId={event.id}
+              eventDate={event.event_date}
+              eventStatus={event.status}
+              defaultEntryFeeNgn={event.registration_fee_ngn}
+              currentUserId={uid}
+              canManageEvent={canManageRoster}
+            />
+          </div>
         </div>
       )}
 

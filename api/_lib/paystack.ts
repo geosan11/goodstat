@@ -634,6 +634,12 @@ export interface WebhookStore {
   issueVerifiedEventTicket?(input: EventTicketWebhookMeta & { paystack_reference: string }): Promise<{ ticket_id: string } | null>
   /** Mark a team registration paid after verified Paystack charge (does not rely on client flips). */
   markRegistrationPaidVerified?(input: { registration_id: string; paystack_reference: string }): Promise<boolean>
+  /** Confirm an open-event delegate team registration via transactional RPC (re-checks division cap). */
+  confirmEventTeamRegistrationPayment?(input: {
+    registration_id: string
+    payment_reference: string
+    amount_ngn?: number
+  }): Promise<{ ok: boolean; error?: string }>
 }
 
 function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string): WebhookStore {
@@ -745,6 +751,15 @@ function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string)
         .neq('payment_status', 'refunded')
       return !error
     },
+    async confirmEventTeamRegistrationPayment(input) {
+      const { error } = await sb.rpc('confirm_event_team_payment', {
+        p_registration_id: input.registration_id,
+        p_payment_reference: input.payment_reference,
+        p_amount_ngn: input.amount_ngn ?? null,
+      })
+      if (error) return { ok: false, error: error.message }
+      return { ok: true }
+    },
   }
 }
 
@@ -804,8 +819,69 @@ export async function processPaystackWebhook(input: {
 
   const update = extractWebhookUpdate(payload, webhookEnv)
   if (!update) {
-    // Still allow verified event_ticket charges that carry no subscription plan_code.
     const meta = (payload?.data?.metadata ?? {}) as Record<string, unknown>
+    // Delegate team registration confirmation (metadata.product = 'event_team_registration').
+    // Server-authoritative RPC re-checks division cap under a row lock so oversells are rejected.
+    if (
+      payload?.event === 'charge.success' &&
+      meta.product === 'event_team_registration' &&
+      typeof payload.data?.reference === 'string' &&
+      typeof meta.registration_id === 'string' &&
+      meta.registration_id.trim()
+    ) {
+      let storeEarly = input.store
+      if (!storeEarly) {
+        const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
+        const serviceRoleKey = input.env.SUPABASE_SERVICE_ROLE_KEY
+        if (!supabaseUrl || !serviceRoleKey) {
+          return { status: 503, body: { error: 'Supabase service role credentials are not configured.' } }
+        }
+        storeEarly = createSupabaseWebhookStore(supabaseUrl, serviceRoleKey)
+      }
+      if (storeEarly.confirmEventTeamRegistrationPayment) {
+        const reference = payload.data.reference.trim()
+        const registrationId = meta.registration_id.trim()
+        const amountNgn = typeof payload.data?.amount === 'number'
+          ? Math.max(0, Math.round(payload.data.amount / 100))
+          : undefined
+        if (storeEarly.claimWebhookEvent) {
+          const claimed = await storeEarly.claimWebhookEvent({
+            event_key: 'charge.success:' + reference + ':event_team_registration',
+            reference,
+            event: 'charge.success',
+            user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
+          })
+          if (!claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
+        }
+        const confirmed = await storeEarly.confirmEventTeamRegistrationPayment({
+          registration_id: registrationId,
+          payment_reference: reference,
+          amount_ngn: amountNgn,
+        })
+        if (!confirmed.ok) {
+          const errMsg = confirmed.error ?? 'team_payment_confirmation_failed'
+          const reason = errMsg.includes('division_full') ? 'division_full' : errMsg
+          return {
+            status: 200,
+            body: {
+              received: true,
+              updated: false,
+              reason,
+              registration_id: registrationId,
+            },
+          }
+        }
+        return {
+          status: 200,
+          body: {
+            received: true,
+            updated: true,
+            registration_id: registrationId,
+          },
+        }
+      }
+    }
+    // Still allow verified event_ticket charges that carry no subscription plan_code.
     if (
       payload?.event === 'charge.success' &&
       meta.product === 'event_ticket' &&

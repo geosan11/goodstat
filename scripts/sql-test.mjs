@@ -1225,5 +1225,324 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   ok(anonGrant.rows[0].n === 0, 'anon has zero grants on tournament tables')
 }
 
+// ---------------------------------------------------------------------------
+// Migration 0025: Open-event delegate team registrations & server-side caps
+// ---------------------------------------------------------------------------
+{
+  const sql25 = readFileSync('supabase/migrations/0025_event_team_registrations.sql', 'utf8')
+  await db.exec(sql25)
+  await db.exec(sql25)
+  ok(true, 'migration 0025_event_team_registrations applies twice cleanly (idempotent)')
+
+  // Ensure zero anon grants on tables & RPCs
+  const anonTableGrants = await db.query(
+    "select count(*)::int n from information_schema.role_table_grants where table_schema = 'public' and table_name in ('event_divisions','event_team_registrations','event_team_registration_members') and grantee = 'anon'",
+  )
+  ok(anonTableGrants.rows[0].n === 0, 'anon has zero table grants on event team registration tables')
+
+  const anonFnGrants = await db.query(`
+    select count(*)::int n
+    from information_schema.routine_privileges
+    where routine_schema = 'public'
+      and routine_name in (
+        'upsert_event_division',
+        'create_event_team_registration',
+        'check_event_team_checkout_eligibility',
+        'confirm_event_team_payment',
+        'get_event_team_invite_preview',
+        'join_event_team_by_token',
+        'leave_event_team_roster',
+        'remove_event_team_member',
+        'rename_event_team',
+        'change_event_team_division',
+        'regenerate_event_team_invite_token',
+        'get_my_event_team_registrations',
+        'list_event_team_registrations_for_organizer',
+        'set_event_team_exception_note'
+      )
+      and grantee in ('anon','PUBLIC')
+  `)
+  ok(anonFnGrants.rows[0].n === 0, 'anon/PUBLIC have zero execute grants on team registration RPCs')
+
+  // Create extra users to test 10-player cap & 1-coach rule
+  const extraUsers = []
+  for (let i = 1; i <= 12; i++) {
+    const u = await db.query('insert into auth.users (email) values ($1) returning id', [`p${i}@team.test`])
+    const uid = u.rows[0].id
+    await db.query('update public.profiles set display_name = $1 where id = $2', [`Player ${i}`, uid])
+    extraUsers.push(uid)
+  }
+  const noNameUserRes = await db.query('insert into auth.users (email) values ($1) returning id', ['noname@team.test'])
+  const noNameUid = noNameUserRes.rows[0].id
+  await db.query('update public.profiles set display_name = null where id = $1', [noNameUid])
+
+  await db.query("update public.profiles set display_name = 'Alice Captain' where id = $1", [ids.alice])
+  await db.query("update public.profiles set display_name = 'Bob Player' where id = $1", [ids.bob])
+  await db.query("update public.profiles set display_name = 'Carol Captain' where id = $1", [ids.carol])
+
+  // Host creates open future event
+  const openEvRes = await as('authenticated', ids.owner, () =>
+    db.query(
+      "insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players, status) values ($1, 'Open Delegate Cup', 'ODC27', 'Rowe Park', now() + interval '14 days', 50000, 64, 'open') returning id",
+      [ids.owner],
+    ),
+  )
+  const openEvId = rows(openEvRes)[0]?.id
+  ok(Boolean(openEvId), 'host creates open event for delegate team tests ' + (openEvRes.error || ''))
+
+  // Non-organizer cannot configure divisions
+  const badDiv = await as('authenticated', ids.alice, () =>
+    db.query("select public.upsert_event_division($1, 'male', 2, 50000)", [openEvId]),
+  )
+  ok(!!badDiv.error, 'non-organizer cannot upsert event_divisions')
+
+  // Host sets male cap=1 (tight cap to test oversell checks) and female cap=2
+  const divMale = await as('authenticated', ids.owner, () =>
+    db.query("select * from public.upsert_event_division($1, 'Male', 1, 50000)", [openEvId]),
+  )
+  ok(!divMale.error && rows(divMale)[0]?.division === 'male' && rows(divMale)[0]?.team_cap === 1, 'host creates male division cap=1 ' + (divMale.error || ''))
+  await as('authenticated', ids.owner, () =>
+    db.query("select * from public.upsert_event_division($1, 'female', 3, 40000)", [openEvId]),
+  )
+
+  // Captain Alice creates Team A (male) & is NOT auto-added to roster
+  const teamARes = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.create_event_team_registration($1, 'male', 'Lagos Alpha')", [openEvId]),
+  )
+  const teamA = rows(teamARes)[0]
+  ok(Boolean(teamA?.id) && teamA.delegate_user_id === ids.alice && teamA.payment_status === 'pending', 'captain creates pending team registration ' + (teamARes.error || ''))
+  const teamAToken1 = teamA.invite_token
+  const autoMembers = await db.query('select count(*)::int n from public.event_team_registration_members where registration_id = $1', [teamA.id])
+  ok(autoMembers.rows[0].n === 0, 'captain is NOT auto-added to roster on team creation')
+
+  // Direct client table writes are blocked (cannot mark self paid)
+  const directUpdate = await as('authenticated', ids.alice, () =>
+    db.query("update public.event_team_registrations set payment_status = 'paid' where id = $1 returning id", [teamA.id]),
+  )
+  ok(!!directUpdate.error, 'captain cannot directly update event_team_registrations to paid')
+
+  const selfConfirm = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'REF-SELF-1')", [teamA.id]),
+  )
+  ok(!!selfConfirm.error && selfConfirm.error.includes('cannot_self_confirm_payment'), 'captain cannot self-confirm payment via RPC')
+
+  // Unrelated user Carol cannot read Team A's invite_token via direct SELECT
+  const carolPeek = await as('authenticated', ids.carol, () =>
+    db.query('select invite_token from public.event_team_registrations where id = $1', [teamA.id]),
+  )
+  ok(!carolPeek.error && rows(carolPeek).length === 0, 'unrelated user cannot read another team registration or invite_token')
+
+  // Captain cannot join unpaid team
+  const joinUnpaid = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken1]),
+  )
+  ok(!!joinUnpaid.error && joinUnpaid.error.includes('team_not_paid'), 'cannot join an unpaid team')
+
+  // Carol creates Team B (same male division, same team name for duplicate check) before Team A pays
+  const teamBRes = await as('authenticated', ids.carol, () =>
+    db.query("select * from public.create_event_team_registration($1, 'male', 'Lagos Alpha')", [openEvId]),
+  )
+  const teamB = rows(teamBRes)[0]
+  ok(Boolean(teamB?.id), 'second captain creates pending team while male cap has room ' + (teamBRes.error || ''))
+
+  // Checkout eligibility passes before Team A is paid
+  const eligBefore = await as('authenticated', ids.carol, () =>
+    db.query('select * from public.check_event_team_checkout_eligibility($1)', [teamB.id]),
+  )
+  ok(!eligBefore.error && rows(eligBefore)[0]?.eligible === true, 'checkout eligibility passes while division has room')
+
+  // Service role confirms Team A payment -> fills male cap (1/1)
+  const payA = await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-A-001', 50000)", [teamA.id]),
+  )
+  ok(!payA.error && rows(payA)[0]?.payment_status === 'paid', 'service_role confirms Team A payment ' + (payA.error || ''))
+
+  // Idempotent replay with same payment_reference succeeds
+  const payAReplay = await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-A-001', 50000)", [teamA.id]),
+  )
+  ok(!payAReplay.error && rows(payAReplay)[0]?.payment_status === 'paid', 'idempotent payment confirmation replay succeeds')
+
+  // Division cap re-checked at checkout AND at payment confirmation -> Team B blocked!
+  const eligAfter = await as('authenticated', ids.carol, () =>
+    db.query('select * from public.check_event_team_checkout_eligibility($1)', [teamB.id]),
+  )
+  ok(!eligAfter.error && rows(eligAfter)[0]?.eligible === false && rows(eligAfter)[0]?.block_reason === 'division_full', 'checkout eligibility blocks when division is full')
+
+  const payBFull = await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-B-001', 50000)", [teamB.id]),
+  )
+  ok(!!payBFull.error && payBFull.error.includes('division_full'), 'confirm_event_team_payment blocks oversell when division is full')
+
+  // Creating another team in full male division is rejected
+  const createFull = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.create_event_team_registration($1, 'male', 'Late Entry')", [openEvId]),
+  )
+  ok(!!createFull.error && createFull.error.includes('division_full'), 'cannot create new team registration in a full division')
+
+  // Team B (unpaid) can switch to open female division, duplicate payment reference blocked on confirm
+  const moveB = await as('authenticated', ids.carol, () =>
+    db.query("select * from public.change_event_team_division($1, 'female')", [teamB.id]),
+  )
+  ok(!moveB.error && rows(moveB)[0]?.division === 'female', 'unpaid team can change division ' + (moveB.error || ''))
+
+  const dupRef = await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-A-001', 40000)", [teamB.id]),
+  )
+  ok(!!dupRef.error && dupRef.error.includes('duplicate_payment_reference'), 'duplicate payment_reference is rejected')
+
+  const payB = await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-B-002', 40000)", [teamB.id]),
+  )
+  ok(!payB.error && rows(payB)[0]?.payment_status === 'paid', 'Team B payment confirmed in female division ' + (payB.error || ''))
+
+  // Captain cannot change division after payment
+  const lockDiv = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.change_event_team_division($1, 'female')", [teamA.id]),
+  )
+  ok(!!lockDiv.error && lockDiv.error.includes('division_locked_after_payment'), 'captain cannot change division after payment')
+
+  // Captain can rename team before event starts
+  const renamed = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.rename_event_team($1, 'Lagos Alpha Prime')", [teamA.id]),
+  )
+  ok(!renamed.error && rows(renamed)[0]?.team_name === 'Lagos Alpha Prime', 'captain can rename team before event starts')
+
+  // Captain regenerates invite token -> old token immediately stops working
+  const regenRes = await as('authenticated', ids.alice, () =>
+    db.query('select public.regenerate_event_team_invite_token($1) as tok', [teamA.id]),
+  )
+  const teamAToken2 = rows(regenRes)[0]?.tok
+  ok(Boolean(teamAToken2) && teamAToken2 !== teamAToken1, 'captain regenerates invite token')
+
+  const oldPreview = await as('authenticated', ids.bob, () =>
+    db.query('select * from public.get_event_team_invite_preview($1)', [teamAToken1]),
+  )
+  ok(!oldPreview.error && rows(oldPreview).length === 0, 'old invite token returns no preview after regeneration')
+
+  // Blank display_name user is blocked from joining
+  const noNameJoin = await as('authenticated', noNameUid, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+  )
+  ok(!!noNameJoin.error && noNameJoin.error.includes('display_name_required'), 'user without display_name cannot join roster')
+
+  // Captain Alice joins her own team as player using her profile name
+  const aliceJoin = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+  )
+  ok(!aliceJoin.error && rows(aliceJoin)[0]?.display_name === 'Alice Captain', 'captain joins own team using invite link and own profile name')
+
+  // Captain removes self from roster -> delegate rights remain intact
+  const aliceLeave = await as('authenticated', ids.alice, () =>
+    db.query('select public.leave_event_team_roster($1) as left_ok', [teamA.id]),
+  )
+  ok(!aliceLeave.error && rows(aliceLeave)[0]?.left_ok === true, 'captain leaves own roster slot')
+  const stillDelegate = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.rename_event_team($1, 'Lagos Alpha Still Managed')", [teamA.id]),
+  )
+  ok(!stillDelegate.error && rows(stillDelegate)[0]?.delegate_user_id === ids.alice, 'leaving roster preserves delegate/manager rights')
+
+  // One-coach rule enforced server-side
+  const coach1 = await as('authenticated', extraUsers[10], () =>
+    db.query("select * from public.join_event_team_by_token($1, 'coach')", [teamAToken2]),
+  )
+  ok(!coach1.error && rows(coach1)[0]?.role === 'coach', 'first coach joins team')
+  const coach2 = await as('authenticated', extraUsers[11], () =>
+    db.query("select * from public.join_event_team_by_token($1, 'coach')", [teamAToken2]),
+  )
+  ok(!!coach2.error && coach2.error.includes('coach_slot_filled'), 'second coach rejected by server-side one-coach rule')
+
+  // 10-player cap enforced server-side
+  let joinedPlayers = 0
+  for (let i = 0; i < 10; i++) {
+    const jp = await as('authenticated', extraUsers[i], () =>
+      db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+    )
+    if (!jp.error) joinedPlayers++
+  }
+  ok(joinedPlayers === 10, 'exactly 10 players can join team roster (got ' + joinedPlayers + ')')
+
+  const player11 = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+  )
+  ok(!!player11.error && player11.error.includes('roster_full'), '11th player rejected by server-side 10-player cap')
+
+  // Captain removes a player -> frees the slot so Bob can join
+  const rmPlayer = await as('authenticated', ids.alice, () =>
+    db.query('select public.remove_event_team_member($1, $2) as removed', [teamA.id, extraUsers[0]]),
+  )
+  ok(!rmPlayer.error && rows(rmPlayer)[0]?.removed === true, 'captain removes player before event starts')
+
+  const bobJoin = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+  )
+  ok(!bobJoin.error && rows(bobJoin)[0]?.user_id === ids.bob, 'freed player slot can be claimed by Bob')
+
+  // Joined non-delegate member cannot see invite_token or payment_reference via get_my_event_team_registrations
+  const bobView = await as('authenticated', ids.bob, () =>
+    db.query('select invite_token, payment_reference, is_delegate from public.get_my_event_team_registrations($1)', [openEvId]),
+  )
+  ok(
+    !bobView.error &&
+      rows(bobView).length === 1 &&
+      rows(bobView)[0]?.invite_token === null &&
+      rows(bobView)[0]?.payment_reference === null &&
+      rows(bobView)[0]?.is_delegate === false,
+    'non-delegate roster member cannot see invite_token or payment_reference',
+  )
+
+  // One team per user per event+division enforced; same user CAN join a different division
+  const teamCRes = await as('authenticated', ids.owner, () =>
+    db.query("select * from public.create_event_team_registration($1, 'female', 'Island Beta')", [openEvId]),
+  )
+  const teamC = rows(teamCRes)[0]
+  await as('service_role', null, () =>
+    db.query("select * from public.confirm_event_team_payment($1, 'PS-TEAM-C-001', 40000)", [teamC.id]),
+  )
+  const bobFemale = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamC.invite_token]),
+  )
+  ok(!bobFemale.error, 'user on male team can join a different division (female) in the same event')
+
+  const bobSecondFemale = await as('authenticated', ids.bob, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamB.invite_token]),
+  )
+  ok(!!bobSecondFemale.error && bobSecondFemale.error.includes('already_in_division'), 'user blocked from joining a second team in the same event & division')
+
+  // Organizer exception lookup & duplicate team name count
+  const teamADup = await as('authenticated', ids.owner, () =>
+    db.query("select * from public.create_event_team_registration($1, 'female', 'island beta')", [openEvId]),
+  )
+  const orgList = await as('authenticated', ids.owner, () =>
+    db.query("select id, team_name, duplicate_name_count from public.list_event_team_registrations_for_organizer($1, 'female', null)", [openEvId]),
+  )
+  const dupRow = rows(orgList).find((r) => r.id === rows(teamADup)[0]?.id)
+  ok(!orgList.error && dupRow?.duplicate_name_count === 2, 'organizer lookup flags duplicate team names case-insensitively')
+
+  const noteRes = await as('authenticated', ids.owner, () =>
+    db.query("select exception_note from public.set_event_team_exception_note($1, 'Duplicate name - follow up with captain')", [teamC.id]),
+  )
+  ok(!noteRes.error && rows(noteRes)[0]?.exception_note?.includes('Duplicate name'), 'organizer records exception note')
+
+  // Event started -> join, remove, rename, leave all locked
+  await db.query("update public.events set event_date = now() - interval '1 hour' where id = $1", [openEvId])
+  const afterStartRename = await as('authenticated', ids.alice, () =>
+    db.query("select * from public.rename_event_team($1, 'Too Late')", [teamA.id]),
+  )
+  ok(!!afterStartRename.error && afterStartRename.error.includes('event_started'), 'cannot rename team after event starts')
+  const afterStartRemove = await as('authenticated', ids.alice, () =>
+    db.query('select public.remove_event_team_member($1, $2)', [teamA.id, ids.bob]),
+  )
+  ok(!!afterStartRemove.error && afterStartRemove.error.includes('event_started'), 'cannot remove member after event starts')
+  const afterStartLeave = await as('authenticated', ids.bob, () =>
+    db.query('select public.leave_event_team_roster($1)', [teamA.id]),
+  )
+  ok(!!afterStartLeave.error && afterStartLeave.error.includes('event_started'), 'cannot leave roster after event starts')
+  const afterStartJoin = await as('authenticated', ids.carol, () =>
+    db.query("select * from public.join_event_team_by_token($1, 'player')", [teamAToken2]),
+  )
+  ok(!!afterStartJoin.error && afterStartJoin.error.includes('event_started'), 'cannot join team after event starts')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)
