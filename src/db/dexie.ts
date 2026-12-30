@@ -1307,11 +1307,19 @@ export async function createCompetitionAlertLocal(gameId: string, organizerName?
 // Events, Player Registration, Co-Organizer Invites & Payouts (v10)
 // ---------------------------------------------------------------------------
 
-/** Cloud payload for an event: competition_rules stays on this device (no public.events column yet). */
+/**
+ * Cloud payload for an event: competition_rules stays local (no public.events column yet).
+ * Syncs banner_url when it is a public Storage URL or an explicit null removal,
+ * while keeping compressed local data: URLs device-only.
+ */
 export function eventSyncPayload(event: LocalEvent): Record<string, unknown> {
-  const { competition_rules: _rules, banner_url: _banner, ...rest } = stripLocal(event)
-  void _banner
+  const { competition_rules: _rules, ...rest } = stripLocal(event)
   void _rules
+  if (typeof rest.banner_url === 'string' && rest.banner_url.startsWith('data:')) {
+    delete rest.banner_url
+  } else if (rest.banner_url === undefined) {
+    delete rest.banner_url
+  }
   return rest
 }
 

@@ -10,6 +10,7 @@ vi.mock('./supabase', () => ({
   getSupabase: () => mocks.client,
 }))
 
+import { eventSyncPayload, type LocalEvent } from '../db/dexie'
 import {
   EVENT_BANNER_BUCKET, EVENT_BANNER_MAX_BYTES, compressEventBanner, prepareEventBanner, validateEventBannerFile,
 } from './eventBanner'
@@ -103,5 +104,39 @@ describe('prepareEventBanner', () => {
   it('compressEventBanner returns a data URL even without canvas support', async () => {
     const url = await compressEventBanner(file('image/png'))
     expect(url.startsWith('data:')).toBe(true)
+  })
+})
+
+describe('eventSyncPayload banner_url handling', () => {
+  const baseEvent: LocalEvent = {
+    id: 'ev-1',
+    host_user_id: 'u-1',
+    host_name: 'Host',
+    title: 'Cup',
+    event_code: 'CUP26',
+    court_name: 'Rowe Park',
+    event_date: '2026-12-30T12:00:00.000Z',
+    registration_fee_ngn: 0,
+    max_players: 10,
+    jersey_notes: null,
+    bank_account_info: null,
+    status: 'open',
+    deleted_at: null,
+    created_at: '2026-12-30T12:00:00.000Z',
+    updated_at: '2026-12-30T12:00:00.000Z',
+  }
+
+  it('syncs public Storage URLs and explicit null removals', () => {
+    const withUrl = eventSyncPayload({ ...baseEvent, banner_url: 'https://cdn.example/event-banners/u-1/a.webp' })
+    expect(withUrl.banner_url).toBe('https://cdn.example/event-banners/u-1/a.webp')
+    const removed = eventSyncPayload({ ...baseEvent, banner_url: null })
+    expect('banner_url' in removed).toBe(true)
+    expect(removed.banner_url).toBeNull()
+  })
+
+  it('omits local data URLs and competition_rules from cloud payloads', () => {
+    const localOnly = eventSyncPayload({ ...baseEvent, banner_url: 'data:image/png;base64,abc=' })
+    expect('banner_url' in localOnly).toBe(false)
+    expect('competition_rules' in localOnly).toBe(false)
   })
 })

@@ -155,12 +155,26 @@ function isMissingVideoColumnError(reason: string): boolean {
 }
 
 /** competition_rules is kept on the local Dexie event; not a column on public.events yet. */
-/** banner_url stays local until migration 0018_event_banners adds the column on public.events. */
-export const LOCAL_ONLY_EVENT_KEYS = ['competition_rules', 'banner_url'] as const
+export const LOCAL_ONLY_EVENT_KEYS = ['competition_rules'] as const
+
+function isMissingBannerColumnError(reason: string): boolean {
+  const m = reason.toLowerCase()
+  return m.includes('banner_url') || m.includes('pgrst204') || m.includes('42703')
+}
+
+function stripEventBannerField(row: Record<string, unknown>): Record<string, unknown> {
+  const { banner_url: _b, ...rest } = row
+  void _b
+  return rest
+}
 
 function stripLocalEventFields(row: Record<string, unknown>): Record<string, unknown> {
   const rest = { ...row }
   for (const key of LOCAL_ONLY_EVENT_KEYS) delete rest[key]
+  // Never push local compressed data URLs to public.events; only sync Storage URLs or null removals.
+  if (typeof rest.banner_url === 'string' && rest.banner_url.startsWith('data:')) {
+    delete rest.banner_url
+  }
   return rest
 }
 
@@ -298,6 +312,22 @@ export async function pushQueue(remote: Remote, batchSize = BATCH_SIZE, force = 
           await drainBatch(batch, seqsByKey)
         } catch (e) {
           const reason = e instanceof Error ? e.message : String(e)
+          if (table === 'events' && op === 'upsert' && isMissingBannerColumnError(reason)) {
+            try {
+              const rows = batch.map((b) => stripEventBannerField(stripLocalEventFields(b.payload)))
+              await remote.upsert(table, rows, conflictKey(table))
+              const plain = batch.filter((b) => !(typeof b.payload.banner_url === 'string' && /^https?:\/\//.test(b.payload.banner_url)))
+              result.pushed += plain.length
+              if (plain.length) await drainBatch(plain, seqsByKey)
+              // banner_url is not on the server yet: keep events with uploaded Storage URLs queued
+              // so their banner syncs automatically once migration 0018 is applied.
+              continue
+            } catch (retryErr) {
+              result.failed += batch.length
+              for (const it of batch) await markFailed(table, it, retryErr)
+              continue
+            }
+          }
           if (table === 'feed_posts' && op === 'upsert' && isMissingVideoColumnError(reason)) {
             try {
               const rows = batch.map((b) => stripVideoFields(b.payload))
@@ -485,6 +515,16 @@ async function storeRows(table: SyncTable, rows: Record<string, unknown>[]) {
           const incoming = { ...r }
           for (const key of LOCAL_ONLY_EVENT_KEYS) {
             if (incoming[key] === undefined && prev[key] !== undefined) incoming[key] = prev[key]
+          }
+          // Preserve local banner_url if the server row does not expose the column yet (pre-0018).
+          if (incoming.banner_url === undefined && prev.banner_url !== undefined) {
+            incoming.banner_url = prev.banner_url
+          } else if (
+            incoming.banner_url == null &&
+            typeof prev.banner_url === 'string' &&
+            prev.banner_url.startsWith('data:')
+          ) {
+            incoming.banner_url = prev.banner_url
           }
           await tbl.put(incoming as never)
           continue
