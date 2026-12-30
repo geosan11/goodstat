@@ -4,8 +4,8 @@ import type { Game, GameEvent, GamePlayer, GameStatus, Profile, Side } from './t
 
 export const SHARE_CARD_WIDTH = 1080
 export const SHARE_CARD_HEIGHT = 1920
-export const GOODSTAT_SHARE_DOMAIN = 'goodstat.netlify.app'
-export const GOODSTAT_SHARE_URL = 'https://goodstat.netlify.app'
+export const GOODSTAT_SHARE_DOMAIN = 'goodstat.vercel.app'
+export const GOODSTAT_SHARE_URL = 'https://goodstat.vercel.app'
 
 export type ShareCardTheme = 'dark' | 'burgundy'
 export type ShareCardVariant = 'player' | 'recap'

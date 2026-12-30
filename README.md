@@ -2,11 +2,11 @@
 
 Offline-first stats for pickup basketball. Local stats only: no NBA scores or external feeds.
 
-Phase 3 ready: PWA shell with install prompts & first-run onboarding, hardened Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, atomic Undo), live client-side box score, owner-only team invites & member removal, NGN Freemium tiers (Free forever core tracking + Hooper Pro & Organizer Pass) + hardened Paystack Netlify Functions, lightweight error & analytics tracking, and full unit + PGlite RLS + Playwright E2E test coverage.
+Phase 3 ready: PWA shell with install prompts & first-run onboarding, hardened Quick-Log court interface (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV, atomic Undo), live client-side box score, owner-only team invites & member removal, NGN Freemium tiers (Free forever core tracking + Hooper Pro & Organizer Pass) + hardened Paystack Vercel Functions, lightweight error & analytics tracking, and full unit + PGlite RLS + Playwright E2E test coverage.
 
 ## Stack
 React 19 · TypeScript · Vite · Tailwind CSS 4 · vite-plugin-pwa · Dexie.js · Supabase
-(Auth + Postgres + RLS + Active-game Realtime) · Netlify (SPA + Functions) · Paystack (NGN Freemium)
+(Auth + Postgres + RLS + Active-game Realtime) · Vercel (SPA + Serverless Functions) · Paystack (NGN Freemium)
 
 ## Run locally
 ```bash

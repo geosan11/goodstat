@@ -29,6 +29,7 @@ describe('Paystack webhook: event_team_registration confirmation', () => {
       data: {
         reference: 'PS-TEAM-123',
         amount: 5000000,
+        currency: 'NGN',
         metadata: {
           product: 'event_team_registration',
           registration_id: 'reg-uuid-1',
@@ -61,6 +62,7 @@ describe('Paystack webhook: event_team_registration confirmation', () => {
       data: {
         reference: 'PS-TEAM-FULL',
         amount: 5000000,
+        currency: 'NGN',
         metadata: {
           product: 'event_team_registration',
           registration_id: 'reg-uuid-2',
@@ -93,6 +95,7 @@ describe('Paystack webhook: event_team_registration confirmation', () => {
       data: {
         reference: 'PS-TEAM-DUP',
         amount: 5000000,
+        currency: 'NGN',
         metadata: {
           product: 'event_team_registration',
           registration_id: 'reg-uuid-3',

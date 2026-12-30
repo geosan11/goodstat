@@ -108,7 +108,7 @@ describe('Bench Statman Claim Your Stats loop', () => {
 
     expect(decodeClaimPayload('!!!not-valid-base64!!!')).toBeNull()
 
-    const url = buildClaimUrl(claim, 'https://goodstat.netlify.app')
+    const url = buildClaimUrl(claim, 'https://goodstat.vercel.app')
     expect(url).toContain('/claim/' + claim.token + '?p=')
     const msg = buildClaimWhatsAppMessage(claim, url)
     expect(msg).toContain('You dropped 5 PTS, 1 REB, 1 AST at Rowe Park Sports Centre, Yaba')

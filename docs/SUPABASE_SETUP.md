@@ -64,8 +64,7 @@ Copy Project Settings → API → Project URL and the anon/publishable key into:
 
 Vite inlines these at build time, so redeploy after changing them.
 
-Never expose the `service_role` key in the frontend. Paystack billing (₦2,000/month Pro) is a
-later phase and will need a server function holding the Paystack secret and the service role key.
+Never expose the `service_role` key in the frontend. Paystack billing (subscriptions + event tickets/team registrations) runs in Vercel serverless functions (`api/paystack/*`) that hold the Paystack secret and the service role key — see [PAYSTACK_SETUP.md](./PAYSTACK_SETUP.md).
 
 ## 6. Google OAuth ("Continue with Google")
 

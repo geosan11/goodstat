@@ -10,7 +10,8 @@ import {
   TICKET_TIER_LABELS,
   TOURNAMENT_PRIZE_POT_SHARE,
 } from '../lib/tickets'
-import { formatNaira, initiateEventPaystackCheckout } from '../lib/events'
+import { formatNaira, startEventTicketCheckout } from '../lib/events'
+import { useAuth } from '../auth/AuthProvider'
 import { addEventStaffLocal, issueEventTicketLocal, removeEventStaffLocal } from '../db/dexie'
 import type {
   BracketMatch,
@@ -52,6 +53,7 @@ export function EventTicketsSection({
   isHost,
   canAccessScanner,
 }: Props) {
+  const { session } = useAuth()
   const [tier, setTier] = useState<'SPECTATOR_REG' | 'SPECTATOR_VIP'>('SPECTATOR_REG')
   const [includeSnack, setIncludeSnack] = useState(false)
   const [buyerName, setBuyerName] = useState(defaultAttendeeName)
@@ -84,17 +86,19 @@ export function EventTicketsSection({
     setNotice(null)
     try {
       // Tickets are ONLY created after verified Paystack success or host manual override.
-      // Checkout opens Paystack; webhook / verified callback issues the HMAC pass.
-      const intent = initiateEventPaystackCheckout({
-        registrationNumber: event.event_code + '-TKT',
-        amountNgn: totalSpectatorPrice,
-        email: userEmail,
+      // The server derives the price and the webhook issues the HMAC pass.
+      const res = await startEventTicketCheckout(session?.access_token ?? null, {
+        eventId: event.id,
+        ticketType: tier,
+        attendeeName: effectiveName,
+        hasSnackPack: includeSnack,
+        callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
       })
-      setNotice(
-        intent.mode === 'paystack_ready'
-          ? intent.message + ' Your QR pass appears here only after Paystack verifies payment (or the host issues it manually).'
-          : intent.message,
-      )
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
+      }
+      setNotice(res.error ?? 'Could not start Paystack checkout.')
     } catch (ex) {
       setNotice(ex instanceof Error ? ex.message : 'Could not start checkout.')
     } finally {
@@ -107,16 +111,17 @@ export function EventTicketsSection({
     setBusy(true)
     setNotice(null)
     try {
-      const intent = initiateEventPaystackCheckout({
-        registrationNumber: event.event_code + '-FUEL',
-        amountNgn: SNACK_PACK_PRICE_NGN,
-        email: userEmail,
+      const res = await startEventTicketCheckout(session?.access_token ?? null, {
+        eventId: event.id,
+        ticketType: 'SNACK_PACK',
+        attendeeName: effectiveName,
+        callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
       })
-      setNotice(
-        intent.mode === 'paystack_ready'
-          ? intent.message + ' Fuel Pack pass appears only after Paystack verifies payment (or the host issues it manually).'
-          : intent.message,
-      )
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
+      }
+      setNotice(res.error ?? 'Could not start Fuel Pack checkout.')
     } catch (ex) {
       setNotice(ex instanceof Error ? ex.message : 'Could not start Fuel Pack checkout.')
     } finally {

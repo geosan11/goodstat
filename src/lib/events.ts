@@ -230,41 +230,86 @@ export function matchesOrganizerInvite(
   return false
 }
 
-/** Whether a Paystack public key is present in the client environment. */
-export function isPaystackConfigured(): boolean {
-  const key = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_PAYSTACK_PUBLIC_KEY
-  return Boolean(key && key.trim().startsWith('pk_'))
+export interface PaystackCheckoutResult {
+  ok: boolean
+  authorizationUrl?: string
+  error?: string
+  notConfigured?: boolean
 }
 
-export interface PaystackCheckoutIntent {
-  mode: 'paystack_ready' | 'manual_required'
-  reference: string
-  message: string
+async function postPaystackInitialize(
+  accessToken: string | null,
+  body: Record<string, unknown>,
+): Promise<PaystackCheckoutResult> {
+  if (!accessToken) {
+    return { ok: false, error: 'Sign in first to continue to Paystack checkout.' }
+  }
+  try {
+    const res = await fetch('/api/paystack/initialize', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
+      body: JSON.stringify(body),
+    })
+    const data = (await res.json().catch(() => ({}))) as { authorization_url?: string; error?: string; code?: string }
+    if (!res.ok) {
+      return {
+        ok: false,
+        notConfigured: res.status === 503 || data.code === 'PAYSTACK_NOT_CONFIGURED',
+        error: data.error ?? 'Could not start Paystack checkout.',
+      }
+    }
+    if (!data.authorization_url) {
+      return { ok: false, error: 'Paystack did not return a checkout URL.' }
+    }
+    return { ok: true, authorizationUrl: data.authorization_url }
+  } catch {
+    return { ok: false, error: 'Network error contacting checkout endpoint. Check your connection.' }
+  }
+}
+
+export type EventCheckoutTicketType = 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK' | 'TEAM'
+
+/**
+ * Starts a real Paystack checkout for a spectator/VIP/snack ticket or an event
+ * registration pass (TEAM). The server derives the price; the client never sends amounts.
+ */
+export function startEventTicketCheckout(
+  accessToken: string | null,
+  input: {
+    eventId: string
+    ticketType: EventCheckoutTicketType
+    attendeeName: string
+    hasSnackPack?: boolean
+    registrationId?: string
+    callbackUrl?: string
+  },
+): Promise<PaystackCheckoutResult> {
+  const callbackUrl = input.callbackUrl ?? window.location.origin + '/events/' + input.eventId + '?payment=callback'
+  return postPaystackInitialize(accessToken, {
+    product: 'event_ticket',
+    event_id: input.eventId,
+    ticket_type: input.ticketType,
+    attendee_name: input.attendeeName,
+    has_snack_pack: Boolean(input.hasSnackPack),
+    registration_id: input.registrationId ?? null,
+    callback_url: callbackUrl,
+  })
 }
 
 /**
- * Paystack-ready adapter for event registration fees.
- * Never fakes a live payment: when Paystack keys are not configured yet, instructs the
- * player/host to use bank transfer or cash and let the host tap "Mark Paid".
+ * Starts a real Paystack checkout for a delegate's team entry fee. The server reads
+ * the fee from event_team_registrations and re-checks division room before charging.
  */
-export function initiateEventPaystackCheckout(input: {
-  registrationNumber: string
-  amountNgn: number
-  email?: string | null
-}): PaystackCheckoutIntent {
-  const reference = 'PS-' + input.registrationNumber + '-' + Date.now().toString(36).toUpperCase().slice(-4)
-  if (!isPaystackConfigured()) {
-    return {
-      mode: 'manual_required',
-      reference,
-      message: 'Paystack keys are not configured yet. Pay via bank transfer or cash and quote ' + input.registrationNumber + ' so the host can mark you paid.',
-    }
-  }
-  return {
-    mode: 'paystack_ready',
-    reference,
-    message: 'Paystack checkout ready (' + formatNaira(input.amountNgn) + ', ref ' + reference + '). Complete payment in Paystack or confirm manually below.',
-  }
+export function startTeamRegistrationCheckout(
+  accessToken: string | null,
+  input: { registrationId: string; eventId: string; callbackUrl?: string },
+): Promise<PaystackCheckoutResult> {
+  const callbackUrl = input.callbackUrl ?? window.location.origin + '/events/' + input.eventId + '?payment=callback'
+  return postPaystackInitialize(accessToken, {
+    product: 'event_team_registration',
+    registration_id: input.registrationId,
+    callback_url: callbackUrl,
+  })
 }
 
 export interface PaystackTransferIntent {
@@ -274,8 +319,8 @@ export interface PaystackTransferIntent {
 }
 
 /**
- * Paystack Transfers adapter stub for co-organizer payouts.
- * Never fakes a live bank transfer: reports honestly when manual confirmation is required.
+ * Paystack Transfers adapter for co-organizer payouts.
+ * Transfers are not connected yet: always reports honestly that manual confirmation is required.
  */
 export function initiateOrganizerPaystackTransfer(input: {
   organizerName: string
@@ -284,23 +329,9 @@ export function initiateOrganizerPaystackTransfer(input: {
   bankAccountNumber?: string | null
 }): PaystackTransferIntent {
   const reference = 'TRF-' + Date.now().toString(36).toUpperCase()
-  if (!isPaystackConfigured()) {
-    return {
-      mode: 'manual_required',
-      reference,
-      message: 'Paystack Transfers is not connected yet. Send ' + formatNaira(input.amountNgn) + ' to ' + input.organizerName + ' via your bank app, then tap "Mark Paid (manual ref)" below.',
-    }
-  }
-  if (!input.bankName?.trim() || !input.bankAccountNumber?.trim()) {
-    return {
-      mode: 'manual_required',
-      reference,
-      message: 'Add bank name and account number for ' + input.organizerName + ' before initiating a Paystack transfer.',
-    }
-  }
   return {
-    mode: 'paystack_ready',
+    mode: 'manual_required',
     reference,
-    message: 'Paystack transfer staged (' + formatNaira(input.amountNgn) + ' to ' + input.bankName + ' · ' + input.bankAccountNumber + '). Confirm once settled.',
+    message: 'Paystack Transfers is not connected yet. Send ' + formatNaira(input.amountNgn) + ' to ' + input.organizerName + ' via your bank app, then tap "Mark Paid (manual ref)" below.',
   }
 }

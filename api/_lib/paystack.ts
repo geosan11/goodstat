@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 
 export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
@@ -20,6 +20,93 @@ export interface ServerPlanOffer {
 
 export const PAYSTACK_PLAN_AMOUNT_KOBO = 150_000 // Default Hooper Pro Monthly: ₦1,500/month
 export const PAYSTACK_CURRENCY = 'NGN'
+
+/** Event ticket prices in kobo. Mirrors `src/lib/tickets.ts`; never trust client-supplied amounts. */
+export type EventTicketPriceType = 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
+export const EVENT_TICKET_PRICES_KOBO: Record<EventTicketPriceType, number> = {
+  SPECTATOR_REG: 100_000,
+  SPECTATOR_VIP: 250_000,
+  SNACK_PACK: 200_000,
+}
+export const EVENT_SNACK_PACK_ADDON_KOBO = 200_000
+
+/**
+ * Server-side price for a spectator / fuel-pack ticket, in kobo.
+ * Returns null for unsupported ticket types (e.g. TEAM passes are priced from the DB registration row).
+ */
+export function resolveEventTicketAmountKobo(ticketType: unknown, hasSnackPack: unknown): number | null {
+  if (ticketType !== 'SPECTATOR_REG' && ticketType !== 'SPECTATOR_VIP' && ticketType !== 'SNACK_PACK') return null
+  let amount = EVENT_TICKET_PRICES_KOBO[ticketType]
+  if (ticketType !== 'SNACK_PACK' && hasSnackPack === true) amount += EVENT_SNACK_PACK_ADDON_KOBO
+  return amount
+}
+
+export type PaystackCheckoutProduct = 'subscription' | 'event_ticket' | 'event_team_registration'
+
+export const PAYSTACK_REQUEST_TIMEOUT_MS = 8_000
+export const SUPABASE_SERVICE_ROLE_ERROR =
+  'SUPABASE_SERVICE_ROLE_KEY is not a service-role key (looks like an anon/publishable key). Copy the service_role secret from Supabase → Project Settings → API into Vercel environment variables.'
+
+/** True when the key is a real service-role/secret key (never an anon/publishable key). */
+export function isServiceRoleKey(key: unknown): boolean {
+  if (typeof key !== 'string' || !key.trim()) return false
+  const trimmed = key.trim()
+  if (trimmed.startsWith('sb_secret_')) return true
+  if (trimmed.startsWith('sb_publishable_')) return false
+  const parts = trimmed.split('.')
+  if (parts.length !== 3) return false
+  try {
+    const payload = JSON.parse(Buffer.from(parts[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')) as { role?: string }
+    return payload?.role === 'service_role'
+  } catch {
+    return false
+  }
+}
+
+/** AbortController-based timeout compatible with Node/Vercel runtimes. */
+function withAbortTimeout(ms: number): { signal?: AbortSignal; cancel: () => void } {
+  if (typeof AbortController === 'undefined') return { signal: undefined, cancel: () => {} }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), ms)
+  return { signal: controller.signal, cancel: () => clearTimeout(timer) }
+}
+
+const PERMANENT_TEAM_PAYMENT_ERRORS = [
+  'division_full',
+  'already_paid',
+  'registration_refunded',
+  'registration_not_found',
+  'duplicate_payment_reference',
+  'payment_confirmation_forbidden',
+  'invalid_payment_reference',
+  'authentication_required',
+]
+
+function isPermanentTeamPaymentError(message: string): boolean {
+  return PERMANENT_TEAM_PAYMENT_ERRORS.some((code) => message.includes(code))
+}
+
+async function claimWebhookEventSafely(
+  store: WebhookStore,
+  entry: { event_key: string; reference: string | null; event: string; user_id: string | null },
+): Promise<{ ok: true; claimed: boolean } | { ok: false }> {
+  if (!store.claimWebhookEvent) return { ok: true, claimed: true }
+  try {
+    return { ok: true, claimed: await store.claimWebhookEvent(entry) }
+  } catch {
+    return { ok: false }
+  }
+}
+
+async function releaseWebhookEventSafely(store: WebhookStore, eventKey: string): Promise<void> {
+  try {
+    await store.releaseWebhookEvent?.(eventKey)
+  } catch {
+    /* best-effort: a stale claim can still be recovered by reconciliation */
+  }
+}
+
+
 
 export const PLAN_CATALOG: Record<PlanOfferCode, ServerPlanOffer> = {
   hooper_pro_monthly: {
@@ -71,8 +158,6 @@ export interface PaystackEnv {
   SUPABASE_SERVICE_ROLE_KEY?: string
   VITE_SUPABASE_ANON_KEY?: string
   APP_URL?: string
-  URL?: string
-  DEPLOY_PRIME_URL?: string
   VERCEL_URL?: string
   NODE_ENV?: string
 }
@@ -370,12 +455,17 @@ function normalizeOrigin(raw: string | undefined): string | null {
 }
 
 /**
- * Validates callback_url against configured app origins (and localhost in non-production)
- * to prevent open redirects via Paystack checkout initialization.
+ * Validates callback_url against configured Vercel app origins (APP_URL and VERCEL_URL,
+ * plus localhost in non-production) to prevent open redirects via Paystack checkout
+ * initialization.
  */
-export function sanitizeCallbackUrl(rawCallbackUrl: unknown, env?: PaystackEnv): string | undefined {
+export function sanitizeCallbackUrl(
+  rawCallbackUrl: unknown,
+  env?: PaystackEnv,
+  fallbackPath = '/profile?billing=callback',
+): string | undefined {
   const allowedOrigins = new Set<string>()
-  for (const candidate of [env?.APP_URL, env?.URL, env?.DEPLOY_PRIME_URL, env?.VERCEL_URL]) {
+  for (const candidate of [env?.APP_URL, env?.VERCEL_URL]) {
     const origin = normalizeOrigin(candidate)
     if (origin) allowedOrigins.add(origin)
   }
@@ -397,7 +487,8 @@ export function sanitizeCallbackUrl(rawCallbackUrl: unknown, env?: PaystackEnv):
     }
   }
 
-  return fallbackOrigin ? fallbackOrigin + '/profile?billing=callback' : undefined
+  if (!fallbackOrigin) return undefined
+  return fallbackOrigin + (fallbackPath.startsWith('/') ? fallbackPath : '/' + fallbackPath)
 }
 
 export interface InitValidationResult {
@@ -434,7 +525,7 @@ export function validateInitializeRequest(input: {
       ok: false,
       status: 503,
       code: 'PAYSTACK_NOT_CONFIGURED',
-      error: 'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Netlify environment variables.',
+      error: 'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.',
     }
   }
   if (!input.supabaseUrl || !input.supabaseKey) {
@@ -442,7 +533,15 @@ export function validateInitializeRequest(input: {
       ok: false,
       status: 503,
       code: 'SUPABASE_NOT_CONFIGURED',
-      error: 'Supabase environment variables are not configured on the server.',
+      error: 'Supabase environment variables are not configured on the server. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel.',
+    }
+  }
+  if (!isServiceRoleKey(input.supabaseKey)) {
+    return {
+      ok: false,
+      status: 503,
+      code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID',
+      error: SUPABASE_SERVICE_ROLE_ERROR,
     }
   }
   const offer = resolvePlanOffer(input.planCode)
@@ -487,87 +586,233 @@ export interface HandlerHttpResult {
   body: Record<string, unknown>
 }
 
-/**
- * Framework-agnostic Paystack checkout initializer shared by Netlify Functions and Vercel API routes.
- * Server computes exact kobo pricing from PLAN_CATALOG — client amounts are never trusted.
- */
-export async function processPaystackInitialize(input: {
-  method?: string
-  authHeader?: string | string[]
-  body: Record<string, unknown>
-  env: PaystackEnv
+export interface VerifiedPaystackUser {
+  id: string
+  email: string
+}
+
+export interface EventTicketLookupEvent {
+  id: string
+  status: string | null
+  event_date?: string | null
+  deleted_at?: string | null
+}
+
+export interface EventRegistrationLookupRow {
+  id: string
+  event_id: string
+  user_id: string | null
+  amount_ngn: number
+  payment_status: string
+}
+
+export interface TeamRegistrationLookupRow {
+  id: string
+  event_id: string
+  delegate_user_id: string | null
+  amount_ngn: number
+  payment_status: string
+}
+
+export interface TeamCheckoutEligibility {
+  eligible: boolean
+  block_reason: string | null
+  amount_ngn?: number | null
+}
+
+/** Server-side lookups used by event product checkout initialization (injectable for tests). */
+export interface EventCheckoutLookups {
+  getEvent(eventId: string): Promise<EventTicketLookupEvent | null>
+  getEventRegistration(registrationId: string): Promise<EventRegistrationLookupRow | null>
+  getTeamRegistration(registrationId: string): Promise<TeamRegistrationLookupRow | null>
+  checkTeamCheckoutEligibility(registrationId: string): Promise<TeamCheckoutEligibility | null>
+}
+
+function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string): EventCheckoutLookups {
+  const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
+  return {
+    async getEvent(eventId) {
+      const { data, error } = await sb
+        .from('events')
+        .select('id, status, event_date, deleted_at')
+        .eq('id', eventId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as EventTicketLookupEvent
+    },
+    async getEventRegistration(registrationId) {
+      const { data, error } = await sb
+        .from('event_registrations')
+        .select('id, event_id, user_id, amount_ngn, payment_status')
+        .eq('id', registrationId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as EventRegistrationLookupRow
+    },
+    async getTeamRegistration(registrationId) {
+      const { data, error } = await sb
+        .from('event_team_registrations')
+        .select('id, event_id, delegate_user_id, amount_ngn, payment_status')
+        .eq('id', registrationId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as TeamRegistrationLookupRow
+    },
+    async checkTeamCheckoutEligibility(registrationId) {
+      const { data, error } = await sb.rpc('check_event_team_checkout_eligibility', {
+        p_registration_id: registrationId,
+      })
+      if (error) return null
+      const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null
+      if (!row) return null
+      return {
+        eligible: Boolean(row.eligible),
+        block_reason: typeof row.block_reason === 'string' ? row.block_reason : null,
+        amount_ngn: typeof row.amount_ngn === 'number' ? row.amount_ngn : null,
+      }
+    },
+  }
+}
+
+function mergeEventLookups(
+  provided: Partial<EventCheckoutLookups> | undefined,
+  supabaseUrl: string,
+  serviceRoleKey: string | undefined,
+  needed: (keyof EventCheckoutLookups)[],
+): EventCheckoutLookups | null {
+  const missing = needed.filter((key) => !provided || typeof provided[key] !== 'function')
+  if (missing.length === 0) return provided as EventCheckoutLookups
+  if (!serviceRoleKey) return null
+  const merged: Record<string, unknown> = { ...createSupabaseEventLookups(supabaseUrl, serviceRoleKey) }
+  if (provided) {
+    for (const key of Object.keys(provided) as (keyof EventCheckoutLookups)[]) {
+      const fn = provided[key]
+      if (typeof fn === 'function') merged[key] = fn
+    }
+  }
+  return merged as unknown as EventCheckoutLookups
+}
+
+function readBearerToken(authHeader: string | string[] | undefined): string | null {
+  const rawAuth = Array.isArray(authHeader) ? authHeader[0] : authHeader
+  const match = rawAuth?.match(/^Bearer\s+(.+)$/i)
+  if (!match || !match[1].trim()) return null
+  return match[1].trim()
+}
+
+function eventIsOpen(event: EventTicketLookupEvent): boolean {
+  if (!event || event.deleted_at || event.status !== 'open') return false
+  if (event.event_date) {
+    const ms = Date.parse(event.event_date)
+    if (!Number.isNaN(ms) && ms <= Date.now()) return false
+  }
+  return true
+}
+
+async function verifySupabaseUser(
+  input: { verifyUser?: (token: string, supabaseUrl: string, supabaseKey: string) => Promise<{ id: string; email: string } | null> },
+  supabaseUrl: string,
+  supabaseKey: string,
+  token: string,
+): Promise<VerifiedPaystackUser | null> {
+  if (input.verifyUser) return input.verifyUser(token, supabaseUrl, supabaseKey)
+  const sb = createClient(supabaseUrl, supabaseKey, { auth: { persistSession: false } })
+  const { data, error } = await sb.auth.getUser(token)
+  if (error || !data.user || !data.user.email) return null
+  return { id: data.user.id, email: data.user.email }
+}
+
+export interface PaystackCheckoutRecord {
+  reference: string
+  user_id: string
+  product: PaystackCheckoutProduct
+  product_ref: string | null
+  amount_kobo: number
+  metadata: Record<string, unknown>
+}
+
+export function generatePaystackReference(): string {
+  return 'gs_' + randomUUID().replace(/-/g, '')
+}
+
+/** Records a checkout row for reconciliation/diagnostics. Best-effort so a missing table cannot block checkout. */
+async function recordPaystackCheckout(env: PaystackEnv, record: PaystackCheckoutRecord): Promise<void> {
+  const url = env.SUPABASE_URL ?? env.VITE_SUPABASE_URL
+  const key = env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !isServiceRoleKey(key)) return
+  try {
+    const sb = createClient(url, key!, { auth: { persistSession: false, autoRefreshToken: false } })
+    const { error } = await sb.from('paystack_checkouts').insert({
+      reference: record.reference,
+      user_id: record.user_id,
+      product: record.product,
+      product_ref: record.product_ref,
+      amount_kobo: record.amount_kobo,
+      metadata: record.metadata,
+    })
+    if (error && (error as { code?: string }).code !== '23505') {
+      console.warn('[paystack] Could not record checkout for reconciliation:', error.message || (error as { code?: string }).code)
+    }
+  } catch (err) {
+    console.warn('[paystack] Could not record checkout for reconciliation:', err instanceof Error ? err.message : 'unknown')
+  }
+}
+
+async function logPaymentAnomalySafely(
+  store: WebhookStore,
+  entry: { reference: string; product: string; reason: string; user_id: string | null; amount_kobo: number | null; metadata?: Record<string, unknown> },
+): Promise<void> {
+  try {
+    await store.logPaymentAnomaly?.(entry)
+  } catch {
+    /* anomaly logging must never block payment processing */
+  }
+}
+
+async function markCheckoutCompletedSafely(store: WebhookStore, reference: string | null | undefined): Promise<void> {
+  if (!reference) return
+  try {
+    await store.markCheckoutCompleted?.(reference)
+  } catch {
+    /* best-effort */
+  }
+}
+
+async function initializePaystackTransaction(args: {
+  secretKey: string
+  payload: Record<string, unknown>
   fetchImpl?: typeof fetch
-  verifyUser?: (token: string, supabaseUrl: string, supabaseKey: string) => Promise<{ id: string; email: string } | null>
+  extraBody?: Record<string, unknown>
+  checkout?: { env: PaystackEnv; record: PaystackCheckoutRecord; recordFn?: (env: PaystackEnv, record: PaystackCheckoutRecord) => Promise<void> }
 }): Promise<HandlerHttpResult> {
-  const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
-  const supabaseKey = input.env.SUPABASE_SERVICE_ROLE_KEY ?? input.env.VITE_SUPABASE_ANON_KEY
-
-  const check = validateInitializeRequest({
-    method: input.method,
-    authHeader: input.authHeader,
-    paystackSecretKey: input.env.PAYSTACK_SECRET_KEY,
-    paystackPlanCode: input.env.PAYSTACK_PLAN_CODE,
-    paystackPlanEnv: {
-      PAYSTACK_PLAN_HOOPER_MONTHLY: input.env.PAYSTACK_PLAN_HOOPER_MONTHLY,
-      PAYSTACK_PLAN_ORGANIZER_MONTHLY: input.env.PAYSTACK_PLAN_ORGANIZER_MONTHLY,
-      PAYSTACK_PLAN_CODE: input.env.PAYSTACK_PLAN_CODE,
-    },
-    supabaseUrl,
-    supabaseKey,
-    planCode: input.body.plan_code,
-    callbackUrl: input.body.callback_url,
-    env: input.env,
-  })
-  if (!check.ok) {
-    return { status: check.status, body: { code: check.code, error: check.error } }
+  if (args.checkout) await (args.checkout.recordFn ?? recordPaystackCheckout)(args.checkout.env, args.checkout.record)
+  const doFetch = args.fetchImpl ?? fetch
+  const timeout = withAbortTimeout(PAYSTACK_REQUEST_TIMEOUT_MS)
+  let psRes: Response
+  try {
+    psRes = await doFetch('https://api.paystack.co/transaction/initialize', {
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + args.secretKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(args.payload),
+      signal: timeout.signal,
+    })
+  } catch {
+    const timedOut = Boolean(timeout.signal?.aborted)
+    return {
+      status: timedOut ? 504 : 502,
+      body: {
+        code: timedOut ? 'PAYSTACK_TIMEOUT' : 'PAYSTACK_UNREACHABLE',
+        error: timedOut
+          ? 'Paystack did not respond in time. Please try again.'
+          : 'Could not reach Paystack. Check your connection and try again.',
+      },
+    }
+  } finally {
+    timeout.cancel()
   }
-
-  const verifiedUser = input.verifyUser
-    ? await input.verifyUser(check.bearerToken, supabaseUrl!, supabaseKey!)
-    : await (async () => {
-        const sb = createClient(supabaseUrl!, supabaseKey!, { auth: { persistSession: false } })
-        const { data, error } = await sb.auth.getUser(check.bearerToken)
-        if (error || !data.user || !data.user.email) return null
-        return { id: data.user.id, email: data.user.email }
-      })()
-
-  if (!verifiedUser) {
-    return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
-  }
-
-  let paystackPlanCode = check.paystackPlanCode
-  if (check.offer.billingMode === 'recurring' && check.offer.envPlanKey) {
-    const plans = await loadPaystackPlanCodes(input.env)
-    paystackPlanCode =
-      plans[check.offer.envPlanKey] ||
-      (check.offer.code === 'hooper_pro_monthly' ? plans.PAYSTACK_PLAN_CODE : undefined) ||
-      undefined
-  }
-
-  const payload: Record<string, unknown> = {
-    email: verifiedUser.email,
-    amount: check.offer.amountKobo,
-    currency: PAYSTACK_CURRENCY,
-    callback_url: check.callbackUrl,
-    metadata: {
-      user_id: verifiedUser.id,
-      plan_code: check.offer.code,
-      product: check.offer.code,
-    },
-  }
-  if (paystackPlanCode) {
-    payload.plan = paystackPlanCode
-  }
-
-  const doFetch = input.fetchImpl ?? fetch
-  const psRes = await doFetch('https://api.paystack.co/transaction/initialize', {
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + input.env.PAYSTACK_SECRET_KEY!,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  })
 
   const psJson = (await psRes.json().catch(() => ({}))) as {
     status?: boolean
@@ -591,10 +836,372 @@ export async function processPaystackInitialize(input: {
       authorization_url: psJson.data.authorization_url,
       access_code: psJson.data.access_code,
       reference: psJson.data.reference,
-      plan_code: check.offer.code,
-      amount_kobo: check.offer.amountKobo,
+      ...(args.extraBody ?? {}),
+      amount_kobo: args.payload.amount,
     },
   }
+}
+
+const PAYSTACK_NOT_CONFIGURED_ERROR =
+  'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.'
+
+async function initializeEventTicketCheckout(args: {
+  input: ProcessInitializeInput
+  verifiedUser: VerifiedPaystackUser
+  lookups: EventCheckoutLookups
+}): Promise<HandlerHttpResult> {
+  const { input, verifiedUser, lookups } = args
+  const body = input.body
+  const ticketType = typeof body.ticket_type === 'string' ? body.ticket_type.trim() : ''
+  const attendeeNameRaw = typeof body.attendee_name === 'string' ? body.attendee_name.trim() : ''
+  const attendeeName = attendeeNameRaw.slice(0, 80) || verifiedUser.email.split('@')[0] || 'Player'
+  const hasSnackPack = body.has_snack_pack === true
+  const registrationId = typeof body.registration_id === 'string' ? body.registration_id.trim() : ''
+  const eventIdInput = typeof body.event_id === 'string' ? body.event_id.trim() : ''
+
+  let eventId: string
+  let amountKobo: number
+  let metadata: Record<string, unknown>
+
+  if (ticketType === 'TEAM') {
+    if (!registrationId) {
+      return { status: 400, body: { code: 'REGISTRATION_REQUIRED', error: 'registration_id is required for an event registration pass.' } }
+    }
+    const reg = await lookups.getEventRegistration(registrationId)
+    if (!reg) {
+      return { status: 404, body: { code: 'REGISTRATION_NOT_FOUND', error: 'Event registration not found.' } }
+    }
+    if (reg.user_id !== verifiedUser.id) {
+      return { status: 403, body: { code: 'NOT_REGISTRATION_OWNER', error: 'You can only pay for your own event registration.' } }
+    }
+    if (reg.payment_status === 'paid') {
+      return { status: 409, body: { code: 'ALREADY_PAID', error: 'This registration is already paid.' } }
+    }
+    if (reg.payment_status === 'refunded') {
+      return { status: 409, body: { code: 'REGISTRATION_REFUNDED', error: 'This registration was refunded.' } }
+    }
+    if (typeof reg.amount_ngn !== 'number' || !Number.isFinite(reg.amount_ngn) || reg.amount_ngn <= 0) {
+      return { status: 400, body: { code: 'NOTHING_TO_PAY', error: 'This registration has no fee due.' } }
+    }
+    const ev = await lookups.getEvent(reg.event_id)
+    if (!ev) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (!eventIsOpen(ev)) {
+      return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is no longer open for registration payments.' } }
+    }
+    eventId = reg.event_id
+    const amountNgn = Math.round(reg.amount_ngn)
+    amountKobo = amountNgn * 100
+    metadata = {
+      product: 'event_ticket',
+      event_id: eventId,
+      ticket_type: 'TEAM',
+      attendee_name: attendeeName,
+      attendee_email: verifiedUser.email,
+      amount_ngn: amountNgn,
+      has_snack_pack: false,
+      registration_id: registrationId,
+      user_id: verifiedUser.id,
+    }
+  } else {
+    const resolved = resolveEventTicketAmountKobo(ticketType, hasSnackPack)
+    if (resolved === null) {
+      return { status: 400, body: { code: 'INVALID_TICKET_TYPE', error: 'Unknown ticket_type requested.' } }
+    }
+    if (!eventIdInput) {
+      return { status: 400, body: { code: 'EVENT_REQUIRED', error: 'event_id is required for ticket checkout.' } }
+    }
+    const ev = await lookups.getEvent(eventIdInput)
+    if (!ev) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (!eventIsOpen(ev)) {
+      return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+    }
+    eventId = ev.id
+    amountKobo = resolved
+    metadata = {
+      product: 'event_ticket',
+      event_id: eventId,
+      ticket_type: ticketType,
+      attendee_name: attendeeName,
+      attendee_email: verifiedUser.email,
+      amount_ngn: resolved / 100,
+      has_snack_pack: ticketType !== 'SNACK_PACK' && hasSnackPack,
+      registration_id: null,
+      user_id: verifiedUser.id,
+    }
+  }
+
+  const callbackUrl = sanitizeCallbackUrl(input.body.callback_url, input.env, '/events/' + eventId + '?payment=callback')
+  const reference = generatePaystackReference()
+  const payload: Record<string, unknown> = {
+    email: verifiedUser.email,
+    amount: amountKobo,
+    currency: PAYSTACK_CURRENCY,
+    reference,
+    callback_url: callbackUrl,
+    metadata,
+  }
+  return initializePaystackTransaction({
+    secretKey: input.env.PAYSTACK_SECRET_KEY!,
+    payload,
+    fetchImpl: input.fetchImpl,
+    extraBody: { product: 'event_ticket', ticket_type: ticketType, event_id: eventId },
+    checkout: {
+      env: input.env,
+      recordFn: input.recordCheckout,
+      record: {
+        reference,
+        user_id: verifiedUser.id,
+        product: 'event_ticket',
+        product_ref: ticketType === 'TEAM' ? registrationId : ticketType,
+        amount_kobo: amountKobo,
+        metadata,
+      },
+    },
+  })
+}
+
+async function initializeTeamRegistrationCheckout(args: {
+  input: ProcessInitializeInput
+  verifiedUser: VerifiedPaystackUser
+  lookups: EventCheckoutLookups
+}): Promise<HandlerHttpResult> {
+  const { input, verifiedUser, lookups } = args
+  const registrationId = typeof input.body.registration_id === 'string' ? input.body.registration_id.trim() : ''
+  if (!registrationId) {
+    return { status: 400, body: { code: 'REGISTRATION_REQUIRED', error: 'registration_id is required for team checkout.' } }
+  }
+  const reg = await lookups.getTeamRegistration(registrationId)
+  if (!reg) {
+    return { status: 404, body: { code: 'REGISTRATION_NOT_FOUND', error: 'Team registration not found.' } }
+  }
+  if (reg.delegate_user_id !== verifiedUser.id) {
+    return { status: 403, body: { code: 'NOT_TEAM_DELEGATE', error: 'Only the team delegate can pay for this registration.' } }
+  }
+  if (reg.payment_status === 'paid') {
+    return { status: 409, body: { code: 'ALREADY_PAID', error: 'This team registration is already paid.' } }
+  }
+  if (reg.payment_status === 'refunded') {
+    return { status: 409, body: { code: 'REGISTRATION_REFUNDED', error: 'This team registration was refunded.' } }
+  }
+  if (typeof reg.amount_ngn !== 'number' || !Number.isFinite(reg.amount_ngn) || reg.amount_ngn <= 0) {
+    return { status: 400, body: { code: 'NOTHING_TO_PAY', error: 'This team registration has no entry fee due.' } }
+  }
+  const ev = await lookups.getEvent(reg.event_id)
+  if (!ev) {
+    return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+  }
+  if (!eventIsOpen(ev)) {
+    return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for team registration payments.' } }
+  }
+  const eligibility = await lookups.checkTeamCheckoutEligibility(registrationId)
+  if (!eligibility) {
+    return { status: 502, body: { code: 'ELIGIBILITY_CHECK_FAILED', error: 'Could not verify division room for this team. Try again.' } }
+  }
+  if (!eligibility.eligible) {
+    return {
+      status: 409,
+      body: { code: 'CHECKOUT_BLOCKED', error: eligibility.block_reason ?? 'Team is not eligible for checkout.' },
+    }
+  }
+
+  const amountNgn = Math.round(reg.amount_ngn)
+  const reference = generatePaystackReference()
+  const metadata: Record<string, unknown> = {
+    product: 'event_team_registration',
+    registration_id: registrationId,
+    event_id: reg.event_id,
+    user_id: verifiedUser.id,
+  }
+  const payload: Record<string, unknown> = {
+    email: verifiedUser.email,
+    amount: amountNgn * 100,
+    currency: PAYSTACK_CURRENCY,
+    reference,
+    callback_url: sanitizeCallbackUrl(input.body.callback_url, input.env, '/events/' + reg.event_id + '?payment=callback'),
+    metadata,
+  }
+  return initializePaystackTransaction({
+    secretKey: input.env.PAYSTACK_SECRET_KEY!,
+    payload,
+    fetchImpl: input.fetchImpl,
+    extraBody: { product: 'event_team_registration', registration_id: registrationId, event_id: reg.event_id },
+    checkout: {
+      env: input.env,
+      recordFn: input.recordCheckout,
+      record: {
+        reference,
+        user_id: verifiedUser.id,
+        product: 'event_team_registration',
+        product_ref: registrationId,
+        amount_kobo: amountNgn * 100,
+        metadata,
+      },
+    },
+  })
+}
+
+export interface ProcessInitializeInput {
+  method?: string
+  authHeader?: string | string[]
+  body: Record<string, unknown>
+  env: PaystackEnv
+  fetchImpl?: typeof fetch
+  verifyUser?: (token: string, supabaseUrl: string, supabaseKey: string) => Promise<{ id: string; email: string } | null>
+  lookups?: Partial<EventCheckoutLookups>
+  /** Test seam: override checkout persistence. */
+  recordCheckout?: (env: PaystackEnv, record: PaystackCheckoutRecord) => Promise<void>
+}
+
+/**
+ * Framework-agnostic Paystack checkout initializer for Vercel serverless functions.
+ * Server computes exact kobo pricing from PLAN_CATALOG / EVENT_TICKET_PRICES_KOBO / DB rows —
+ * client amounts are never trusted.
+ *
+ * Products:
+ * - subscription (default): body.plan_code from the 5-offer NGN catalog
+ * - event_ticket: spectator/VIP/snack tickets (catalog price) or TEAM registration pass (DB row price)
+ * - event_team_registration: team entry fee from the event_team_registrations row
+ */
+function validateServerSupabase(env: PaystackEnv): { ok: true; url: string; serviceRoleKey: string } | { ok: false; result: HandlerHttpResult } {
+  const url = env.SUPABASE_URL ?? env.VITE_SUPABASE_URL
+  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY
+  if (!url || !serviceRoleKey) {
+    return {
+      ok: false,
+      result: {
+        status: 503,
+        body: {
+          code: 'SUPABASE_NOT_CONFIGURED',
+          error: 'Supabase server credentials are not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in Vercel environment variables, then redeploy.',
+        },
+      },
+    }
+  }
+  if (!isServiceRoleKey(serviceRoleKey)) {
+    return {
+      ok: false,
+      result: { status: 503, body: { code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID', error: SUPABASE_SERVICE_ROLE_ERROR } },
+    }
+  }
+  return { ok: true, url, serviceRoleKey }
+}
+
+export async function processPaystackInitialize(input: ProcessInitializeInput): Promise<HandlerHttpResult> {
+  const productRaw = typeof input.body.product === 'string' ? input.body.product.trim() : ''
+
+  if (productRaw === 'event_ticket' || productRaw === 'event_team_registration') {
+    if (input.method !== 'POST') {
+      return { status: 405, body: { code: 'METHOD_NOT_ALLOWED', error: 'Use POST.' } }
+    }
+    if (!input.env.PAYSTACK_SECRET_KEY) {
+      return { status: 503, body: { code: 'PAYSTACK_NOT_CONFIGURED', error: PAYSTACK_NOT_CONFIGURED_ERROR } }
+    }
+    const server = validateServerSupabase(input.env)
+    if (!server.ok) return server.result
+    const { url: supabaseUrl, serviceRoleKey } = server
+    const token = readBearerToken(input.authHeader)
+    if (!token) {
+      return { status: 401, body: { code: 'UNAUTHORIZED', error: 'Missing Authorization Bearer token.' } }
+    }
+    const verifiedUser = await verifySupabaseUser(input, supabaseUrl, serviceRoleKey, token)
+    if (!verifiedUser) {
+      return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
+    }
+
+    const isTeamReg = productRaw === 'event_team_registration'
+    const isTeamTicket = productRaw === 'event_ticket' && input.body.ticket_type === 'TEAM'
+    const needed: (keyof EventCheckoutLookups)[] = isTeamReg
+      ? ['getTeamRegistration', 'getEvent', 'checkTeamCheckoutEligibility']
+      : isTeamTicket
+        ? ['getEventRegistration', 'getEvent']
+        : ['getEvent']
+    const lookups = mergeEventLookups(input.lookups, supabaseUrl, serviceRoleKey, needed)
+    if (!lookups) {
+      return { status: 503, body: { code: 'SUPABASE_NOT_CONFIGURED', error: 'SUPABASE_SERVICE_ROLE_KEY is required for event checkout.' } }
+    }
+    return isTeamReg
+      ? initializeTeamRegistrationCheckout({ input, verifiedUser, lookups })
+      : initializeEventTicketCheckout({ input, verifiedUser, lookups })
+  }
+
+  const server = validateServerSupabase(input.env)
+  if (!server.ok) return server.result
+  const { url: supabaseUrl, serviceRoleKey } = server
+
+  const check = validateInitializeRequest({
+    method: input.method,
+    authHeader: input.authHeader,
+    paystackSecretKey: input.env.PAYSTACK_SECRET_KEY,
+    paystackPlanCode: input.env.PAYSTACK_PLAN_CODE,
+    paystackPlanEnv: {
+      PAYSTACK_PLAN_HOOPER_MONTHLY: input.env.PAYSTACK_PLAN_HOOPER_MONTHLY,
+      PAYSTACK_PLAN_ORGANIZER_MONTHLY: input.env.PAYSTACK_PLAN_ORGANIZER_MONTHLY,
+      PAYSTACK_PLAN_CODE: input.env.PAYSTACK_PLAN_CODE,
+    },
+    supabaseUrl,
+    supabaseKey: serviceRoleKey,
+    planCode: input.body.plan_code,
+    callbackUrl: input.body.callback_url,
+    env: input.env,
+  })
+  if (!check.ok) {
+    return { status: check.status, body: { code: check.code, error: check.error } }
+  }
+
+  const verifiedUser = await verifySupabaseUser(input, supabaseUrl, serviceRoleKey, check.bearerToken)
+  if (!verifiedUser) {
+    return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
+  }
+
+  let paystackPlanCode = check.paystackPlanCode
+  if (check.offer.billingMode === 'recurring' && check.offer.envPlanKey) {
+    const plans = await loadPaystackPlanCodes(input.env)
+    paystackPlanCode =
+      plans[check.offer.envPlanKey] ||
+      (check.offer.code === 'hooper_pro_monthly' ? plans.PAYSTACK_PLAN_CODE : undefined) ||
+      undefined
+  }
+
+  const reference = generatePaystackReference()
+  const metadata: Record<string, unknown> = {
+    user_id: verifiedUser.id,
+    plan_code: check.offer.code,
+    product: check.offer.code,
+  }
+  const payload: Record<string, unknown> = {
+    email: verifiedUser.email,
+    amount: check.offer.amountKobo,
+    currency: PAYSTACK_CURRENCY,
+    reference,
+    callback_url: check.callbackUrl,
+    metadata,
+  }
+  if (paystackPlanCode) {
+    payload.plan = paystackPlanCode
+  }
+
+  return initializePaystackTransaction({
+    secretKey: input.env.PAYSTACK_SECRET_KEY!,
+    payload,
+    fetchImpl: input.fetchImpl,
+    extraBody: { plan_code: check.offer.code },
+    checkout: {
+      env: input.env,
+      recordFn: input.recordCheckout,
+      record: {
+        reference,
+        user_id: verifiedUser.id,
+        product: 'subscription',
+        product_ref: check.offer.code,
+        amount_kobo: check.offer.amountKobo,
+        metadata,
+      },
+    },
+  })
 }
 
 export interface WebhookProfileRow {
@@ -624,6 +1231,21 @@ export interface EventTicketWebhookMeta {
 export interface WebhookStore {
   /** Atomically claims event_key in paystack_webhook_events. Returns false if already processed. */
   claimWebhookEvent?(entry: { event_key: string; reference: string | null; event: string; user_id: string | null }): Promise<boolean>
+  /** Releases a claim when a transient failure means Paystack should retry the same event. */
+  releaseWebhookEvent?(event_key: string): Promise<void>
+  /** Marks a recorded checkout completed after verified settlement. */
+  markCheckoutCompleted?(reference: string): Promise<void>
+  /** Logs duplicate / underpaid / refund-required charges for operations follow-up. */
+  logPaymentAnomaly?(entry: {
+    reference: string
+    product: string
+    reason: string
+    user_id: string | null
+    amount_kobo: number | null
+    metadata?: Record<string, unknown>
+  }): Promise<void>
+  /** Atomically grants organizer event credits (idempotent per event_key). */
+  incrementOrganizerEventCredits?(user_id: string, delta: number, event_key: string): Promise<{ ok: boolean; error?: string }>
   findUserIdBySubscriptionCode(code: string): Promise<string | null>
   findUserIdByCustomerCode(code: string): Promise<string | null>
   findUserIdByEmail(email: string): Promise<string | null>
@@ -640,18 +1262,76 @@ export interface WebhookStore {
     payment_reference: string
     amount_ngn?: number
   }): Promise<{ ok: boolean; error?: string }>
+  /** Server-authoritative amount/state for an event registration pass (event_ticket TEAM). */
+  getEventRegistrationPaymentInfo?(registration_id: string): Promise<{
+    event_id: string
+    user_id: string | null
+    amount_ngn: number
+    payment_status: string
+  } | null>
+  /** Server-authoritative amount/state for a team registration entry fee (event_team_registration). */
+  getTeamRegistrationPaymentInfo?(registration_id: string): Promise<{
+    event_id: string
+    delegate_user_id: string | null
+    amount_ngn: number
+    payment_status: string
+  } | null>
 }
 
-function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string): WebhookStore {
+export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string): WebhookStore {
   const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
   return {
     async claimWebhookEvent(entry) {
       const { error } = await sb.from('paystack_webhook_events').insert(entry)
       if (!error) return true
+      const code = (error as { code?: string }).code
       // Postgres unique_violation (23505) means this exact webhook event was already processed
-      if ((error as { code?: string }).code === '23505') return false
-      // If table hasn't been migrated yet, allow fallback timestamp check instead of crashing
-      return true
+      if (code === '23505') return false
+      // Older local schemas may not have the idempotency table yet.
+      if (code === '42P01' || code === 'PGRST205') return true
+      throw new Error('webhook_event_claim_failed: ' + (error.message || code || 'unknown'))
+    },
+    async releaseWebhookEvent(eventKey) {
+      try {
+        await sb.from('paystack_webhook_events').delete().eq('event_key', eventKey)
+      } catch {
+        /* best-effort: reconciliation can still settle from Paystack's verify endpoint */
+      }
+    },
+    async markCheckoutCompleted(reference) {
+      try {
+        const now = new Date().toISOString()
+        await sb
+          .from('paystack_checkouts')
+          .update({ status: 'completed', completed_at: now, updated_at: now })
+          .eq('reference', reference)
+          .eq('status', 'pending')
+      } catch {
+        /* best-effort */
+      }
+    },
+    async logPaymentAnomaly(entry) {
+      try {
+        const { error } = await sb.from('paystack_payment_anomalies').upsert({
+          reference: entry.reference,
+          product: entry.product,
+          reason: entry.reason,
+          user_id: entry.user_id,
+          amount_kobo: entry.amount_kobo,
+          metadata: entry.metadata ?? {},
+        }, { onConflict: 'reference,product,reason', ignoreDuplicates: true })
+        if (error) console.warn('[paystack] Could not log payment anomaly:', error.message || 'unknown')
+      } catch {
+        /* anomaly logging must never block payment processing */
+      }
+    },
+    async incrementOrganizerEventCredits(userId, delta, eventKey) {
+      const { error } = await sb.rpc('increment_organizer_event_credits', {
+        p_user_id: userId,
+        p_delta: delta,
+        p_event_key: eventKey,
+      })
+      return error ? { ok: false, error: error.message || 'credit_increment_failed' } : { ok: true }
     },
     async findUserIdBySubscriptionCode(code) {
       const { data } = await sb.from('profiles').select('id').eq('paystack_subscription_code', code).maybeSingle()
@@ -760,6 +1440,24 @@ function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: string)
       if (error) return { ok: false, error: error.message }
       return { ok: true }
     },
+    async getEventRegistrationPaymentInfo(registrationId) {
+      const { data, error } = await sb
+        .from('event_registrations')
+        .select('event_id, user_id, amount_ngn, payment_status')
+        .eq('id', registrationId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as { event_id: string; user_id: string | null; amount_ngn: number; payment_status: string }
+    },
+    async getTeamRegistrationPaymentInfo(registrationId) {
+      const { data, error } = await sb
+        .from('event_team_registrations')
+        .select('event_id, delegate_user_id, amount_ngn, payment_status')
+        .eq('id', registrationId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as { event_id: string; delegate_user_id: string | null; amount_ngn: number; payment_status: string }
+    },
   }
 }
 
@@ -771,7 +1469,251 @@ function sameTimestamp(a: string | null | undefined, b: string | null | undefine
 }
 
 /**
- * Framework-agnostic Paystack webhook processor shared by Netlify Functions and Vercel API routes.
+ * Handles verified Paystack charges for event products (metadata.product):
+ * - event_ticket: issues an HMAC-signed QR pass (and marks a TEAM registration paid)
+ * - event_team_registration: confirms a delegate team entry via transactional RPC
+ * Enforces charge.success-only, NGN currency, server-derived minimum amount,
+ * reference-scoped idempotency (paystack_webhook_events) and monotonic payment state.
+ */
+async function processEventProductWebhook(args: {
+  payload: PaystackWebhookPayload
+  meta: Record<string, unknown>
+  product: 'event_ticket' | 'event_team_registration'
+  env: PaystackEnv
+  store?: WebhookStore
+}): Promise<HandlerHttpResult | null> {
+  const { payload, meta, product, env } = args
+  // Only verified charge.success events create passes or confirm team registration payments.
+  if (payload.event !== 'charge.success') return null
+  const data = payload.data ?? {}
+  const reference = typeof data.reference === 'string' && data.reference.trim() ? data.reference.trim() : null
+  if (!reference) {
+    return { status: 200, body: { received: true, updated: false, reason: 'missing_reference' } }
+  }
+  const currency = typeof data.currency === 'string' ? data.currency.trim().toUpperCase() : ''
+  if (currency !== PAYSTACK_CURRENCY) {
+    return { status: 200, body: { received: true, updated: false, reason: 'unsupported_currency' } }
+  }
+  const amountKobo = data.amount
+  if (typeof amountKobo !== 'number' || !Number.isFinite(amountKobo) || amountKobo <= 0) {
+    return { status: 200, body: { received: true, updated: false, reason: 'invalid_amount' } }
+  }
+  const amountNgn = Math.round(amountKobo / 100)
+  const metaUserId = typeof meta.user_id === 'string' && meta.user_id.trim() ? meta.user_id.trim() : null
+
+  let store = args.store
+  if (!store) {
+    const server = validateServerSupabase(env)
+    if (!server.ok) return server.result
+    store = createSupabaseWebhookStore(server.url, server.serviceRoleKey)
+  }
+
+  if (product === 'event_team_registration') {
+    if (!store.confirmEventTeamRegistrationPayment) return null
+    const registrationId = typeof meta.registration_id === 'string' ? meta.registration_id.trim() : ''
+    if (!registrationId) {
+      return { status: 200, body: { received: true, updated: false, reason: 'missing_registration_id' } }
+    }
+    if (store.getTeamRegistrationPaymentInfo) {
+      const info = await store.getTeamRegistrationPaymentInfo(registrationId)
+      if (!info) {
+        return { status: 200, body: { received: true, updated: false, reason: 'registration_not_found', registration_id: registrationId } }
+      }
+      const expectedKobo = Math.max(0, Math.round(info.amount_ngn)) * 100
+      if (expectedKobo > 0 && amountKobo < expectedKobo) {
+        await logPaymentAnomalySafely(store, {
+          reference, product: 'event_team_registration', reason: 'amount_mismatch',
+          user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta, expected_kobo: expectedKobo },
+        })
+        return { status: 200, body: { received: true, updated: false, reason: 'amount_mismatch', registration_id: registrationId } }
+      }
+      if (info.payment_status === 'refunded') {
+        await logPaymentAnomalySafely(store, {
+          reference, product: 'event_team_registration', reason: 'registration_refunded',
+          user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta },
+        })
+        return { status: 200, body: { received: true, updated: false, reason: 'registration_refunded', registration_id: registrationId } }
+      }
+      if (info.payment_status === 'paid') {
+        await logPaymentAnomalySafely(store, {
+          reference, product: 'event_team_registration', reason: 'already_paid',
+          user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta },
+        })
+        return { status: 200, body: { received: true, updated: false, reason: 'already_paid', registration_id: registrationId } }
+      }
+    }
+    const teamEventKey = 'charge.success:' + reference + ':event_team_registration'
+    const teamClaim = await claimWebhookEventSafely(store, {
+      event_key: teamEventKey,
+      reference,
+      event: 'charge.success',
+      user_id: metaUserId,
+    })
+    if (!teamClaim.ok) {
+      return { status: 500, body: { received: false, error: 'webhook_claim_failed' } }
+    }
+    if (!teamClaim.claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
+
+    let confirmed: { ok: boolean; error?: string }
+    try {
+      confirmed = await store.confirmEventTeamRegistrationPayment({
+        registration_id: registrationId,
+        payment_reference: reference,
+        amount_ngn: amountNgn,
+      })
+    } catch {
+      confirmed = { ok: false, error: 'team_payment_confirmation_exception' }
+    }
+    if (!confirmed.ok) {
+      const errMsg = confirmed.error ?? 'team_payment_confirmation_failed'
+      const reason = errMsg.includes('division_full')
+        ? 'division_full'
+        : errMsg.includes('already_paid')
+          ? 'already_paid'
+          : errMsg
+      if (!isPermanentTeamPaymentError(errMsg)) {
+        // Transient failure: release the claim and return 500 so Paystack retries this delivery.
+        await releaseWebhookEventSafely(store, teamEventKey)
+        return { status: 500, body: { received: false, error: 'team_payment_confirmation_failed', reason } }
+      }
+      if (reason === 'division_full' || reason === 'already_paid' || reason === 'duplicate_payment_reference') {
+        await logPaymentAnomalySafely(store, {
+          reference,
+          product: 'event_team_registration',
+          reason: reason === 'division_full' ? 'division_full_refund_required' : reason,
+          user_id: metaUserId,
+          amount_kobo: amountKobo,
+          metadata: { ...meta },
+        })
+      }
+      return {
+        status: 200,
+        body: { received: true, updated: false, reason, registration_id: registrationId },
+      }
+    }
+    await markCheckoutCompletedSafely(store, reference)
+    return {
+      status: 200,
+      body: { received: true, updated: true, registration_id: registrationId },
+    }
+  }
+
+  // event_ticket
+  if (!store.issueVerifiedEventTicket) return null
+  const eventId = typeof meta.event_id === 'string' ? meta.event_id.trim() : ''
+  const ticketType = typeof meta.ticket_type === 'string' ? meta.ticket_type.trim() : ''
+  const attendeeName = typeof meta.attendee_name === 'string' ? meta.attendee_name.trim() : ''
+  const validTypes = ['TEAM', 'SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
+  if (!eventId || !attendeeName || !validTypes.includes(ticketType)) {
+    return { status: 200, body: { received: true, updated: false, reason: 'invalid_ticket_metadata' } }
+  }
+  const registrationId = typeof meta.registration_id === 'string' && meta.registration_id.trim()
+    ? meta.registration_id.trim()
+    : null
+  const hasSnackPack = Boolean(meta.has_snack_pack) && ticketType !== 'SNACK_PACK'
+
+  let expectedKobo: number | null
+  if (ticketType === 'TEAM') {
+    if (registrationId && store.getEventRegistrationPaymentInfo) {
+      const info = await store.getEventRegistrationPaymentInfo(registrationId)
+      if (!info) {
+        return { status: 200, body: { received: true, updated: false, reason: 'registration_not_found' } }
+      }
+      if (info.event_id !== eventId) {
+        return { status: 200, body: { received: true, updated: false, reason: 'registration_event_mismatch' } }
+      }
+      if (info.payment_status === 'refunded') {
+        await logPaymentAnomalySafely(store, {
+          reference, product: 'event_ticket', reason: 'registration_refunded',
+          user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta },
+        })
+        return { status: 200, body: { received: true, updated: false, reason: 'registration_refunded' } }
+      }
+      if (info.payment_status === 'paid') {
+        await logPaymentAnomalySafely(store, {
+          reference, product: 'event_ticket', reason: 'already_paid',
+          user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta },
+        })
+        return { status: 200, body: { received: true, updated: false, reason: 'already_paid', ticket_id: null } }
+      }
+      expectedKobo = Math.max(0, Math.round(info.amount_ngn)) * 100
+    } else if (typeof meta.amount_ngn === 'number' && Number.isFinite(meta.amount_ngn) && meta.amount_ngn > 0) {
+      expectedKobo = Math.round(meta.amount_ngn * 100)
+    } else {
+      return { status: 200, body: { received: true, updated: false, reason: 'amount_unverifiable' } }
+    }
+  } else {
+    expectedKobo = resolveEventTicketAmountKobo(ticketType, hasSnackPack)
+    if (expectedKobo === null) {
+      return { status: 200, body: { received: true, updated: false, reason: 'invalid_ticket_type' } }
+    }
+  }
+  if (expectedKobo > 0 && amountKobo < expectedKobo) {
+    await logPaymentAnomalySafely(store, {
+      reference, product: 'event_ticket', reason: 'amount_mismatch',
+      user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta, expected_kobo: expectedKobo },
+    })
+    return { status: 200, body: { received: true, updated: false, reason: 'amount_mismatch' } }
+  }
+
+  const ticketEventKey = 'charge.success:' + reference + ':event_ticket'
+  const ticketClaim = await claimWebhookEventSafely(store, {
+    event_key: ticketEventKey,
+    reference,
+    event: 'charge.success',
+    user_id: metaUserId,
+  })
+  if (!ticketClaim.ok) {
+    return { status: 500, body: { received: false, error: 'webhook_claim_failed' } }
+  }
+  if (!ticketClaim.claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
+
+  let issued: { ticket_id: string } | null
+  try {
+    issued = await store.issueVerifiedEventTicket({
+      event_id: eventId,
+      ticket_type: ticketType as 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK',
+      attendee_name: attendeeName,
+      attendee_email: typeof meta.attendee_email === 'string' ? meta.attendee_email : (data.customer?.email ?? null),
+      amount_ngn: amountNgn,
+      has_snack_pack: ticketType === 'SNACK_PACK' || hasSnackPack,
+      registration_id: registrationId,
+      user_id: metaUserId,
+      paystack_reference: reference,
+    })
+  } catch {
+    issued = null
+  }
+  if (!issued) {
+    // Release the claim so Paystack's retry can re-attempt ticket issuance.
+    await releaseWebhookEventSafely(store, ticketEventKey)
+    return { status: 500, body: { received: false, error: 'ticket_issuance_failed' } }
+  }
+  if (ticketType === 'TEAM' && registrationId && store.markRegistrationPaidVerified) {
+    let marked = false
+    try {
+      marked = await store.markRegistrationPaidVerified({
+        registration_id: registrationId,
+        paystack_reference: reference,
+      })
+    } catch {
+      marked = false
+    }
+    if (!marked) {
+      // Ticket upsert is idempotent on paystack_reference, so a retry is safe.
+      await releaseWebhookEventSafely(store, ticketEventKey)
+      return {
+        status: 500,
+        body: { received: false, updated: false, error: 'registration_payment_mark_failed', ticket_id: issued.ticket_id ?? null },
+      }
+    }
+  }
+  await markCheckoutCompletedSafely(store, reference)
+  return { status: 200, body: { received: true, updated: true, ticket_id: issued.ticket_id ?? null } }
+}
+
+/**
+ * Framework-agnostic Paystack webhook processor for Vercel serverless functions.
  * Preserves HMAC-SHA512 raw-body signature verification, paystack_webhook_events idempotency,
  * out-of-order protection, and stacking/clearing of expiry timestamps.
  */
@@ -803,6 +1745,19 @@ export async function processPaystackWebhook(input: {
     return { status: 400, body: { error: 'Invalid JSON payload.' } }
   }
 
+  return processPaystackEventPayload({ payload, env: input.env, store: input.store })
+}
+
+/**
+ * Applies a verified Paystack event payload idempotently. Shared by the HMAC-verified
+ * webhook processor and the server-side /transaction/verify settlement path.
+ */
+export async function processPaystackEventPayload(input: {
+  payload: PaystackWebhookPayload
+  env: PaystackEnv
+  store?: WebhookStore
+}): Promise<HandlerHttpResult> {
+  const payload = input.payload
   let webhookEnv: PaystackPlanCodes = input.env
   const event = payload?.event
   const metadataPlan = payload?.data?.metadata?.plan_code
@@ -820,131 +1775,25 @@ export async function processPaystackWebhook(input: {
   const update = extractWebhookUpdate(payload, webhookEnv)
   if (!update) {
     const meta = (payload?.data?.metadata ?? {}) as Record<string, unknown>
-    // Delegate team registration confirmation (metadata.product = 'event_team_registration').
-    // Server-authoritative RPC re-checks division cap under a row lock so oversells are rejected.
-    if (
-      payload?.event === 'charge.success' &&
-      meta.product === 'event_team_registration' &&
-      typeof payload.data?.reference === 'string' &&
-      typeof meta.registration_id === 'string' &&
-      meta.registration_id.trim()
-    ) {
-      let storeEarly = input.store
-      if (!storeEarly) {
-        const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
-        const serviceRoleKey = input.env.SUPABASE_SERVICE_ROLE_KEY
-        if (!supabaseUrl || !serviceRoleKey) {
-          return { status: 503, body: { error: 'Supabase service role credentials are not configured.' } }
-        }
-        storeEarly = createSupabaseWebhookStore(supabaseUrl, serviceRoleKey)
-      }
-      if (storeEarly.confirmEventTeamRegistrationPayment) {
-        const reference = payload.data.reference.trim()
-        const registrationId = meta.registration_id.trim()
-        const amountNgn = typeof payload.data?.amount === 'number'
-          ? Math.max(0, Math.round(payload.data.amount / 100))
-          : undefined
-        if (storeEarly.claimWebhookEvent) {
-          const claimed = await storeEarly.claimWebhookEvent({
-            event_key: 'charge.success:' + reference + ':event_team_registration',
-            reference,
-            event: 'charge.success',
-            user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
-          })
-          if (!claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
-        }
-        const confirmed = await storeEarly.confirmEventTeamRegistrationPayment({
-          registration_id: registrationId,
-          payment_reference: reference,
-          amount_ngn: amountNgn,
-        })
-        if (!confirmed.ok) {
-          const errMsg = confirmed.error ?? 'team_payment_confirmation_failed'
-          const reason = errMsg.includes('division_full') ? 'division_full' : errMsg
-          return {
-            status: 200,
-            body: {
-              received: true,
-              updated: false,
-              reason,
-              registration_id: registrationId,
-            },
-          }
-        }
-        return {
-          status: 200,
-          body: {
-            received: true,
-            updated: true,
-            registration_id: registrationId,
-          },
-        }
-      }
-    }
-    // Still allow verified event_ticket charges that carry no subscription plan_code.
-    if (
-      payload?.event === 'charge.success' &&
-      meta.product === 'event_ticket' &&
-      typeof payload.data?.reference === 'string'
-    ) {
-      let storeEarly = input.store
-      if (!storeEarly) {
-        const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
-        const serviceRoleKey = input.env.SUPABASE_SERVICE_ROLE_KEY
-        if (!supabaseUrl || !serviceRoleKey) {
-          return { status: 503, body: { error: 'Supabase service role credentials are not configured.' } }
-        }
-        storeEarly = createSupabaseWebhookStore(supabaseUrl, serviceRoleKey)
-      }
-      if (storeEarly.issueVerifiedEventTicket) {
-        const eventId = typeof meta.event_id === 'string' ? meta.event_id : ''
-        const ticketType = typeof meta.ticket_type === 'string' ? meta.ticket_type : ''
-        const attendeeName = typeof meta.attendee_name === 'string' ? meta.attendee_name : ''
-        const amountNgn = typeof meta.amount_ngn === 'number' ? meta.amount_ngn : Math.round((payload.data?.amount ?? 0) / 100)
-        const validTypes = ['TEAM', 'SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
-        const reference = payload.data.reference.trim()
-        if (eventId && attendeeName && validTypes.includes(ticketType)) {
-          if (storeEarly.claimWebhookEvent) {
-            const claimed = await storeEarly.claimWebhookEvent({
-              event_key: 'charge.success:' + reference + ':event_ticket',
-              reference,
-              event: 'charge.success',
-              user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
-            })
-            if (!claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
-          }
-          const issued = await storeEarly.issueVerifiedEventTicket({
-            event_id: eventId,
-            ticket_type: ticketType as 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK',
-            attendee_name: attendeeName,
-            attendee_email: typeof meta.attendee_email === 'string' ? meta.attendee_email : (payload.data?.customer?.email ?? null),
-            amount_ngn: amountNgn,
-            has_snack_pack: Boolean(meta.has_snack_pack),
-            registration_id: typeof meta.registration_id === 'string' ? meta.registration_id : null,
-            user_id: typeof meta.user_id === 'string' ? meta.user_id : null,
-            paystack_reference: reference,
-          })
-          if (ticketType === 'TEAM' && typeof meta.registration_id === 'string' && storeEarly.markRegistrationPaidVerified) {
-            await storeEarly.markRegistrationPaidVerified({
-              registration_id: meta.registration_id,
-              paystack_reference: reference,
-            })
-          }
-          return { status: 200, body: { received: true, updated: true, ticket_id: issued?.ticket_id ?? null } }
-        }
-      }
+    const product = typeof meta.product === 'string' ? meta.product.trim() : ''
+    if (product === 'event_ticket' || product === 'event_team_registration') {
+      const handled = await processEventProductWebhook({
+        payload,
+        meta,
+        product,
+        env: input.env,
+        store: input.store,
+      })
+      if (handled) return handled
     }
     return { status: 200, body: { received: true, ignored: true } }
   }
 
   let store = input.store
   if (!store) {
-    const supabaseUrl = input.env.SUPABASE_URL ?? input.env.VITE_SUPABASE_URL
-    const serviceRoleKey = input.env.SUPABASE_SERVICE_ROLE_KEY
-    if (!supabaseUrl || !serviceRoleKey) {
-      return { status: 503, body: { error: 'Supabase service role credentials are not configured.' } }
-    }
-    store = createSupabaseWebhookStore(supabaseUrl, serviceRoleKey)
+    const server = validateServerSupabase(input.env)
+    if (!server.ok) return server.result
+    store = createSupabaseWebhookStore(server.url, server.serviceRoleKey)
   }
 
   let targetUserId = update.user_id
@@ -963,16 +1812,17 @@ export async function processPaystackWebhook(input: {
   }
 
   // Atomic idempotency claim via paystack_webhook_events (prevents retry double-credits & races)
-  if (store.claimWebhookEvent) {
-    const claimed = await store.claimWebhookEvent({
-      event_key: update.event_key,
-      reference: update.reference,
-      event: update.event,
-      user_id: targetUserId,
-    })
-    if (!claimed) {
-      return { status: 200, body: { received: true, updated: false, duplicate: true } }
-    }
+  const subClaim = await claimWebhookEventSafely(store, {
+    event_key: update.event_key,
+    reference: update.reference,
+    event: update.event,
+    user_id: targetUserId,
+  })
+  if (!subClaim.ok) {
+    return { status: 500, body: { received: false, error: 'webhook_claim_failed' } }
+  }
+  if (!subClaim.claimed) {
+    return { status: 200, body: { received: true, updated: false, duplicate: true } }
   }
 
   const current = await store.getProfile(targetUserId)
@@ -1023,7 +1873,25 @@ export async function processPaystackWebhook(input: {
       if (current && sameTimestamp(current.subscription_updated_at, update.event_timestamp)) {
         return { status: 200, body: { received: true, updated: false, duplicate: true } }
       }
-      patch.organizer_event_credits = (current?.organizer_event_credits ?? 0) + update.organizer_event_credits_delta
+      if (store.incrementOrganizerEventCredits) {
+        // Atomic + idempotent per webhook event_key; safe to retry after a later failure.
+        let inc: { ok: boolean; error?: string }
+        try {
+          inc = await store.incrementOrganizerEventCredits(
+            targetUserId,
+            update.organizer_event_credits_delta,
+            update.event_key,
+          )
+        } catch {
+          inc = { ok: false, error: 'credit_increment_failed' }
+        }
+        if (!inc.ok) {
+          await releaseWebhookEventSafely(store, update.event_key)
+          return { status: 500, body: { received: false, error: inc.error ?? 'credit_increment_failed' } }
+        }
+      } else {
+        patch.organizer_event_credits = (current?.organizer_event_credits ?? 0) + update.organizer_event_credits_delta
+      }
     }
     if (update.organizer_status) {
       patch.organizer_status = update.organizer_status
@@ -1038,8 +1906,12 @@ export async function processPaystackWebhook(input: {
 
   const updateError = await store.updateProfile(targetUserId, patch)
   if (updateError) {
-    return { status: 500, body: { error: updateError } }
+    // Release the claim so Paystack's retry re-applies this subscription update.
+    await releaseWebhookEventSafely(store, update.event_key)
+    return { status: 500, body: { received: false, error: updateError } }
   }
+
+  await markCheckoutCompletedSafely(store, update.reference)
 
   const isNewActivation =
     update.group === 'hooper_pro'
@@ -1100,6 +1972,366 @@ export async function processPaystackWebhook(input: {
       organizer_status: update.organizer_status,
       organizer_event_credits_delta: update.organizer_event_credits_delta,
       ticket_id: ticketIssued,
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Server-side verification (/api/paystack/verify) + reconciliation helpers
+// ---------------------------------------------------------------------------
+
+export const PAYSTACK_REFERENCE_RE = /^[A-Za-z0-9._=-]{6,100}$/
+
+export interface PaystackVerifyInput {
+  method?: string
+  authHeader?: string | string[]
+  body: Record<string, unknown>
+  env: PaystackEnv
+  fetchImpl?: typeof fetch
+  verifyUser?: (token: string, supabaseUrl: string, supabaseKey: string) => Promise<{ id: string; email: string } | null>
+  store?: WebhookStore
+}
+
+/** Calls Paystack GET /transaction/verify/:reference using the server secret key. */
+export async function fetchPaystackVerification(
+  reference: string,
+  env: PaystackEnv,
+  fetchImpl?: typeof fetch,
+): Promise<{ ok: true; tx: Record<string, unknown> } | { ok: false; result: HandlerHttpResult }> {
+  const doFetch = fetchImpl ?? fetch
+  const timeout = withAbortTimeout(PAYSTACK_REQUEST_TIMEOUT_MS)
+  let res: Response
+  try {
+    res = await doFetch('https://api.paystack.co/transaction/verify/' + encodeURIComponent(reference), {
+      method: 'GET',
+      headers: {
+        Authorization: 'Bearer ' + env.PAYSTACK_SECRET_KEY!,
+        'Content-Type': 'application/json',
+      },
+      signal: timeout.signal,
+    })
+  } catch {
+    const timedOut = Boolean(timeout.signal?.aborted)
+    return {
+      ok: false,
+      result: {
+        status: timedOut ? 504 : 502,
+        body: {
+          code: timedOut ? 'PAYSTACK_TIMEOUT' : 'PAYSTACK_UNREACHABLE',
+          error: timedOut
+            ? 'Paystack did not respond in time. Please try again.'
+            : 'Could not reach Paystack to verify this payment. Check your connection and try again.',
+        },
+      },
+    }
+  } finally {
+    timeout.cancel()
+  }
+  const json = (await res.json().catch(() => null)) as
+    | { status?: boolean; message?: string; data?: Record<string, unknown> }
+    | null
+  if (!res.ok || !json?.status || !json.data || typeof json.data !== 'object') {
+    return {
+      ok: false,
+      result: {
+        status: 502,
+        body: { code: 'PAYSTACK_VERIFY_FAILED', error: json?.message ?? 'Could not verify payment with Paystack.' },
+      },
+    }
+  }
+  return { ok: true, tx: json.data }
+}
+
+/** Builds the charge.success payload shape from a verified Paystack transaction. */
+export function synthesizeVerifiedChargePayload(
+  tx: Record<string, unknown>,
+  reference: string,
+  fallbackEmail?: string | null,
+): PaystackWebhookPayload {
+  const customer = (tx.customer && typeof tx.customer === 'object' ? tx.customer : {}) as Record<string, unknown>
+  const metadata = (tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {}) as Record<string, unknown>
+  let plan: { plan_code?: string } | undefined
+  if (tx.plan && typeof tx.plan === 'object') {
+    const p = tx.plan as Record<string, unknown>
+    if (typeof p.plan_code === 'string') plan = { plan_code: p.plan_code }
+  } else if (typeof tx.plan === 'string' && tx.plan.trim()) {
+    plan = { plan_code: tx.plan.trim() }
+  }
+  const customerEmail = typeof customer.email === 'string' && customer.email.trim() ? customer.email : fallbackEmail ?? undefined
+  return {
+    event: 'charge.success',
+    data: {
+      id: typeof tx.id === 'number' || typeof tx.id === 'string' ? tx.id : undefined,
+      reference,
+      amount: typeof tx.amount === 'number' ? tx.amount : undefined,
+      currency: typeof tx.currency === 'string' ? tx.currency : undefined,
+      paid_at: typeof tx.paid_at === 'string' ? tx.paid_at : (typeof tx.created_at === 'string' ? tx.created_at : undefined),
+      created_at: typeof tx.created_at === 'string' ? tx.created_at : undefined,
+      subscription_code: typeof tx.subscription_code === 'string' ? tx.subscription_code : undefined,
+      customer: {
+        email: customerEmail,
+        customer_code: typeof customer.customer_code === 'string' ? customer.customer_code : undefined,
+      },
+      metadata: {
+        ...metadata,
+        user_id: typeof metadata.user_id === 'string' ? metadata.user_id : undefined,
+        plan_code: typeof metadata.plan_code === 'string' ? metadata.plan_code : undefined,
+      },
+      plan,
+    },
+  }
+}
+
+/**
+ * Verifies a Paystack transaction reference for the signed-in user and settles it
+ * through the same idempotent path as the webhook. Covers missed/delayed webhooks.
+ */
+export async function processPaystackVerify(input: PaystackVerifyInput): Promise<HandlerHttpResult> {
+  if (input.method !== 'POST') {
+    return { status: 405, body: { code: 'METHOD_NOT_ALLOWED', error: 'Use POST.' } }
+  }
+  if (!input.env.PAYSTACK_SECRET_KEY) {
+    return { status: 503, body: { code: 'PAYSTACK_NOT_CONFIGURED', error: PAYSTACK_NOT_CONFIGURED_ERROR } }
+  }
+  const server = validateServerSupabase(input.env)
+  if (!server.ok) return server.result
+
+  const token = readBearerToken(input.authHeader)
+  if (!token) {
+    return { status: 401, body: { code: 'UNAUTHORIZED', error: 'Missing Authorization Bearer token.' } }
+  }
+  const verifiedUser = await verifySupabaseUser(input, server.url, server.serviceRoleKey, token)
+  if (!verifiedUser) {
+    return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
+  }
+
+  const reference = typeof input.body.reference === 'string' ? input.body.reference.trim() : ''
+  if (!reference || !PAYSTACK_REFERENCE_RE.test(reference)) {
+    return { status: 400, body: { code: 'INVALID_REFERENCE', error: 'A valid Paystack transaction reference is required.' } }
+  }
+
+  const fetched = await fetchPaystackVerification(reference, input.env, input.fetchImpl)
+  if (!fetched.ok) return fetched.result
+  const tx = fetched.tx
+
+  const paystackStatus = typeof tx.status === 'string' ? tx.status : 'unknown'
+  if (paystackStatus !== 'success') {
+    return {
+      status: 200,
+      body: { verified: true, paid: false, updated: false, reference, paystack_status: paystackStatus },
+    }
+  }
+
+  const currency = typeof tx.currency === 'string' ? tx.currency.trim().toUpperCase() : ''
+  if (currency !== PAYSTACK_CURRENCY) {
+    return {
+      status: 200,
+      body: { verified: true, paid: false, updated: false, reference, reason: 'unsupported_currency' },
+    }
+  }
+  if (typeof tx.reference === 'string' && tx.reference !== reference) {
+    return { status: 400, body: { code: 'REFERENCE_MISMATCH', error: 'Payment reference mismatch.' } }
+  }
+  if (typeof tx.amount !== 'number' || !Number.isFinite(tx.amount) || tx.amount <= 0) {
+    return {
+      status: 200,
+      body: { verified: true, paid: false, updated: false, reference, reason: 'invalid_amount' },
+    }
+  }
+
+  const metadata = (tx.metadata && typeof tx.metadata === 'object' ? tx.metadata : {}) as Record<string, unknown>
+  const metaUserId = typeof metadata.user_id === 'string' ? metadata.user_id.trim() : ''
+  if (!metaUserId || metaUserId !== verifiedUser.id) {
+    return { status: 403, body: { code: 'NOT_PAYMENT_OWNER', error: 'This payment does not belong to your account.' } }
+  }
+  const productRaw = typeof metadata.product === 'string' ? metadata.product.trim() : ''
+  const planCodeRaw = typeof metadata.plan_code === 'string' ? metadata.plan_code.trim() : ''
+  const isSubscription = Boolean(planCodeRaw && Object.prototype.hasOwnProperty.call(PLAN_CATALOG, planCodeRaw))
+  const isEventProduct = productRaw === 'event_ticket' || productRaw === 'event_team_registration'
+  if (!isSubscription && !isEventProduct) {
+    return { status: 400, body: { code: 'UNKNOWN_PAYMENT_PRODUCT', error: 'This payment is not a goodStat checkout.' } }
+  }
+
+  if (isSubscription) {
+    const offer = PLAN_CATALOG[planCodeRaw as PlanOfferCode]
+    if (typeof tx.amount !== 'number' || tx.amount < offer.amountKobo) {
+      return {
+        status: 200,
+        body: { verified: true, paid: true, updated: false, duplicate: false, reference, product: 'subscription', plan_code: planCodeRaw, reason: 'amount_mismatch' },
+      }
+    }
+  }
+
+  const payload = synthesizeVerifiedChargePayload(tx, reference, verifiedUser.email)
+  const store = input.store ?? createSupabaseWebhookStore(server.url, server.serviceRoleKey)
+  const result = await processPaystackEventPayload({ payload, env: input.env, store })
+  if (result.status >= 400) return result
+
+  const body = result.body
+  const ignored = body.ignored === true
+  const updated = body.updated === true
+  const duplicate = body.duplicate === true
+  const reason = typeof body.reason === 'string'
+    ? body.reason
+    : ignored
+      ? 'not_settled'
+      : (!updated && !duplicate ? 'not_settled' : undefined)
+  return {
+    status: 200,
+    body: {
+      verified: true,
+      paid: true,
+      reference,
+      product: isSubscription ? 'subscription' : productRaw,
+      plan_code: isSubscription ? planCodeRaw : undefined,
+      updated,
+      duplicate,
+      reason,
+      ticket_id: body.ticket_id,
+      registration_id: body.registration_id,
+    },
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Diagnostics (/api/paystack/health) — booleans only, never secret values
+// ---------------------------------------------------------------------------
+
+export interface PaystackHealthProbeResult {
+  billing_settings_table: boolean
+  hooper_monthly_plan_code_configured: boolean
+  organizer_monthly_plan_code_configured: boolean
+  webhook_events_table: boolean
+  checkouts_table: boolean
+}
+
+export type PaystackHealthProbe = (
+  supabaseUrl: string,
+  serviceRoleKey: string,
+) => Promise<PaystackHealthProbeResult>
+
+async function defaultPaystackHealthProbe(supabaseUrl: string, serviceRoleKey: string): Promise<PaystackHealthProbeResult> {
+  const sb = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } })
+  let billing_settings_table = false
+  let hooper = false
+  let organizer = false
+  let webhook_events_table = false
+  try {
+    const res = await sb
+      .from('billing_settings')
+      .select('hooper_monthly_plan_code, organizer_monthly_plan_code')
+      .eq('id', 1)
+      .maybeSingle()
+    if (!res.error) {
+      billing_settings_table = true
+      const row = (res.data ?? {}) as { hooper_monthly_plan_code?: string | null; organizer_monthly_plan_code?: string | null }
+      hooper = Boolean(row.hooper_monthly_plan_code && row.hooper_monthly_plan_code.trim())
+      organizer = Boolean(row.organizer_monthly_plan_code && row.organizer_monthly_plan_code.trim())
+    }
+  } catch { /* reported via false flags */ }
+  try {
+    const res = await sb.from('paystack_webhook_events').select('event_key').limit(1)
+    webhook_events_table = !res.error
+  } catch { webhook_events_table = false }
+  let checkouts_table = false
+  try {
+    const res = await sb.from('paystack_checkouts').select('reference').limit(1)
+    checkouts_table = !res.error
+  } catch { checkouts_table = false }
+  return {
+    billing_settings_table,
+    hooper_monthly_plan_code_configured: hooper,
+    organizer_monthly_plan_code_configured: organizer,
+    webhook_events_table,
+    checkouts_table,
+  }
+}
+
+export async function processPaystackHealth(
+  env: PaystackEnv,
+  probe?: PaystackHealthProbe,
+): Promise<HandlerHttpResult> {
+  const secret = env.PAYSTACK_SECRET_KEY
+  const mode = typeof secret === 'string' && secret.trim()
+    ? secret.startsWith('sk_live_')
+      ? 'live'
+      : secret.startsWith('sk_test_')
+        ? 'test'
+        : 'unknown'
+    : 'missing'
+  const supabaseUrl = env.SUPABASE_URL ?? env.VITE_SUPABASE_URL
+  const serviceRoleKey = env.SUPABASE_SERVICE_ROLE_KEY
+  const serviceRoleValid = isServiceRoleKey(serviceRoleKey)
+
+  let db: PaystackHealthProbeResult | null = null
+  if (supabaseUrl && serviceRoleValid && serviceRoleKey) {
+    try {
+      db = await (probe ?? defaultPaystackHealthProbe)(supabaseUrl, serviceRoleKey)
+    } catch {
+      db = null
+    }
+  }
+
+  const origins = [normalizeOrigin(env.APP_URL), normalizeOrigin(env.VERCEL_URL)]
+    .filter((o): o is string => Boolean(o))
+  const hooperConfigured = Boolean(
+    db?.hooper_monthly_plan_code_configured ||
+    env.PAYSTACK_PLAN_HOOPER_MONTHLY?.trim() ||
+    env.PAYSTACK_PLAN_CODE?.trim(),
+  )
+  const organizerConfigured = Boolean(
+    db?.organizer_monthly_plan_code_configured || env.PAYSTACK_PLAN_ORGANIZER_MONTHLY?.trim(),
+  )
+
+  const checks = {
+    paystack_secret_key: Boolean(secret),
+    paystack_secret_key_mode: mode,
+    supabase_url: Boolean(supabaseUrl),
+    supabase_service_role_key: Boolean(serviceRoleKey),
+    supabase_service_role_key_valid: serviceRoleValid,
+    app_url: Boolean(normalizeOrigin(env.APP_URL)),
+    vercel_url: Boolean(normalizeOrigin(env.VERCEL_URL)),
+    billing_settings_table: db ? db.billing_settings_table : null,
+    webhook_events_table: db ? db.webhook_events_table : null,
+    checkouts_table: db ? db.checkouts_table : null,
+    hooper_monthly_plan_code_configured: hooperConfigured,
+    organizer_monthly_plan_code_configured: organizerConfigured,
+  }
+
+  const problems: string[] = []
+  if (!checks.paystack_secret_key) problems.push('PAYSTACK_SECRET_KEY is missing in Vercel.')
+  if (!checks.supabase_url) problems.push('SUPABASE_URL is missing in Vercel.')
+  if (!checks.supabase_service_role_key) problems.push('SUPABASE_SERVICE_ROLE_KEY is missing in Vercel.')
+  else if (!serviceRoleValid) problems.push('SUPABASE_SERVICE_ROLE_KEY is not a service-role key (looks like an anon/publishable key).')
+  if (db && !db.billing_settings_table) problems.push('billing_settings table is missing — apply migration 0024_billing_settings.sql.')
+  if (db && !db.webhook_events_table) problems.push('paystack_webhook_events table is missing — apply migration 0016_freemium_tiers.sql.')
+  if (db && !db.checkouts_table) problems.push('paystack_checkouts table is missing — apply migration 0027_paystack_settlement_hardening.sql.')
+  if (!db && supabaseUrl && serviceRoleValid) problems.push('Could not probe Supabase billing tables — check the project URL/keys.')
+  if (!hooperConfigured) problems.push('Hooper Pro monthly plan code is not configured (billing_settings row or PAYSTACK_PLAN_HOOPER_MONTHLY).')
+  if (!organizerConfigured) problems.push('Organizer Pro monthly plan code is not configured (billing_settings row or PAYSTACK_PLAN_ORGANIZER_MONTHLY).')
+  if (!checks.app_url && !checks.vercel_url) problems.push('Neither APP_URL nor VERCEL_URL is set — Paystack callback URLs cannot be allowlisted.')
+
+  const ok = Boolean(secret) &&
+    Boolean(supabaseUrl) &&
+    serviceRoleValid &&
+    db?.billing_settings_table === true &&
+    db?.webhook_events_table === true &&
+    db?.checkouts_table === true
+  const origin = origins[0] ?? null
+
+  return {
+    status: 200,
+    body: {
+      ok,
+      checks,
+      callback_origins: origins,
+      webhook_url: origin ? origin + '/api/paystack/webhook' : null,
+      verify_endpoint: origin ? origin + '/api/paystack/verify' : null,
+      problems,
+      message: ok
+        ? (problems.length === 0 ? 'Paystack server configuration looks healthy.' : 'Paystack core configuration is healthy — optional items need attention.')
+        : 'Paystack configuration needs attention — see problems.',
+      checked_at: new Date().toISOString(),
     },
   }
 }

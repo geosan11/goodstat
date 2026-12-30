@@ -13,6 +13,7 @@ import { AvatarPicker } from '../components/AvatarPicker'
 import { FeedbackForm } from '../components/FeedbackForm'
 import { isValidHeightCm } from '../lib/height'
 import { syncNow } from '../lib/sync'
+import { verifyPaystackPayment } from '../lib/paystack'
 import { LiveAlertsOptIn } from '../components/LiveAlertsOptIn'
 import { CustomSelect } from '../components/CustomSelect'
 import { BackButton } from '../components/BackButton'
@@ -35,7 +36,7 @@ function profileInitials(name: string): string {
 }
 
 export function ProfilePage() {
-  const { user, configured, signOut } = useAuth()
+  const { user, session, configured, signOut } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
@@ -160,17 +161,41 @@ export function ProfilePage() {
 
   useEffect(() => {
     if (searchParams.get('billing') !== 'callback') return
-    setBillingCallbackMsg('Confirming your upgrade — your plan updates automatically once Paystack completes.')
-    if (user) {
-      void syncNow(undefined, { userId: user.id }).catch(() => { /* retry on next focus */ })
-    }
+    const reference = searchParams.get('reference') || searchParams.get('trxref')
     const next = new URLSearchParams(searchParams)
     next.delete('billing')
     next.delete('plan')
     next.delete('reference')
     next.delete('trxref')
     setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams, user])
+    setBillingCallbackMsg('Confirming your upgrade with Paystack…')
+    let alive = true
+    void (async () => {
+      if (reference && user) {
+        const res = await verifyPaystackPayment(session?.access_token ?? null, reference)
+        if (!alive) return
+        if (!res.ok) {
+          setBillingCallbackMsg(res.error ?? 'Could not verify your payment yet. If you were charged, keep reference ' + reference + ' and tap Sync.')
+        } else if (res.paid === false) {
+          setBillingCallbackMsg('Paystack has not confirmed this payment yet. If you completed payment, your plan will update shortly.')
+        } else {
+          setBillingCallbackMsg(
+            res.reason === 'amount_mismatch' || res.reason === 'unsupported_currency' || res.reason === 'not_settled'
+              ? 'Paystack flagged this payment for review. Contact support with reference ' + reference + '.'
+              : res.updated || res.duplicate
+                ? 'Payment confirmed — your plan is updated.'
+                : 'Payment received — your plan will update shortly.',
+          )
+        }
+      }
+      if (user) {
+        try {
+          await syncNow(undefined, { userId: user.id })
+        } catch { /* retry on next focus */ }
+      }
+    })()
+    return () => { alive = false }
+  }, [searchParams, setSearchParams, user, session])
   const c = careerStats?.career
   const shareRanks = useMemo(() => {
     if (!uid) return { courtRank: null as number | null, stateRank: null as number | null }

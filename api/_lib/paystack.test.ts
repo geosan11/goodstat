@@ -2,6 +2,7 @@ import { createHmac } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   extractWebhookUpdate,
+  isServiceRoleKey,
   mapPaystackEventToStatus,
   PLAN_CATALOG,
   resolvePlanOffer,
@@ -12,6 +13,8 @@ import {
 } from './paystack.js'
 
 const SECRET = 'sk_test_goodstat_secret_key'
+const SERVICE_ROLE_KEY = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.sig'
+const ANON_KEY = 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig'
 
 function sign(raw: string, secret = SECRET): string {
   return createHmac('sha512', secret).update(raw).digest('hex')
@@ -171,12 +174,24 @@ describe('Paystack 5-offer NGN catalog & webhook extraction', () => {
     })).toBeNull()
   })
 
-  it('restricts callback_url to allowlisted origins to prevent open redirects', () => {
-    const env = { APP_URL: 'https://goodstat.netlify.app', NODE_ENV: 'production' }
-    expect(sanitizeCallbackUrl('https://goodstat.netlify.app/profile?billing=callback', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
-    expect(sanitizeCallbackUrl('https://evil.example/phish', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
+  it('restricts callback_url to allowlisted Vercel origins (APP_URL / VERCEL_URL) to prevent open redirects', () => {
+    const env = { APP_URL: 'https://goodstat.vercel.app', NODE_ENV: 'production' }
+    expect(sanitizeCallbackUrl('https://goodstat.vercel.app/profile?billing=callback', env)).toBe('https://goodstat.vercel.app/profile?billing=callback')
+    expect(sanitizeCallbackUrl('https://evil.example/phish', env)).toBe('https://goodstat.vercel.app/profile?billing=callback')
     expect(sanitizeCallbackUrl('http://localhost:5173/profile', { NODE_ENV: 'development' })).toBe('http://localhost:5173/profile')
-    expect(sanitizeCallbackUrl('http://localhost:5173/profile', env)).toBe('https://goodstat.netlify.app/profile?billing=callback')
+    expect(sanitizeCallbackUrl('http://localhost:5173/profile', env)).toBe('https://goodstat.vercel.app/profile?billing=callback')
+  })
+
+  it('accepts VERCEL_URL origins and ignores legacy host URL env vars', () => {
+    const vercelEnv = { VERCEL_URL: 'goodstat-abc123.vercel.app', NODE_ENV: 'production' as const }
+    expect(sanitizeCallbackUrl('https://goodstat-abc123.vercel.app/events/e1?payment=callback', vercelEnv)).toBe('https://goodstat-abc123.vercel.app/events/e1?payment=callback')
+    // Legacy host env vars must not widen the allowlist.
+    const legacyEnv = { URL: 'https://legacy.example', DEPLOY_PRIME_URL: 'https://prime.example', NODE_ENV: 'production' } as unknown as Parameters<typeof sanitizeCallbackUrl>[1]
+    expect(sanitizeCallbackUrl('https://legacy.example/profile', legacyEnv)).toBeUndefined()
+    expect(sanitizeCallbackUrl('https://prime.example/profile', legacyEnv)).toBeUndefined()
+    // Custom fallback path is preserved when input is rejected.
+    expect(sanitizeCallbackUrl('https://evil.example/x', { APP_URL: 'https://goodstat.vercel.app' }, '/events/e1?payment=callback'))
+      .toBe('https://goodstat.vercel.app/events/e1?payment=callback')
   })
 
   it('blocks stale out-of-order webhooks when profile has a newer subscription_updated_at', () => {
@@ -193,9 +208,9 @@ describe('Paystack checkout initializer validation', () => {
     paystackSecretKey: 'sk_test_123',
     paystackPlanEnv: { PAYSTACK_PLAN_HOOPER_MONTHLY: 'PLN_HOOPER' },
     supabaseUrl: 'https://example.supabase.co',
-    supabaseKey: 'anon-or-service-key',
+    supabaseKey: SERVICE_ROLE_KEY,
     planCode: 'hooper_pro_monthly',
-    callbackUrl: 'https://goodstat.netlify.app/profile',
+    callbackUrl: 'https://goodstat.vercel.app/profile',
   }
 
   it('accepts valid POST with Bearer token and attaches recurring plan code when configured', () => {
@@ -222,5 +237,35 @@ describe('Paystack checkout initializer validation', () => {
     expect(validateInitializeRequest({ ...base, paystackSecretKey: '' })).toMatchObject({ ok: false, status: 503, code: 'PAYSTACK_NOT_CONFIGURED' })
     expect(validateInitializeRequest({ ...base, planCode: 'unknown_tier' })).toMatchObject({ ok: false, status: 400, code: 'INVALID_PLAN_CODE' })
     expect(validateInitializeRequest({ ...base, authHeader: undefined })).toMatchObject({ ok: false, status: 401 })
+  })
+
+  it('rejects anon/publishable keys in place of SUPABASE_SERVICE_ROLE_KEY', () => {
+    expect(validateInitializeRequest({ ...base, supabaseKey: ANON_KEY })).toMatchObject({
+      ok: false,
+      status: 503,
+      code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID',
+    })
+    expect(validateInitializeRequest({ ...base, supabaseKey: 'sb_publishable_abc' })).toMatchObject({
+      ok: false,
+      status: 503,
+      code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID',
+    })
+    expect(validateInitializeRequest({ ...base, supabaseKey: 'not-a-jwt' })).toMatchObject({
+      ok: false,
+      status: 503,
+      code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID',
+    })
+  })
+})
+
+describe('isServiceRoleKey', () => {
+  it('accepts service-role JWT and sb_secret_ keys only', () => {
+    expect(isServiceRoleKey(SERVICE_ROLE_KEY)).toBe(true)
+    expect(isServiceRoleKey('sb_secret_abc123')).toBe(true)
+    expect(isServiceRoleKey(ANON_KEY)).toBe(false)
+    expect(isServiceRoleKey('sb_publishable_abc')).toBe(false)
+    expect(isServiceRoleKey('')).toBe(false)
+    expect(isServiceRoleKey(undefined)).toBe(false)
+    expect(isServiceRoleKey('eyJhbGciOiJIUzI1NiJ9.not-json.sig')).toBe(false)
   })
 })

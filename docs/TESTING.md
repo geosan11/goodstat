@@ -17,12 +17,12 @@ npm test
 Files:
 - `src/lib/stats.test.ts` — Client-side box scores, shooting percentages, game totals, voided event exclusion, season averages.
 - `src/lib/invites.test.ts` — Owner-only invite validation, handle/email parsing, accept/decline/revoke rules, and owner-only member removal.
-- `src/lib/plans.test.ts` — Free-tier 2-game limit, full-history gating, Pro active status, and ₦2,000/month Paystack constants.
+- `src/lib/plans.test.ts` — Freemium entitlement status and the 5-offer NGN Paystack catalog constants.
 - `src/db/offline.test.ts` — Dexie offline-first writes, batched sync push, incremental cursor pulls, queue compaction, billing-field stripping, and zero-polling guarantee.
 - `src/db/stress.test.ts` — Phase 3 stress suite: 60 rapid concurrent taps (unique UUIDs + monotonic order + exact score), Undo spam beyond empty (zero double-voids or negative scores), 65-event offline-to-online sync with partial failure recovery + exponential backoff, offline error/analytics batch flushing, and local cache clearing on sign-out.
 - `src/pages/GameLogPage.test.tsx` — Quick-Log court UI (+1/+2/+3, REB, AST, STL, BLK, FOUL, TOV), live box score updates, and instant Undo.
 - `src/App.test.tsx` — App shell, local preview banner, no demo bypass, player profile setup, optional team selector (`team_id = null` for pickup), and 2-game Free limit.
-- `api/_lib/paystack.test.ts` — Paystack HMAC-SHA512 webhook signature verification (`timingSafeEqual`), event-to-status mapping, wrong-currency/underpaid charge rejection, missing metadata fallback, out-of-order timestamp guard, and checkout initializer validation.
+- `api/_lib/paystack.test.ts`, `paystack-events.test.ts`, `paystack-verify.test.ts`, `paystack-health.test.ts`, `paystack-settlement-hardening.test.ts`, `paystack-team-registration.test.ts`, `paystack-billing-settings.test.ts`, `paystack-timeout.test.ts`, `vercel-routing.test.ts`, `api/paystack/raw-body.test.ts` — Paystack HMAC-SHA512 raw-body verification, Vercel-only callback URL sanitization, subscription + event ticket/team registration initialize & webhook flows (NGN currency, minimum amount, idempotency, out-of-order guards), `billing_settings` plan codes, and Vercel SPA rewrite isolation for `/api/*`.
 
 ## 2. Database Schema & RLS Checks (PGlite)
 Run with:

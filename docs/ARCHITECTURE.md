@@ -9,8 +9,9 @@
 
 ## Stack
 React 19, TypeScript, Vite, Tailwind CSS 4, vite-plugin-pwa, Dexie.js (IndexedDB),
-Supabase (Auth, Postgres, RLS, Realtime), Vercel. Paystack (₦2,000/month) is planned; Phase 1
-only has plan types in `src/lib/plans.ts`.
+Supabase (Auth, Postgres, RLS, Realtime), Vercel (SPA + `api/` serverless functions). Paystack
+(NGN Freemium + events) runs through `api/_lib/paystack.ts` → `api/paystack/initialize.ts` and
+`api/paystack/webhook.ts`.
 
 ## Data flow
 ```

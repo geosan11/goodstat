@@ -27,12 +27,17 @@ async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
-  const body = await readJsonBody(req)
-  const result = await processPaystackInitialize({
-    method: req.method,
-    authHeader: req.headers.authorization,
-    body,
-    env: process.env,
-  })
-  return sendJson(res, result.status, result.body)
+  try {
+    const body = await readJsonBody(req)
+    const result = await processPaystackInitialize({
+      method: req.method,
+      authHeader: req.headers.authorization,
+      body,
+      env: process.env,
+    })
+    return sendJson(res, result.status, result.body)
+  } catch (err) {
+    console.error('[paystack/initialize] Failed:', err instanceof Error ? err.message : 'unknown')
+    return sendJson(res, 500, { code: 'INTERNAL_ERROR', error: 'Could not start checkout.' })
+  }
 }

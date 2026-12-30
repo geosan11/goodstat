@@ -38,7 +38,7 @@ import {
 const baseEnv: PaystackEnv = {
   PAYSTACK_SECRET_KEY: 'test-webhook-key',
   SUPABASE_URL: 'https://example.supabase.co',
-  SUPABASE_SERVICE_ROLE_KEY: 'test-service-role',
+  SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIn0.sig',
   APP_URL: 'https://www.goodstat.com.ng',
 }
 const envPlans: PaystackEnv = {
@@ -187,16 +187,53 @@ describe('database Paystack plan codes', () => {
   })
 
   for (const key of [undefined, '']) {
-    it(`does not query the database without a service-role key (${JSON.stringify(key)})`, async () => {
+    it(`refuses initialize without a service-role key instead of falling back to anon (${JSON.stringify(key)})`, async () => {
       const env = { ...envPlans, SUPABASE_SERVICE_ROLE_KEY: key, VITE_SUPABASE_ANON_KEY: 'test-anon' }
-      if (key === undefined) expect((await initialize(env)).plan).toBe('PLN_ENV_HOOPER')
-      else expect((await loadPaystackPlanCodes(env)).PAYSTACK_PLAN_HOOPER_MONTHLY).toBe('PLN_ENV_HOOPER')
-      const { result } = await webhook(env, 'PLN_ENV_ORGANIZER', 1_500_000)
-      expect(result.body).toMatchObject({ updated: true, plan_code: 'organizer_pro_monthly' })
+      expect((await loadPaystackPlanCodes(env)).PAYSTACK_PLAN_HOOPER_MONTHLY).toBe('PLN_ENV_HOOPER')
+      const fetchImpl = vi.fn(() => { throw new Error('Unexpected network call') })
+      const result = await processPaystackInitialize({
+        method: 'POST',
+        authHeader: 'Bearer test-token',
+        body: { plan_code: 'hooper_pro_monthly' },
+        env,
+        fetchImpl: fetchImpl as unknown as typeof fetch,
+        verifyUser: async () => ({ id: 'u-1', email: 'player@example.com' }),
+      })
+      expect(result).toMatchObject({ status: 503, body: { code: 'SUPABASE_NOT_CONFIGURED' } })
+      expect(fetchImpl).not.toHaveBeenCalled()
       expect(mock.createClient).not.toHaveBeenCalled()
       expect(mock.from).not.toHaveBeenCalled()
     })
   }
+
+  it('refuses initialize when SUPABASE_SERVICE_ROLE_KEY is an anon key', async () => {
+    const env = { ...envPlans, SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig' }
+    const fetchImpl = vi.fn(() => { throw new Error('Unexpected network call') })
+    const result = await processPaystackInitialize({
+      method: 'POST',
+      authHeader: 'Bearer test-token',
+      body: { plan_code: 'hooper_pro_monthly' },
+      env,
+      fetchImpl: fetchImpl as unknown as typeof fetch,
+      verifyUser: async () => ({ id: 'u-1', email: 'player@example.com' }),
+    })
+    expect(result).toMatchObject({ status: 503, body: { code: 'SUPABASE_SERVICE_ROLE_KEY_INVALID' } })
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('refuses webhook store creation when service-role key is missing or anon', async () => {
+    for (const badKey of [undefined, 'eyJhbGciOiJIUzI1NiJ9.eyJyb2xlIjoiYW5vbiJ9.sig']) {
+      const env = { ...envPlans, SUPABASE_SERVICE_ROLE_KEY: badKey }
+      const rawBody = JSON.stringify({
+        event: 'charge.success',
+        data: { reference: 'ref-x', amount: 150_000, currency: 'NGN', metadata: { user_id: 'u-1', plan_code: 'hooper_pro_monthly' } },
+      })
+      const signatureHeader = createHmac('sha512', env.PAYSTACK_SECRET_KEY!).update(rawBody).digest('hex')
+      const result = await processPaystackWebhook({ method: 'POST', rawBody, signatureHeader, env })
+      expect(result.status).toBe(503)
+      expect(['SUPABASE_NOT_CONFIGURED', 'SUPABASE_SERVICE_ROLE_KEY_INVALID']).toContain((result.body as { code?: string }).code)
+    }
+  })
 
   for (const plan of ['hooper_pro_monthly', 'organizer_pro_monthly']) {
     it(`creates a one-time charge when both database and environment are empty for ${plan}`, async () => {

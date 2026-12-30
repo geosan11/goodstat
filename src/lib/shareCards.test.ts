@@ -131,7 +131,7 @@ describe('shareCards canvas renderer & helpers', () => {
     expect(texts.some((t) => t.includes('GAME MVP'))).toBe(true)
     expect(texts.some((t) => t.includes('Tunde Balogun'))).toBe(true)
     expect(texts.some((t) => t.includes('ROWE PARK'))).toBe(true)
-    expect(texts.some((t) => t.includes('goodstat.netlify.app'))).toBe(true)
+    expect(texts.some((t) => t.includes('goodstat.vercel.app'))).toBe(true)
   })
 
   it('renders 1080x1920 Game Recap Card in burgundy theme with top performers', () => {

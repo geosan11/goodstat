@@ -2,7 +2,6 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import {
   buildTeamInviteUrl,
   changeEventTeamDivision,
-  checkTeamCheckoutEligibility,
   confirmTeamPaymentByOrganizer,
   createEventTeamRegistration,
   fetchEventDivisions,
@@ -22,7 +21,8 @@ import {
   type TeamPaymentStatus,
 } from '../lib/eventTeamRegistrations'
 import { isSupabaseConfigured } from '../lib/supabase'
-import { formatNaira } from '../lib/events'
+import { formatNaira, startTeamRegistrationCheckout } from '../lib/events'
+import { useAuth } from '../auth/AuthProvider'
 
 interface Props {
   eventId: string
@@ -41,6 +41,7 @@ export function EventTeamRegistrationsSection({
   currentUserId,
   canManageEvent,
 }: Props) {
+  const { session } = useAuth()
   const [divisions, setDivisions] = useState<EventDivisionConfig[]>([])
   const [myTeams, setMyTeams] = useState<EventTeamRegistrationView[]>([])
   const [orgTeams, setOrgTeams] = useState<OrganizerTeamRegistrationView[]>([])
@@ -133,12 +134,18 @@ export function EventTeamRegistrationsSection({
     setStatusMsg(null)
     setBusyId('checkout-' + regId)
     try {
-      const res = await checkTeamCheckoutEligibility(regId)
-      if (res.eligible) {
-        setStatusMsg(`Ready for checkout (${formatNaira(res.amount_ngn)}). Room is available in the ${res.division} division.`)
-      } else {
-        setErrMsg(formatTeamRegError(res.block_reason))
+      // Server re-checks division room, reads the entry fee from the registration row,
+      // and returns a Paystack authorization URL.
+      const res = await startTeamRegistrationCheckout(session?.access_token ?? null, {
+        registrationId: regId,
+        eventId,
+        callbackUrl: window.location.origin + '/events/' + eventId + '?payment=callback',
+      })
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
       }
+      setErrMsg(res.error ?? 'Could not start Paystack checkout.')
     } catch (err) {
       setErrMsg(formatTeamRegError(err))
     } finally {
@@ -393,11 +400,15 @@ export function EventTeamRegistrationsSection({
                 </p>
                 <button
                   type="button"
-                  disabled={busyId === 'checkout-' + team.id}
+                  disabled={busyId === 'checkout-' + team.id || team.amount_ngn <= 0}
                   onClick={() => handleCheckCheckout(team.id)}
                   className="btn-secondary min-h-11 w-full"
                 >
-                  Check division room before checkout
+                  {busyId === 'checkout-' + team.id
+                    ? 'Opening Paystack…'
+                    : team.amount_ngn > 0
+                      ? 'Pay ' + formatNaira(team.amount_ngn) + ' with Paystack'
+                      : 'Awaiting host confirmation'}
                 </button>
                 {divisions.length > 1 && !eventLocked && (
                   <div className="flex gap-2">

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventBannerField } from '../components/EventBannerField'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addChecklistItemLocal,
@@ -20,6 +20,8 @@ import {
   updateRegistrationPaymentLocal,
 } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
+import { syncNow } from '../lib/sync'
+import { verifyPaystackPayment } from '../lib/paystack'
 import { registrationPrefillFromProfile } from '../lib/onboarding'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
@@ -30,9 +32,8 @@ import { matchesEventStaff } from '../lib/tickets'
 import {
   computeEventPool,
   formatNaira,
-  initiateEventPaystackCheckout,
   initiateOrganizerPaystackTransfer,
-  isPaystackConfigured,
+  startEventTicketCheckout,
   JERSEY_SIZES,
   matchesOrganizerInvite,
   ORGANIZER_ROLE_SUGGESTIONS,
@@ -64,7 +65,8 @@ const POSITIONS: readonly { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>()
-  const { user } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
+  const { user, session } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { let alive = true; void getLocalUserId(user?.id ?? null).then((id) => { if (alive) setUid(id) }); return () => { alive = false } }, [user?.id])
 
@@ -113,6 +115,50 @@ export function EventDetailPage() {
   const [regErr, setRegErr] = useState<string | null>(null)
   const [regBusy, setRegBusy] = useState(false)
   const [paystackNote, setPaystackNote] = useState<string | null>(null)
+  const [paystackBusy, setPaystackBusy] = useState(false)
+  const [paymentCallbackMsg, setPaymentCallbackMsg] = useState<string | null>(null)
+
+  // Returning from Paystack checkout: verify the reference server-side (covers missed
+  // webhooks), strip the callback params, and pull the verified payment state from Supabase.
+  useEffect(() => {
+    if (searchParams.get('payment') !== 'callback') return
+    const reference = searchParams.get('reference') || searchParams.get('trxref')
+    const next = new URLSearchParams(searchParams)
+    next.delete('payment')
+    next.delete('plan')
+    next.delete('reference')
+    next.delete('trxref')
+    setSearchParams(next, { replace: true })
+    setPaymentCallbackMsg('Confirming your payment with Paystack…')
+    let alive = true
+    void (async () => {
+      if (reference && user) {
+        const res = await verifyPaystackPayment(session?.access_token ?? null, reference)
+        if (!alive) return
+        if (!res.ok) {
+          setPaymentCallbackMsg(res.error ?? 'Could not verify your payment yet. If you were charged, keep reference ' + reference + ' and tap Sync.')
+        } else if (res.paid === false) {
+          setPaymentCallbackMsg('Paystack has not confirmed this payment yet. If you completed payment, your pass will update shortly.')
+        } else if (res.reason === 'amount_mismatch' || res.reason === 'unsupported_currency' || res.reason === 'not_settled') {
+          setPaymentCallbackMsg('Paystack flagged this payment for review. Contact the organizer with reference ' + reference + '.')
+        } else if (res.reason === 'already_paid') {
+          setPaymentCallbackMsg('This registration is already marked paid.')
+        } else if (res.reason === 'division_full') {
+          setPaymentCallbackMsg('Payment received, but this division filled up — contact the organizer for a refund.')
+        } else if (res.updated || res.duplicate) {
+          setPaymentCallbackMsg('Payment confirmed — your pass and registration are updated.')
+        } else {
+          setPaymentCallbackMsg('Payment received — your pass will update shortly.')
+        }
+      }
+      if (user) {
+        try {
+          await syncNow(undefined, { userId: user.id })
+        } catch { /* retry on next focus */ }
+      }
+    })()
+    return () => { alive = false }
+  }, [searchParams, setSearchParams, user, session])
 
   // Roster mark-paid reference drawer
   const [payingRegId, setPayingRegId] = useState<string | null>(null)
@@ -357,6 +403,12 @@ export function EventDetailPage() {
           )}
         </div>
       </div>
+
+      {paymentCallbackMsg && (
+        <div role="status" data-testid="payment-callback-banner" className="flex items-center justify-between gap-2 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
+          <span>{paymentCallbackMsg}</span>
+        </div>
+      )}
 
       {isCancelled && (
         <div data-testid="event-cancelled-notice" role="status" className="card space-y-1">
@@ -663,17 +715,28 @@ export function EventDetailPage() {
                     )}
                     <button
                       type="button"
+                      disabled={paystackBusy}
                       onClick={() => {
-                        const intent = initiateEventPaystackCheckout({
-                          registrationNumber: ownReg.registration_number,
-                          amountNgn: ownReg.amount_ngn,
-                          email: user?.email ?? null,
+                        setPaystackBusy(true)
+                        setPaystackNote(null)
+                        void startEventTicketCheckout(session?.access_token ?? null, {
+                          eventId: event.id,
+                          ticketType: 'TEAM',
+                          attendeeName: ownReg.player_name,
+                          registrationId: ownReg.id,
+                          callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
+                        }).then((res) => {
+                          setPaystackBusy(false)
+                          if (res.ok && res.authorizationUrl) {
+                            window.location.assign(res.authorizationUrl)
+                            return
+                          }
+                          setPaystackNote(res.error ?? 'Could not start Paystack checkout.')
                         })
-                        setPaystackNote(intent.message)
                       }}
                       className="btn min-h-10 w-full text-xs"
                     >
-                      {isPaystackConfigured() ? 'Pay ' + formatNaira(ownReg.amount_ngn) + ' with Paystack' : 'Pay / Transfer Instructions'}
+                      {paystackBusy ? 'Opening Paystack…' : 'Pay ' + formatNaira(ownReg.amount_ngn) + ' with Paystack'}
                     </button>
                     {paystackNote && (
                       <p className="text-[11px] leading-relaxed text-muted">{paystackNote}</p>
@@ -1228,7 +1291,7 @@ export function EventDetailPage() {
                               }}
                               className="btn-secondary min-h-9 w-full text-xs"
                             >
-                              {isPaystackConfigured() ? 'Pay via Paystack Transfer' : 'Paystack Transfer (Setup Info)'}
+                              Paystack Transfer (Setup Info)
                             </button>
                             <div className="flex items-center gap-2">
                               <input

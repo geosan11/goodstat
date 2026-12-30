@@ -13,7 +13,8 @@
     "typecheck": "tsc -b",
     "icons": "node scripts/gen-icons.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run test:sql && npm run build",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "reconcile": "tsx scripts/reconcile-payments.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",
@@ -41,6 +42,7 @@
     "oxlint": "^1.98.0",
     "sharp": "^0.35.6",
     "tailwindcss": "^4.3.5",
+    "tsx": "^4.23.18",
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
     "vite-plugin-pwa": "^2.0.0",

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   addChecklistItemLocal,
   createEventLocal,
@@ -19,8 +19,9 @@ import {
   DEFAULT_CHECKLIST_ITEMS,
   formatNaira,
   generateRegistrationNumber,
-  initiateEventPaystackCheckout,
   initiateOrganizerPaystackTransfer,
+  startEventTicketCheckout,
+  startTeamRegistrationCheckout,
   matchesOrganizerInvite,
 } from './events'
 
@@ -332,11 +333,56 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
     expect(pool.cashOnHandNgn).toBe(80000)
   })
 
-  it('reports honest manual_required fallback when Paystack keys are not configured', () => {
-    const checkout = initiateEventPaystackCheckout({ registrationNumber: 'GS-LAG26-001', amountNgn: 5000 })
-    expect(checkout.mode).toBe('manual_required')
-    expect(checkout.message).toContain('GS-LAG26-001')
+  it('starts real event ticket checkout through /api/paystack/initialize with no client amount', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ authorization_url: 'https://checkout.paystack.com/abc' }), { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const res = await startEventTicketCheckout('jwt-token', {
+        eventId: 'ev-1',
+        ticketType: 'SPECTATOR_VIP',
+        attendeeName: 'Tunde',
+        hasSnackPack: true,
+      })
+      expect(res).toEqual({ ok: true, authorizationUrl: 'https://checkout.paystack.com/abc' })
+      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
+      expect(url).toBe('/api/paystack/initialize')
+      expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-token')
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      expect(body).toMatchObject({
+        product: 'event_ticket',
+        event_id: 'ev-1',
+        ticket_type: 'SPECTATOR_VIP',
+        attendee_name: 'Tunde',
+        has_snack_pack: true,
+      })
+      expect(body).not.toHaveProperty('amount')
+      expect(body).not.toHaveProperty('amount_kobo')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
 
+  it('starts team registration checkout and surfaces server errors', async () => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: 'CHECKOUT_BLOCKED', error: 'division_full' }), { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+    try {
+      const res = await startTeamRegistrationCheckout('jwt-token', { registrationId: 'reg-1', eventId: 'ev-1' })
+      expect(res).toEqual({ ok: false, notConfigured: false, error: 'division_full' })
+      const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as Record<string, unknown>
+      expect(body).toMatchObject({ product: 'event_team_registration', registration_id: 'reg-1' })
+      expect(body).not.toHaveProperty('amount')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('requires sign-in before starting any event checkout', async () => {
+    const res = await startEventTicketCheckout(null, { eventId: 'ev-1', ticketType: 'SNACK_PACK', attendeeName: 'Tunde' })
+    expect(res.ok).toBe(false)
+    expect(res.error).toContain('Sign in')
+  })
+
+  it('reports honest manual_required fallback for organizer payouts', () => {
     const transfer = initiateOrganizerPaystackTransfer({ organizerName: 'Tunde', amountNgn: 20000 })
     expect(transfer.mode).toBe('manual_required')
     expect(transfer.message).toContain('Mark Paid')
