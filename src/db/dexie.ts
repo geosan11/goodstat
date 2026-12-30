@@ -18,6 +18,8 @@ import type {
 import {
   LISTING_DESCRIPTION_MAX, LISTING_LOCATION_MAX, LISTING_TITLE_MAX, MAX_LISTING_PHOTOS,
   groupForCategory, isCondition, listingQuantity, MAX_LISTING_QUANTITY,
+  isMarketplaceCatalogCategory, isFulfillmentMode, normalizeMarketplaceVariants,
+  type LocalMarketplaceOrder, type MarketplaceFulfillmentMode, type MarketplaceVariant, type MarketplaceCatalogCategory,
   type MarketplaceGroup, type MarketplaceListing,
 } from '../lib/marketplace'
 import type { MarketplaceCondition } from '../lib/marketplace'
@@ -100,6 +102,7 @@ export class GoodstatDB extends Dexie {
   feedback_entries!: EntityTable<LocalFeedback, 'id'>
   feed_posts!: EntityTable<LocalFeedPost, 'id'>
   marketplace_listings!: EntityTable<LocalMarketplaceListing, 'id'>
+  marketplace_orders!: EntityTable<LocalMarketplaceOrder, 'id'>
   competition_checkins!: EntityTable<LocalCompetitionCheckin, 'id'>
   user_follows!: EntityTable<LocalUserFollow, 'id'>
   competition_alerts!: EntityTable<LocalCompetitionAlert, 'id'>
@@ -223,6 +226,10 @@ export class GoodstatDB extends Dexie {
       highlight_likes: 'key, highlight_id, user_id, created_at',
       highlight_comments: 'id, highlight_id, user_id, created_at',
       highlight_shares: 'id, highlight_id, user_id, created_at',
+    })
+    // Marketplace merch variants + local pickup passes (migration 0030).
+    this.version(18).stores({
+      marketplace_orders: 'id, reference, status, created_at',
     })
   }
 }
@@ -978,6 +985,9 @@ export interface MarketplaceListingInput {
   whatsapp_phone?: string | null
   photos?: string[]
   quantity?: number
+  catalog_category?: MarketplaceCatalogCategory | null
+  fulfillment_mode?: MarketplaceFulfillmentMode | null
+  variants?: MarketplaceVariant[] | null
 }
 
 export type MarketplaceListingPatch = Partial<Omit<MarketplaceListingInput, 'seller_user_id'>>
@@ -998,12 +1008,31 @@ function cleanListingFields(input: MarketplaceListingPatch, base?: LocalMarketpl
   if (!phone) throw new Error('Add a WhatsApp / phone number so buyers can reach you.')
   const photos = (input.photos ?? base?.photos ?? []).filter((p) => typeof p === 'string' && p.length > 0).slice(0, MAX_LISTING_PHOTOS)
   const description = (input.description !== undefined ? input.description : base?.description)?.trim().slice(0, LISTING_DESCRIPTION_MAX) || null
-  const rawQty = input.quantity !== undefined ? input.quantity : base ? listingQuantity(base) : 1
+  const catalogCategoryRaw = input.catalog_category !== undefined ? input.catalog_category : (base?.catalog_category ?? null)
+  if (catalogCategoryRaw !== null && catalogCategoryRaw !== undefined && !isMarketplaceCatalogCategory(catalogCategoryRaw)) {
+    throw new Error('Pick a valid browse category.')
+  }
+  const catalogCategory = catalogCategoryRaw ?? null
+  const fulfillmentRaw = input.fulfillment_mode !== undefined ? input.fulfillment_mode : (base?.fulfillment_mode ?? 'instant_pickup')
+  const fulfillmentMode: MarketplaceFulfillmentMode = isFulfillmentMode(fulfillmentRaw) ? fulfillmentRaw : 'instant_pickup'
+  const rawVariants = input.variants !== undefined ? input.variants : (base?.variants ?? [])
+  const variants = normalizeMarketplaceVariants(rawVariants)
+  for (const v of variants) {
+    if (v.stock < 0 || v.stock > MAX_LISTING_QUANTITY) throw new Error('Variant stock must be a whole number.')
+  }
+  const variantTotal = variants.reduce((sum, v) => sum + v.stock, 0)
+  const rawQty = variants.length > 0 ? variantTotal : (input.quantity !== undefined ? input.quantity : base ? listingQuantity(base) : 1)
   const quantity = Math.floor(Number(rawQty))
   if (!Number.isFinite(quantity) || quantity < 0 || quantity > MAX_LISTING_QUANTITY) throw new Error('Enter a whole-number quantity.')
   // A new active listing needs at least 1 in stock; edits may set 0 (sold out).
   if (!base && quantity < 1) throw new Error('Quantity must be at least 1.')
-  return { quantity, title, price_ngn: price, category, group, condition, location, whatsapp_phone: phone.slice(0, 32), photos, description }
+  return {
+    quantity, title, price_ngn: price, category, group, condition, location,
+    whatsapp_phone: phone.slice(0, 32), photos, description,
+    catalog_category: catalogCategory,
+    fulfillment_mode: fulfillmentMode,
+    variants,
+  }
 }
 
 /** Payload sent to Supabase: local-only flags (sync_status, _dirty) are stripped. */
@@ -1134,6 +1163,53 @@ export async function setListingQuantityLocal(id: string, quantity: number, acto
     result = next
   })
   return result
+}
+
+/** Seller adjusts one variant's remaining stock on game day (0 marks the variant sold out). */
+export async function setListingVariantStockLocal(
+  id: string,
+  variantId: string,
+  stock: number,
+  actorId: string,
+): Promise<LocalMarketplaceListing | null> {
+  const q = Math.floor(Number(stock))
+  if (!Number.isFinite(q) || q < 0 || q > MAX_LISTING_QUANTITY) return null
+  const existing = await db.marketplace_listings.get(id)
+  if (!existing || existing.deleted_at || !(await ownsListing(existing, actorId))) return null
+  let result: LocalMarketplaceListing | null = null
+  await db.transaction('rw', db.marketplace_listings, db.sync_queue, async () => {
+    const row = await db.marketplace_listings.get(id)
+    if (!row) return
+    const variants = normalizeMarketplaceVariants(row.variants).map((v) => (v.id === variantId ? { ...v, stock: q } : v))
+    if (!variants.some((v) => v.id === variantId)) return
+    const total = variants.reduce((sum, v) => sum + v.stock, 0)
+    const next: LocalMarketplaceListing = {
+      ...row,
+      variants,
+      quantity: total,
+      status: total === 0 ? 'sold' : 'active',
+      updated_at: nowIso(),
+      sync_status: 'pending',
+      _dirty: 1,
+    }
+    await db.marketplace_listings.put(next)
+    await enqueue('marketplace_listings', 'upsert', id, listingPayload(next))
+    result = next
+  })
+  return result
+}
+
+/** Toggle one variant sold out (stock 0) / restocked (stock 1). */
+export async function toggleListingVariantSoldOutLocal(
+  id: string,
+  variantId: string,
+  actorId: string,
+): Promise<LocalMarketplaceListing | null> {
+  const row = await db.marketplace_listings.get(id)
+  if (!row) return null
+  const variant = normalizeMarketplaceVariants(row.variants).find((v) => v.id === variantId)
+  if (!variant) return null
+  return setListingVariantStockLocal(id, variantId, variant.stock > 0 ? 0 : 1, actorId)
 }
 
 /**
@@ -1335,6 +1411,9 @@ export async function createEventLocal(input: {
   bank_account_info?: string | null
   competition_rules?: CompetitionRules | null
   banner_url?: string | null
+  ticket_cap_reg?: number
+  ticket_cap_vip?: number
+  ticket_cap_snack?: number
 }): Promise<LocalEvent> {
   const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
   if (!title) throw new Error('Event title is required.')
@@ -1358,6 +1437,10 @@ export async function createEventLocal(input: {
     bank_account_info: input.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null,
     status: 'open',
     deleted_at: null,
+    ticket_cap_reg: Math.max(0, Math.round(input.ticket_cap_reg ?? 100)),
+    ticket_cap_vip: Math.max(0, Math.round(input.ticket_cap_vip ?? 50)),
+    ticket_cap_snack: Math.max(0, Math.round(input.ticket_cap_snack ?? 100)),
+    archived_at: null,
     created_at: ts,
     updated_at: ts,
     ...(input.competition_rules ? { competition_rules: input.competition_rules } : {}),
@@ -1389,7 +1472,7 @@ export async function createEventLocal(input: {
 
 export async function updateEventLocal(
   eventId: string,
-  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules'>>,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules' | 'archived_at'>>,
 ): Promise<LocalEvent | null> {
   let updated: LocalEvent | null = null
   const ts = nowIso()
@@ -1408,6 +1491,7 @@ export async function updateEventLocal(
       ...(patch.status !== undefined ? { status: patch.status as EventStatus } : {}),
       ...(patch.banner_url !== undefined ? { banner_url: patch.banner_url || null } : {}),
       ...(patch.competition_rules !== undefined ? { competition_rules: patch.competition_rules } : {}),
+      ...(patch.archived_at !== undefined ? { archived_at: patch.archived_at } : {}),
       updated_at: ts,
       _dirty: 1,
     }
@@ -1416,6 +1500,94 @@ export async function updateEventLocal(
     updated = next
   })
   return updated
+}
+
+/**
+ * Archives a paid/completed event to read-only Event History on this device and queues
+ * the server `archive_event` RPC (host or accepted co-organizer).
+ */
+export async function archiveEventLocal(eventId: string): Promise<LocalEvent | null> {
+  let updated: LocalEvent | null = null
+  const ts = nowIso()
+  await db.transaction('rw', db.events, db.sync_queue, async () => {
+    const existing = await db.events.get(eventId)
+    if (!existing || existing.deleted_at) return
+    if (existing.status === 'completed' || existing.archived_at) {
+      updated = existing
+      return
+    }
+    const shouldUpsert = existing._dirty === 1
+    const next: LocalEvent = {
+      ...existing,
+      status: 'completed',
+      archived_at: ts,
+      updated_at: ts,
+      _dirty: shouldUpsert ? 1 : 0,
+    }
+    await db.events.put(next)
+    if (shouldUpsert) await enqueue('events', 'upsert', next.id, eventSyncPayload(next))
+    await enqueue('events', 'rpc', next.id, { fn: 'archive_event', args: { p_event_id: next.id } })
+    updated = next
+  })
+  return updated
+}
+
+/**
+ * Hard-deletes an empty draft/unstarted event locally and queues the Supabase DELETE
+ * (child rows cascade server-side). Refuses when the event has paid registrations,
+ * issued tickets, or started/completed games, or is already archived.
+ */
+export async function deleteEventLocal(eventId: string): Promise<void> {
+  const existing = await db.events.get(eventId)
+  if (!existing || existing.deleted_at) return
+  if (existing.status === 'completed' || existing.archived_at) {
+    throw new Error('Archived events cannot be deleted.')
+  }
+  const [regs, tickets, matches] = await Promise.all([
+    db.event_registrations.where('event_id').equals(eventId).toArray(),
+    db.tickets.where('event_id').equals(eventId).toArray(),
+    db.bracket_matches.where('event_id').equals(eventId).toArray(),
+  ])
+  const paidRegs = regs.filter((r) => !r.deleted_at && r.payment_status === 'paid' && r.payment_method !== 'free').length
+  const issuedTickets = tickets.filter((t) => !t.deleted_at).length
+  const loggedGames = matches.filter((m) => !m.deleted_at && (m.linked_game_id !== null || m.status !== 'scheduled')).length
+  if (paidRegs > 0 || issuedTickets > 0 || loggedGames > 0) {
+    throw new Error('event_has_paid_or_logged_records')
+  }
+
+  const ts = nowIso()
+  await db.transaction(
+    'rw',
+    [db.events, db.event_registrations, db.event_organizers, db.event_checklist_items, db.bracket_matches, db.tickets, db.scan_logs, db.event_staff, db.sync_queue],
+    async () => {
+      const organizers = await db.event_organizers.where('event_id').equals(eventId).toArray()
+      const checklist = await db.event_checklist_items.where('event_id').equals(eventId).toArray()
+      const scanLogs = await db.scan_logs.where('event_id').equals(eventId).toArray()
+      const staff = await db.event_staff.where('event_id').equals(eventId).toArray()
+
+      const idsByTable: Record<string, Set<string>> = {
+        events: new Set([eventId]),
+        event_registrations: new Set(regs.map((r) => r.id)),
+        event_organizers: new Set(organizers.map((o) => o.id)),
+        event_checklist_items: new Set(checklist.map((c) => c.id)),
+        bracket_matches: new Set(matches.map((m) => m.id)),
+        tickets: new Set(tickets.map((t) => t.id)),
+        scan_logs: new Set(scanLogs.map((l) => l.id)),
+        event_staff: new Set(staff.map((s) => s.id)),
+      }
+      await db.sync_queue.filter((q) => Boolean(idsByTable[q.table]?.has(q.record_id))).delete()
+
+      await db.event_registrations.where('event_id').equals(eventId).delete()
+      await db.event_organizers.where('event_id').equals(eventId).delete()
+      await db.event_checklist_items.where('event_id').equals(eventId).delete()
+      await db.bracket_matches.where('event_id').equals(eventId).delete()
+      await db.tickets.where('event_id').equals(eventId).delete()
+      await db.scan_logs.where('event_id').equals(eventId).delete()
+      await db.event_staff.where('event_id').equals(eventId).delete()
+      await db.events.delete(eventId)
+      await enqueue('events', 'delete', eventId, { id: eventId, deleted_at: ts })
+    },
+  )
 }
 
 export async function registerForEventLocal(input: {
@@ -2187,6 +2359,8 @@ export async function issueEventTicketLocal(input: {
   payment_method?: 'manual' | 'paystack' | 'free'
   payment_reference?: string | null
   ticket_id?: string
+  /** Groups multi-ticket order passes for swipe/share UI. */
+  order_id?: string | null
   /** Required: verified Paystack path OR audited host manual override. */
   issuance_source: TicketIssuanceSource
   issued_by?: string | null
@@ -2240,6 +2414,7 @@ export async function issueEventTicketLocal(input: {
     payment_method: input.payment_method ?? (input.issuance_source === 'paystack_verified' ? 'paystack' : 'manual'),
     payment_reference: input.payment_reference?.trim() || paystackRef,
     paystack_reference: paystackRef,
+    order_id: input.order_id ?? null,
     issuance_source: input.issuance_source,
     issued_by: input.issued_by ?? null,
     issued_at: ts,

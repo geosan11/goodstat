@@ -96,10 +96,14 @@ describe('own payment references & checkout recording', () => {
   it('records event ticket checkouts with the server-derived amount', async () => {
     const records: PaystackCheckoutRecord[] = []
     const { result, sent } = await init(
-      { product: 'event_ticket', event_id: 'ev-1', ticket_type: 'SPECTATOR_VIP', attendee_name: 'Tunde', has_snack_pack: true },
+      {
+        product: 'event_ticket', kind: 'order', event_id: 'ev-1', attendee_name: 'Tunde',
+        items: [{ tier: 'SPECTATOR_VIP', qty: 1 }, { tier: 'SNACK_PACK', qty: 1 }],
+      },
       {
         lookups: {
           getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null }),
+          reserveTicketOrder: async () => ({ ok: true }),
         },
         recordCheckout: async (_env, record) => { records.push(record) },
       },
@@ -109,7 +113,7 @@ describe('own payment references & checkout recording', () => {
     expect(records[0]).toMatchObject({
       reference: sent?.reference,
       product: 'event_ticket',
-      product_ref: 'SPECTATOR_VIP',
+      product_ref: 'order_2_tickets',
       amount_kobo: 450_000,
     })
   })

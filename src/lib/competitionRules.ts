@@ -16,10 +16,16 @@ export const PRIZE_PERCENT_OPTIONS = [50, 70] as const
 export const DIVISION_WINNER_SHARE = 0.7
 
 /** Minimum-team threshold (manual review only — never auto-cancels or auto-changes rules). */
-export const ENTRY_FEE_PER_PLAYER_NGN = 3_000
+/** Flat team entry fee (₦30,000 per team, never per player). */
+export const TEAM_ENTRY_FEE_NGN = 30_000
+/** @deprecated use TEAM_ENTRY_FEE_NGN — kept so older imports keep working. */
+export const ENTRY_FEE_PER_PLAYER_NGN = TEAM_ENTRY_FEE_NGN
 export const TARGET_TEAM_COUNT = 16
 export const TARGET_PLAYERS_PER_TEAM = 10
-export const ENTRY_FEE_TARGET_NGN = ENTRY_FEE_PER_PLAYER_NGN * TARGET_TEAM_COUNT * TARGET_PLAYERS_PER_TEAM
+export const TEAM_MIN_PLAYERS = 7
+export const TEAM_MAX_PLAYERS = 10
+export const COACH_COUNTS_TOWARD_CAP_DEFAULT = true
+export const ENTRY_FEE_TARGET_NGN = TEAM_ENTRY_FEE_NGN * TARGET_TEAM_COUNT
 export const MIN_TEAM_THRESHOLD = 8
 export const MIN_TEAM_WARNING = 'Below 8-team minimum — review rules or cancel manually.'
 
@@ -58,7 +64,7 @@ export const EMPTY_COMPETITION_RULES_DRAFT: CompetitionRulesDraft = {
   female_team_count: '',
   female_min_players: '',
   female_max_players: '',
-  coach_counts_toward_cap: false,
+  coach_counts_toward_cap: true,
   prize_percent: PRIZE_PERCENT,
   custom_rules: '',
 }
@@ -82,8 +88,10 @@ export interface CompetitionRulesValidation {
 
 /**
  * Validate the competition rules form with per-division male/female min & max players.
+ * Locked goodStat tournament rules:
  * - A gender division is required.
- * - Each active division requires: team_count >= 1, min_players >= 1, max_players >= min_players.
+ * - Each active division requires: team_count >= 1 and roster min/max within 7–10,
+ *   with max_players >= min_players. The coach always counts toward the cap.
  * - prize_percent is 50 or 70; anything else (including legacy events without it) becomes 50.
  */
 export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): CompetitionRulesValidation {
@@ -101,17 +109,26 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
     if (!Number.isInteger(n) || n < 1) { errors[field] = label + ' must be a whole number of at least 1.'; return null }
     return n
   }
+  const rosterInt = (raw: string, field: CompetitionRulesField, label: string): number | null => {
+    const n = positiveInt(raw, field, label)
+    if (n === null) return null
+    if (n < TEAM_MIN_PLAYERS || n > TEAM_MAX_PLAYERS) {
+      errors[field] = `${label} must be between ${TEAM_MIN_PLAYERS} and ${TEAM_MAX_PLAYERS}.`
+      return null
+    }
+    return n
+  }
 
   const maleTeams = male ? positiveInt(draft.male_team_count, 'male_team_count', 'Male team count') : null
-  const maleMin = male ? positiveInt(draft.male_min_players, 'male_min_players', 'Male min players') : null
-  const maleMax = male ? positiveInt(draft.male_max_players, 'male_max_players', 'Male max players') : null
+  const maleMin = male ? rosterInt(draft.male_min_players, 'male_min_players', 'Male min players') : null
+  const maleMax = male ? rosterInt(draft.male_max_players, 'male_max_players', 'Male max players') : null
   if (male && maleMin !== null && maleMax !== null && maleMax < maleMin) {
     errors.male_max_players = 'Male max players must be at least Male min players.'
   }
 
   const femaleTeams = female ? positiveInt(draft.female_team_count, 'female_team_count', 'Female team count') : null
-  const femaleMin = female ? positiveInt(draft.female_min_players, 'female_min_players', 'Female min players') : null
-  const femaleMax = female ? positiveInt(draft.female_max_players, 'female_max_players', 'Female max players') : null
+  const femaleMin = female ? rosterInt(draft.female_min_players, 'female_min_players', 'Female min players') : null
+  const femaleMax = female ? rosterInt(draft.female_max_players, 'female_max_players', 'Female max players') : null
   if (female && femaleMin !== null && femaleMax !== null && femaleMax < femaleMin) {
     errors.female_max_players = 'Female max players must be at least Female min players.'
   }
@@ -130,7 +147,7 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
     female_max_players: female ? femaleMax : null,
     roster_size: maxRoster,
     min_female_players: division === 'all_female' ? (femaleMin ?? maxRoster) : 0,
-    coach_counts_toward_cap: Boolean(draft.coach_counts_toward_cap),
+    coach_counts_toward_cap: true,
     prize_percent: resolvePrizePercent(draft.prize_percent),
     custom_rules: custom.trim() ? custom : null,
   }
@@ -151,7 +168,7 @@ export function validateCompetitionRules(rules: Partial<CompetitionRules> | null
     female_team_count: s(rules?.female_team_count),
     female_min_players: s(rules?.female_min_players ?? (female ? fallback : null)),
     female_max_players: s(rules?.female_max_players ?? (female ? fallback : null)),
-    coach_counts_toward_cap: rules?.coach_counts_toward_cap ?? false,
+    coach_counts_toward_cap: true,
     prize_percent: resolvePrizePercent(rules?.prize_percent),
     custom_rules: rules?.custom_rules ?? '',
   })
@@ -172,7 +189,7 @@ export function competitionRulesToDraft(rules: CompetitionRules | null | undefin
     female_team_count: s(rules.female_team_count),
     female_min_players: s(rules.female_min_players ?? (female ? fallback : null)),
     female_max_players: s(rules.female_max_players ?? (female ? fallback : null)),
-    coach_counts_toward_cap: Boolean(rules.coach_counts_toward_cap),
+    coach_counts_toward_cap: true,
     prize_percent: resolvePrizePercent(rules.prize_percent),
     custom_rules: rules.custom_rules ?? '',
   }

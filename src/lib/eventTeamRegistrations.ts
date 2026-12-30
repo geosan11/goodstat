@@ -120,8 +120,8 @@ const ERROR_MESSAGES: Record<string, string> = {
   division_full: 'This division is full. No more teams can be confirmed.',
   invalid_division: 'Enter a valid division name (1–40 characters).',
   invalid_team_cap: 'Division team cap must be between 1 and 512.',
-  invalid_min_players: 'Minimum players must be between 1 and 50.',
-  invalid_max_players: 'Maximum players must be at least the minimum players (up to 50).',
+  invalid_min_players: 'Minimum players must be between 7 and 10.',
+  invalid_max_players: 'Maximum players must be between the minimum and 10 (coach counts toward cap).',
   invalid_team_name: 'Team name must be between 1 and 80 characters.',
   invalid_role: 'Choose either Player or Coach.',
   invalid_invite_token: 'This invite link is invalid or has been replaced by the team captain.',
@@ -199,9 +199,9 @@ export async function upsertEventDivision(input: {
     p_division: input.division.trim().toLowerCase(),
     p_team_cap: Math.round(input.teamCap),
     p_entry_fee_ngn: input.entryFeeNgn === undefined || input.entryFeeNgn === null ? null : Math.max(0, Math.round(input.entryFeeNgn)),
-    p_min_players: Math.round(input.minPlayers ?? 5),
+    p_min_players: Math.round(input.minPlayers ?? 7),
     p_max_players: Math.round(input.maxPlayers ?? 10),
-    p_coach_counts_toward_cap: Boolean(input.coachCountsTowardCap),
+    p_coach_counts_toward_cap: true,
   })
   if (error) throw new Error(formatTeamRegError(error))
   return data as EventDivisionConfig
@@ -223,9 +223,9 @@ export async function createEventTeamRegistration(input: {
   return {
     ...(row as unknown as Omit<EventTeamRegistrationView, 'is_delegate' | 'members' | 'min_players' | 'max_players' | 'coach_counts_toward_cap' | 'player_count' | 'coach_filled' | 'meets_min_players'>),
     is_delegate: true,
-    min_players: 5,
+    min_players: 7,
     max_players: 10,
-    coach_counts_toward_cap: false,
+    coach_counts_toward_cap: true,
     player_count: 0,
     coach_filled: false,
     meets_min_players: false,

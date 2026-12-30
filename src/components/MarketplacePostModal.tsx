@@ -3,7 +3,8 @@ import { SheetModal } from './SheetModal'
 import {
   CONDITIONS, MARKETPLACE_CATEGORIES, MAX_LISTING_PHOTOS, LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX, LISTING_LOCATION_MAX,
   BULK_QUANTITY_CHIPS, MAX_LISTING_QUANTITY, compressListingPhoto, groupForCategory, isUsablePhone, listingQuantity, parsePriceInput,
-  type MarketplaceCondition, type MarketplaceGroup,
+  DEFAULT_VARIANT_STOCK, MARKETPLACE_VARIANT_SIZES, normalizeMarketplaceVariants,
+  type MarketplaceCatalogCategory, type MarketplaceCondition, type MarketplaceFulfillmentMode, type MarketplaceGroup, type MarketplaceVariant,
 } from '../lib/marketplace'
 import { createListingLocal, updateListingLocal, type LocalMarketplaceListing } from '../db/dexie'
 
@@ -39,6 +40,9 @@ export function MarketplacePostModal({
   const [busy, setBusy] = useState(false)
   const [photoBusy, setPhotoBusy] = useState(false)
   const [moreOpen, setMoreOpen] = useState(false)
+  const [catalogCategory, setCatalogCategory] = useState<'none' | MarketplaceCatalogCategory>('none')
+  const [fulfillmentMode, setFulfillmentMode] = useState<MarketplaceFulfillmentMode>('instant_pickup')
+  const [variants, setVariants] = useState<MarketplaceVariant[]>([])
   const fileRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
@@ -53,6 +57,9 @@ export function MarketplacePostModal({
     setPhone(listing?.whatsapp_phone ?? '')
     setDescription(listing?.description ?? '')
     setPhotos(listing?.photos ?? [])
+    setCatalogCategory(listing?.catalog_category === 'food' || listing?.catalog_category === 'merch' ? listing.catalog_category : 'none')
+    setFulfillmentMode(listing?.fulfillment_mode === 'preorder' ? 'preorder' : 'instant_pickup')
+    setVariants(normalizeMarketplaceVariants(listing?.variants))
     setErrors({})
     setBusy(false)
     // Optional details stay tucked away unless this listing already has a description.
@@ -88,6 +95,10 @@ export function MarketplacePostModal({
     if (!location.trim()) e.location = 'Add a location or court.'
     if (!phone.trim()) e.phone = 'Add a WhatsApp / phone number.'
     else if (!isUsablePhone(phone)) e.phone = 'Enter a valid phone number, e.g. 0803 123 4567.'
+    if (catalogCategory === 'merch' && variants.length > 0) {
+      if (variants.some((v) => !v.label.trim())) e.variants = 'Give every variant a label (e.g. Size L or Black).'
+      else if (variants.some((v) => !Number.isFinite(Number(v.stock)) || Number(v.stock) < 0)) e.variants = 'Variant stock must be 0 or more.'
+    }
     setErrors(e)
     return Object.keys(e).length === 0
   }
@@ -98,9 +109,13 @@ export function MarketplacePostModal({
     if (!validate()) return
     setBusy(true)
     try {
+      const cleanVariants = catalogCategory === 'merch' ? normalizeMarketplaceVariants(variants) : []
       const fields = {
         title, price_ngn: parsePriceInput(price), quantity: Number(quantity), category, group, condition, location,
         whatsapp_phone: phone, description, photos,
+        catalog_category: catalogCategory === 'none' ? null : catalogCategory,
+        fulfillment_mode: fulfillmentMode,
+        variants: cleanVariants,
         seller_name: seller.name, seller_avatar_url: seller.avatarUrl,
       }
       const saved = listing
@@ -226,6 +241,124 @@ export function MarketplacePostModal({
               onChange={(e) => setLocation(e.target.value)} aria-invalid={Boolean(errors.location)} />
             {err('location')}
           </div>
+
+          <div>
+            <span className={label}>Browse category</span>
+            <div className="mt-1 grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="Browse category" data-testid="post-catalog-category">
+              {([
+                ['none', 'Gear'],
+                ['food', 'Food & Drinks'],
+                ['merch', 'Merch'],
+              ] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={catalogCategory === val}
+                  data-testid={'post-browse-' + val}
+                  onClick={() => setCatalogCategory(val)}
+                  className={'min-h-9 rounded-xl border px-1 text-[11px] font-bold ' + (catalogCategory === val ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div>
+            <span className={label}>Fulfillment</span>
+            <div className="mt-1 grid grid-cols-2 gap-1.5" role="radiogroup" aria-label="Fulfillment mode" data-testid="post-fulfillment-mode">
+              {([
+                ['instant_pickup', 'Instant pickup'],
+                ['preorder', 'Pre-order'],
+              ] as const).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  role="radio"
+                  aria-checked={fulfillmentMode === val}
+                  data-testid={'post-fulfillment-' + val}
+                  onClick={() => setFulfillmentMode(val)}
+                  className={'min-h-9 rounded-xl border px-2 text-[11px] font-bold ' + (fulfillmentMode === val ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {catalogCategory === 'merch' && (
+            <div className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="merch-variants-editor">
+              <div>
+                <span className={label}>Variants (size / colorway + stock)</span>
+                <div className="mt-1 flex flex-wrap gap-1.5">
+                  {MARKETPLACE_VARIANT_SIZES.map((size) => {
+                    const id = 'size-' + size.toLowerCase()
+                    const exists = variants.some((v) => v.id === id)
+                    return (
+                      <button
+                        key={size}
+                        type="button"
+                        data-testid={'post-variant-quick-' + size}
+                        disabled={exists}
+                        onClick={() => setVariants((prev) => [
+                          ...prev,
+                          { id, label: 'Size ' + size, size, colorway: null, stock: DEFAULT_VARIANT_STOCK },
+                        ])}
+                        className={'min-h-9 min-w-9 rounded-full border px-2 text-[11px] font-bold disabled:opacity-40 ' + (exists ? 'border-fg bg-fg text-bg' : 'border-line bg-surface')}
+                      >
+                        {size}
+                      </button>
+                    )
+                  })}
+                  <button
+                    type="button"
+                    data-testid="post-variant-add-custom"
+                    onClick={() => setVariants((prev) => [
+                      ...prev,
+                      { id: 'custom-' + Date.now().toString(36), label: '', size: null, colorway: null, stock: DEFAULT_VARIANT_STOCK },
+                    ])}
+                    className="min-h-9 rounded-full border border-dashed border-line bg-surface px-2 text-[11px] font-bold text-brand"
+                  >
+                    + Colorway
+                  </button>
+                </div>
+              </div>
+              {variants.length > 0 && (
+                <div className="space-y-1.5">
+                  {variants.map((v, idx) => (
+                    <div key={v.id} className="flex items-center gap-1.5">
+                      <input
+                        className="input min-h-9 min-w-0 flex-1 text-xs"
+                        aria-label={'Variant ' + (idx + 1) + ' label'}
+                        placeholder="e.g. Size L · Black"
+                        value={v.label}
+                        onChange={(e) => setVariants((prev) => prev.map((x) => (x.id === v.id ? { ...x, label: e.target.value } : x)))}
+                      />
+                      <input
+                        className="input min-h-9 w-16 text-center text-xs tabular-nums"
+                        aria-label={'Variant ' + (idx + 1) + ' stock'}
+                        type="number"
+                        min={0}
+                        value={v.stock}
+                        onChange={(e) => setVariants((prev) => prev.map((x) => (x.id === v.id ? { ...x, stock: Math.max(0, Math.floor(Number(e.target.value) || 0)) } : x)))}
+                      />
+                      <button
+                        type="button"
+                        aria-label={'Remove variant ' + (idx + 1)}
+                        onClick={() => setVariants((prev) => prev.filter((x) => x.id !== v.id))}
+                        className="min-h-9 min-w-9 rounded-full border border-line bg-surface text-xs font-black text-danger"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                  <p className="text-[10px] text-muted">Total merch stock is the sum of variant stock counts.</p>
+                </div>
+              )}
+              {errors.variants && <p className="text-[11px] font-semibold text-danger" role="alert">{errors.variants}</p>}
+            </div>
+          )}
 
           <div>
             <label className={label} htmlFor="mk-phone">WhatsApp / Phone number</label>

@@ -20,14 +20,23 @@ was done. Once a slot is available (or George decides how to free one), follow t
 2. Use a strong database password and store it in a password manager, not in the repo.
 
 ## 2. Apply the schema
-Option A, SQL editor: open **SQL Editor**, paste the contents of
-`supabase/migrations/0001_initial_schema.sql`, and run it. It is idempotent.
+Apply **all** migrations in `supabase/migrations/` in numeric order, `0001` through
+`0031_team_fee_and_roster_rules.sql`. Every migration is idempotent and safe to re-run.
+
+Option A, SQL editor: open **SQL Editor**, paste and run each migration file in order.
 
 Option B, CLI:
 ```bash
 npx supabase link --project-ref <goodstat-ref>
 npx supabase db push
 ```
+
+Highlights relevant to current features:
+- `0028_multi_ticket_orders.sql` — multi-ticket stock/order RPCs and `tickets.order_id`.
+- `0029_event_archive_and_delete_guard.sql` — archive-to-history + delete guard trigger/RLS.
+- `0030_merch_variants_and_marketplace_orders.sql` — merch/food variants + `marketplace_orders`
+  (multi-item reserve/complete/redeem RPCs).
+- `0031_team_fee_and_roster_rules.sql` — flat ₦30,000 per team, roster 7–10, coach always counts.
 
 ## 3. Auth settings
 - Authentication → Providers → Email: enabled. Keep "Confirm email" on.
@@ -55,7 +64,7 @@ where table_schema = 'public' and column_name ilike '%join%code%';
 Also check Advisors → Security for warnings.
 
 The same checks run locally without any Supabase account: `npm run test:sql`
-(in-memory Postgres via PGlite, 46 checks).
+(in-memory Postgres via PGlite, running the migrations and RLS/RPC checks).
 
 ## 5. Connect the app
 Copy Project Settings → API → Project URL and the anon/publishable key into:
@@ -64,7 +73,13 @@ Copy Project Settings → API → Project URL and the anon/publishable key into:
 
 Vite inlines these at build time, so redeploy after changing them.
 
-Never expose the `service_role` key in the frontend. Paystack billing (subscriptions + event tickets/team registrations) runs in Vercel serverless functions (`api/paystack/*`) that hold the Paystack secret and the service role key — see [PAYSTACK_SETUP.md](./PAYSTACK_SETUP.md).
+Never expose the `service_role` key in the frontend. Paystack billing (subscriptions + event
+tickets/team registrations + marketplace orders) runs only in Vercel serverless functions
+(`api/paystack/*`) that hold the Paystack secret and the service role key. The Event-Launch AI
+assistant also runs only in a Vercel Function (`api/ai/extract-form.ts`) with server-only
+`DEEPSEEK_API_KEY` (primary) and `GEMINI_API_KEY`/`GOOGLE_API_KEY` (standby), optional
+`AI_PROVIDER`, `DEEPSEEK_MODEL`, `GEMINI_MODEL`. Never prefix any server secret with `VITE_`.
+See [PAYSTACK_SETUP.md](./PAYSTACK_SETUP.md) and `.env.example` for the full env var list.
 
 ## 6. Google OAuth ("Continue with Google")
 

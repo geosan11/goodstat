@@ -47,9 +47,9 @@ describe('CompetitionRulesFields slimmer controls and prize placeholders', () =>
     render(<Harness />)
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     expect(screen.getByLabelText('Male teams')).toHaveAttribute('placeholder', 'e.g. 10')
-    expect(screen.getByLabelText('Male min players')).toHaveAttribute('placeholder', 'e.g. 5')
+    expect(screen.getByLabelText('Male min players')).toHaveAttribute('placeholder', 'e.g. 7')
     expect(screen.getByLabelText('Male max players')).toHaveAttribute('placeholder', 'e.g. 10')
-    expect(screen.getByLabelText('Female min players')).toHaveAttribute('placeholder', 'e.g. 5')
+    expect(screen.getByLabelText('Female min players')).toHaveAttribute('placeholder', 'e.g. 7')
     expect(screen.getByLabelText('Female max players')).toHaveAttribute('placeholder', 'e.g. 10')
   })
 

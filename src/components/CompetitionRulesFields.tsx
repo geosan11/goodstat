@@ -1,5 +1,6 @@
 import {
-  CUSTOM_RULES_MAX, GENDER_DIVISIONS, PRIZE_PERCENT_OPTIONS, hasFemaleDivision, hasMaleDivision, resolvePrizePercent,
+  CUSTOM_RULES_MAX, GENDER_DIVISIONS, PRIZE_PERCENT_OPTIONS, TEAM_MAX_PLAYERS, TEAM_MIN_PLAYERS,
+  hasFemaleDivision, hasMaleDivision, resolvePrizePercent,
   type CompetitionRulesDraft, type CompetitionRulesErrors,
 } from '../lib/competitionRules'
 
@@ -15,7 +16,7 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 }
 
 function NumberField({
-  label, value, onChange, error, id, min = 0, placeholder, prefix,
+  label, value, onChange, error, id, min = 0, max, placeholder, prefix,
 }: {
   label: string
   value: string
@@ -23,6 +24,7 @@ function NumberField({
   error?: string
   id: string
   min?: number
+  max?: number
   placeholder?: string
   prefix?: string
 }) {
@@ -37,6 +39,7 @@ function NumberField({
             type="number"
             inputMode="numeric"
             min={min}
+            max={max}
             step={1}
             placeholder={prefix ? undefined : placeholder}
             className={'input min-h-[36px] text-sm font-normal tabular-nums' + (prefix ? ' pl-9' : '')}
@@ -97,9 +100,9 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
           <div className="grid grid-cols-3 gap-2">
             <NumberField id="male-team-count" label="Male teams" min={1} placeholder="e.g. 10"
               value={value.male_team_count} error={errors.male_team_count} onChange={(v) => set('male_team_count', v)} />
-            <NumberField id="male-min-players" label="Male min players" min={1} placeholder="e.g. 5"
+            <NumberField id="male-min-players" label="Male min players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MIN_PLAYERS}
               value={value.male_min_players} error={errors.male_min_players} onChange={(v) => set('male_min_players', v)} />
-            <NumberField id="male-max-players" label="Male max players" min={1} placeholder="e.g. 10"
+            <NumberField id="male-max-players" label="Male max players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MAX_PLAYERS}
               value={value.male_max_players} error={errors.male_max_players} onChange={(v) => set('male_max_players', v)} />
           </div>
         </div>
@@ -111,32 +114,20 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
           <div className="grid grid-cols-3 gap-2">
             <NumberField id="female-team-count" label="Female teams" min={1} placeholder="e.g. 6"
               value={value.female_team_count} error={errors.female_team_count} onChange={(v) => set('female_team_count', v)} />
-            <NumberField id="female-min-players" label="Female min players" min={1} placeholder="e.g. 5"
+            <NumberField id="female-min-players" label="Female min players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MIN_PLAYERS}
               value={value.female_min_players} error={errors.female_min_players} onChange={(v) => set('female_min_players', v)} />
-            <NumberField id="female-max-players" label="Female max players" min={1} placeholder="e.g. 10"
+            <NumberField id="female-max-players" label="Female max players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MAX_PLAYERS}
               value={value.female_max_players} error={errors.female_max_players} onChange={(v) => set('female_max_players', v)} />
           </div>
         </div>
       )}
 
-      <div className="flex min-h-11 items-center justify-between gap-3">
-        <span id="coach-cap-label" className="text-xs font-semibold text-fg">
+      <div className="flex min-h-11 items-center justify-between gap-3" data-testid="coach-cap-locked">
+        <span className="text-xs font-semibold text-fg">
           Coach counts toward roster cap
-          <span className="block font-normal text-muted">{value.coach_counts_toward_cap ? 'Coach is included in the cap' : 'Coach is not included (default)'}</span>
+          <span className="block font-normal text-muted">Coach is always included in the {TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} player cap.</span>
         </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={value.coach_counts_toward_cap}
-          aria-labelledby="coach-cap-label"
-          data-testid="coach-cap-toggle"
-          onClick={() => set('coach_counts_toward_cap', !value.coach_counts_toward_cap)}
-          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full px-1"
-        >
-          <span className={'relative inline-flex h-7 w-12 items-center rounded-full transition-colors ' + (value.coach_counts_toward_cap ? 'bg-brand-fill' : 'bg-surface')}>
-            <span aria-hidden className={'h-5 w-5 rounded-full bg-white shadow transition-transform duration-150 ease-out ' + (value.coach_counts_toward_cap ? 'translate-x-6' : 'translate-x-1')} />
-          </span>
-        </button>
+        <span className="shrink-0 rounded-full bg-brand-soft px-2.5 py-1 text-[10px] font-extrabold uppercase text-brand">Locked</span>
       </div>
 
       <div>

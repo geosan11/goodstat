@@ -1,12 +1,17 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getLocalUserId, getMeta, type LocalMarketplaceListing } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
+import { useSearchParams } from 'react-router-dom'
+import { startMarketplaceOrderCheckout, verifyPaystackPayment } from '../lib/paystack'
+import { getSupabase, isSupabaseConfigured } from '../lib/supabase'
 import { MarketplacePostModal, type MarketplaceSeller } from '../components/MarketplacePostModal'
 import { MarketplaceDetailSheet } from '../components/MarketplaceDetailSheet'
 import { CategoryPlaceholder } from '../components/MarketplacePlaceholder'
 import {
-  MARKETPLACE_CATEGORIES, filterListings, formatPriceNgn, listingQuantity,
+  MARKETPLACE_BROWSE_CATEGORIES, MARKETPLACE_CATEGORIES, MAX_MARKETPLACE_ORDER_QTY, buildPickupCode, filterListings, formatPriceNgn,
+  isSoldOut, listingQuantity, listingVariants, pickupLine, pickupLinesForOrder,
+  type LocalMarketplaceOrder, type LocalMarketplaceOrderItem, type MarketplaceCatalogCategory, type MarketplaceFulfillmentMode,
   type MarketplaceGroup, type MarketplaceSort,
 } from '../lib/marketplace'
 
@@ -39,7 +44,7 @@ const SORTS: { value: MarketplaceSort; label: string }[] = [
 
 /** Facebook Marketplace-style card: photo, price, 2-line title, location. Condition/category live in the detail sheet. */
 function ListingCard({ listing, onOpen }: { listing: LocalMarketplaceListing; onOpen: () => void }) {
-  const sold = listing.status === 'sold'
+  const sold = isSoldOut(listing)
   const photo = listing.photos?.[0]
   return (
     <button
@@ -72,8 +77,58 @@ function ListingCard({ listing, onOpen }: { listing: LocalMarketplaceListing; on
 }
 
 /** goodStat Marketplace: basketball gear & gym equipment, offline-first via Dexie. No sample listings. */
+interface SellerOrderRow {
+  id: string
+  reference: string
+  listing_id: string
+  variant_label: string | null
+  qty: number
+  unit_price_ngn: number
+  total_kobo: number
+  fulfillment_mode: 'instant_pickup' | 'preorder'
+  status: string
+  created_at: string
+  items?: LocalMarketplaceOrderItem[] | null
+  pickup_note?: string | null
+}
+
+interface CartLine {
+  key: string
+  listing_id: string
+  seller_user_id: string
+  title: string
+  price_ngn: number
+  variant_id: string | null
+  variant_label: string | null
+  qty: number
+  max_qty: number
+  fulfillment_mode: MarketplaceFulfillmentMode
+}
+
+function pickupLinesFromRpc(row: Record<string, unknown>): string[] {
+  const rawItems = Array.isArray(row.items) ? row.items : []
+  const lines = rawItems
+    .map((entry) => {
+      if (!entry || typeof entry !== 'object') return null
+      const item = entry as Record<string, unknown>
+      const title = typeof item.listing_title === 'string' ? item.listing_title : ''
+      if (!title) return null
+      const qty = Number(item.qty ?? 1)
+      const variant = typeof item.variant_label === 'string' ? item.variant_label : null
+      return pickupLine(Number.isFinite(qty) && qty > 0 ? qty : 1, title, variant)
+    })
+    .filter((line): line is string => Boolean(line))
+  if (lines.length > 0) return lines
+  if (typeof row.listing_title === 'string' && row.listing_title) {
+    const qty = Number(row.qty ?? 1)
+    return [pickupLine(Number.isFinite(qty) && qty > 0 ? qty : 1, row.listing_title, typeof row.variant_label === 'string' ? row.variant_label : null)]
+  }
+  return []
+}
+
 export function MarketplacePage() {
-  const { user } = useAuth()
+  const { user, session } = useAuth()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [uid, setUid] = useState<string | null>(null)
   const [localId, setLocalId] = useState<string | null>(null)
   useEffect(() => {
@@ -82,9 +137,18 @@ export function MarketplacePage() {
   }, [user?.id])
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
   const listings = useLiveQuery(() => db.marketplace_listings.orderBy('created_at').reverse().toArray(), [], [] as LocalMarketplaceListing[])
+  const localOrders = useLiveQuery(() => db.marketplace_orders.orderBy('created_at').reverse().toArray(), [], [] as LocalMarketplaceOrder[])
 
   const [search, setSearch] = useState('')
   const [group, setGroup] = useState<'all' | MarketplaceGroup>('all')
+  const [browse, setBrowse] = useState<'all' | MarketplaceCatalogCategory>('all')
+  const [paymentNotice, setPaymentNotice] = useState<string | null>(null)
+  const [sellerOrders, setSellerOrders] = useState<SellerOrderRow[]>([])
+  const [sellerRefresh, setSellerRefresh] = useState(0)
+  const [pickupCodeInput, setPickupCodeInput] = useState('')
+  const [pickupMsg, setPickupMsg] = useState<string | null>(null)
+  const [pickupErr, setPickupErr] = useState<string | null>(null)
+  const [pickupBusy, setPickupBusy] = useState(false)
   const [category, setCategory] = useState<string | null>(null)
   const [sort, setSort] = useState<MarketplaceSort>('newest')
   const [hideSold, setHideSold] = useState(false)
@@ -92,11 +156,16 @@ export function MarketplacePage() {
   const [postOpen, setPostOpen] = useState(false)
   const [editing, setEditing] = useState<LocalMarketplaceListing | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [cart, setCart] = useState<CartLine[]>([])
+  const [cartBuyerName, setCartBuyerName] = useState('')
+  const [cartPickupNote, setCartPickupNote] = useState('')
+  const [cartBusy, setCartBusy] = useState(false)
+  const [cartNotice, setCartNotice] = useState<string | null>(null)
 
   const live = useMemo(() => listings.filter((l) => !l.deleted_at), [listings])
   const visible = useMemo(
-    () => filterListings(live, { group, category, search, sort, hideSold }),
-    [live, group, category, search, sort, hideSold],
+    () => filterListings(live, { group, category, browse, search, sort, hideSold }),
+    [live, group, category, browse, search, sort, hideSold],
   )
   const selected = selectedId ? live.find((l) => l.id === selectedId) ?? null : null
   const chips = group === 'all'
@@ -116,7 +185,195 @@ export function MarketplacePage() {
 
   // Filters tucked in the drawer: category, sort, hide sold.
   const drawerCount = (category ? 1 : 0) + (sort !== 'newest' ? 1 : 0) + (hideSold ? 1 : 0)
-  const filtersActive = Boolean(search.trim() || category || group !== 'all' || hideSold)
+  const filtersActive = Boolean(search.trim() || category || group !== 'all' || browse !== 'all' || hideSold)
+
+  // Paystack return: verify server-side, then keep the paid order's Pickup QR pass locally.
+  useEffect(() => {
+    if (searchParams.get('payment') !== 'callback') return
+    const reference = searchParams.get('reference') || searchParams.get('trxref')
+    const next = new URLSearchParams(searchParams)
+    next.delete('payment')
+    next.delete('reference')
+    next.delete('trxref')
+    setSearchParams(next, { replace: true })
+    setPaymentNotice('Confirming your marketplace payment with Paystack…')
+    let alive = true
+    void (async () => {
+      if (!reference || !user) {
+        if (alive) setPaymentNotice('Missing payment reference. Sign in and try again.')
+        return
+      }
+      const res = await verifyPaystackPayment(session?.access_token ?? null, reference)
+      if (!alive) return
+      const order = res.marketplaceOrder
+      if (res.ok && res.paid !== false && order) {
+        const items: LocalMarketplaceOrderItem[] = order.items.map((item) => ({
+          listing_id: item.listing_id,
+          listing_title: item.listing_title,
+          variant_id: item.variant_id,
+          variant_label: item.variant_label,
+          qty: item.qty,
+          unit_price_ngn: item.unit_price_ngn,
+          fulfillment_mode: item.fulfillment_mode,
+        }))
+        const row: LocalMarketplaceOrder = {
+          id: order.order_id,
+          reference: order.reference || reference,
+          listing_id: order.listing_id,
+          listing_title: order.listing_title,
+          variant_id: order.variant_id,
+          variant_label: order.variant_label,
+          qty: order.qty,
+          unit_price_ngn: order.unit_price_ngn,
+          total_kobo: order.total_kobo,
+          fulfillment_mode: order.fulfillment_mode,
+          status: order.status === 'picked_up' ? 'picked_up' : 'paid',
+          pickup_code: buildPickupCode(order.order_id, order.reference || reference),
+          created_at: new Date().toISOString(),
+          items,
+          event_id: order.event_id,
+          pickup_note: order.pickup_note,
+        }
+        try { await db.marketplace_orders.put(row) } catch { /* local persistence best-effort */ }
+        if (alive) setPaymentNotice('Payment confirmed — your Pickup QR pass is ready below.')
+      } else if (res.ok && res.paid === false) {
+        setPaymentNotice('Paystack has not confirmed this payment yet. If you paid, it will update shortly.')
+      } else if (res.ok && res.reason === 'amount_mismatch') {
+        setPaymentNotice('Paystack flagged this payment for review. Contact the seller with reference ' + reference + '.')
+      } else if (res.ok && res.reason === 'already_paid') {
+        setPaymentNotice('This order is already marked paid.')
+      } else {
+        setPaymentNotice(res.error ?? 'Could not verify this payment yet.')
+      }
+    })()
+    return () => { alive = false }
+  }, [searchParams, setSearchParams, user, session])
+
+  // Seller paid/picked-up orders for the pickup scanner panel.
+  useEffect(() => {
+    let alive = true
+    async function load() {
+      if (!uid || !isSupabaseConfigured) { if (alive) setSellerOrders([]); return }
+      try {
+        const sb = getSupabase()
+        if (!sb) return
+        const { data, error } = await sb
+          .from('marketplace_orders')
+          .select('*')
+          .eq('seller_user_id', uid)
+          .in('status', ['paid', 'picked_up'])
+          .order('created_at', { ascending: false })
+          .limit(20)
+        if (!error && alive) setSellerOrders((data ?? []) as SellerOrderRow[])
+      } catch { /* offline: scanner still works once online */ }
+    }
+    void load()
+    return () => { alive = false }
+  }, [uid, sellerRefresh])
+
+  async function handleRedeemPickup(e: FormEvent) {
+    e.preventDefault()
+    setPickupMsg(null)
+    setPickupErr(null)
+    const code = pickupCodeInput.trim()
+    if (!code) return
+    setPickupBusy(true)
+    try {
+      const sb = getSupabase()
+      if (!sb) { setPickupErr('Sign in to redeem pickups.'); return }
+      const { data, error } = await sb.rpc('redeem_marketplace_order', { p_payload: code })
+      if (error) { setPickupErr(error.message); return }
+      const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null
+      if (row?.ok === true) {
+        const lines = pickupLinesFromRpc(row)
+        setPickupMsg('Picked up: ' + (lines.length ? lines.join(', ') : 'Order items') + ' · ' + String(row.reference ?? ''))
+        setPickupCodeInput('')
+        setSellerRefresh((n) => n + 1)
+      } else {
+        const reason = String(row?.reason ?? 'invalid_pickup_code').replace(/_/g, ' ')
+        const lines = row ? pickupLinesFromRpc(row) : []
+        const details = lines.length ? ' (' + lines.join(', ') + ')' : ''
+        setPickupErr('Pickup failed: ' + reason + details)
+      }
+    } catch (ex) {
+      setPickupErr(ex instanceof Error ? ex.message : 'Could not redeem pickup.')
+    } finally {
+      setPickupBusy(false)
+    }
+  }
+
+  function addToCart(input: {
+    listing: LocalMarketplaceListing
+    variantId: string | null
+    variantLabel: string | null
+    qty: number
+  }): string | null {
+    const { listing, variantId, variantLabel, qty } = input
+    if (cart.length > 0 && cart[0].seller_user_id !== listing.seller_user_id) {
+      return 'Your cart has items from another seller. Check out or clear your cart first.'
+    }
+    const variants = listingVariants(listing)
+    const variant = variantId ? variants.find((v) => v.id === variantId) ?? null : null
+    const available = variants.length > 0
+      ? (variant?.stock ?? 0)
+      : listingQuantity(listing)
+    const maxQty = Math.max(0, Math.min(available, MAX_MARKETPLACE_ORDER_QTY))
+    const key = listing.id + '|' + (variantId ?? '')
+    const existing = cart.find((line) => line.key === key)
+    const nextQty = (existing?.qty ?? 0) + qty
+    if (maxQty <= 0 || nextQty > maxQty) {
+      return maxQty <= 0
+        ? 'That selection is sold out.'
+        : 'Only ' + maxQty + ' available' + (existing ? ' (you already have ' + existing.qty + ' in your cart).' : '.')
+    }
+    setCartNotice(null)
+    setCart((prev) => {
+      if (existing) {
+        return prev.map((line) => line.key === key ? { ...line, qty: nextQty, max_qty: maxQty } : line)
+      }
+      return [...prev, {
+        key,
+        listing_id: listing.id,
+        seller_user_id: listing.seller_user_id,
+        title: listing.title,
+        price_ngn: listing.price_ngn,
+        variant_id: variantId,
+        variant_label: variantLabel ?? variant?.label ?? null,
+        qty,
+        max_qty: maxQty,
+        fulfillment_mode: listing.fulfillment_mode === 'preorder' ? 'preorder' : 'instant_pickup',
+      }]
+    })
+    return null
+  }
+
+  function changeCartQty(key: string, next: number) {
+    setCart((prev) => prev.map((line) => line.key === key
+      ? { ...line, qty: Math.min(Math.max(1, Math.min(line.max_qty, next)), Math.max(1, line.max_qty)) }
+      : line))
+  }
+
+  async function handleCartCheckout() {
+    if (cart.length === 0 || cartBusy) return
+    setCartBusy(true)
+    setCartNotice(null)
+    try {
+      const res = await startMarketplaceOrderCheckout(session?.access_token ?? null, {
+        items: cart.map((line) => ({ itemId: line.listing_id, variantId: line.variant_id, qty: line.qty })),
+        buyerName: cartBuyerName.trim() || undefined,
+        pickupNote: cartPickupNote.trim() || undefined,
+      })
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
+      }
+      setCartNotice(res.error ?? 'Could not start Paystack checkout.')
+    } catch (ex) {
+      setCartNotice(ex instanceof Error ? ex.message : 'Could not start checkout.')
+    } finally {
+      setCartBusy(false)
+    }
+  }
 
   function resetDrawer() { setCategory(null); setSort('newest'); setHideSold(false) }
   function openPost() { setEditing(null); setPostOpen(true) }
@@ -179,6 +436,112 @@ export function MarketplacePage() {
         {segBtn('basketball', 'Basketball')}
         {segBtn('gym', 'Gym')}
       </div>
+
+      <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Browse categories" data-testid="marketplace-browse-pills">
+        {MARKETPLACE_BROWSE_CATEGORIES.map((c) => (
+          <button
+            key={c.value}
+            type="button"
+            role="tab"
+            aria-selected={browse === c.value}
+            data-testid={'marketplace-browse-' + c.value}
+            onClick={() => setBrowse(c.value)}
+            className={chipCls(browse === c.value)}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+
+      {paymentNotice && (
+        <div role="status" data-testid="marketplace-payment-notice" className="rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
+          {paymentNotice}
+        </div>
+      )}
+
+      {cart.length > 0 && (
+        <div className="card space-y-3" data-testid="marketplace-cart">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="type-section text-fg">Your Cart</h2>
+            <button type="button" data-testid="cart-clear-btn" disabled={cartBusy} onClick={() => { setCart([]); setCartNotice(null) }}
+              className="link-quiet text-xs text-brand">Clear cart</button>
+          </div>
+          <div className="space-y-2">
+            {cart.map((line) => (
+              <div key={line.key} data-testid="cart-item" className="flex items-start justify-between gap-2 rounded-xl border border-line bg-surface-2/60 p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-xs font-extrabold text-fg">{line.title}</p>
+                  {line.variant_label && <p className="text-[11px] font-bold text-muted">{line.variant_label}</p>}
+                  <p className="text-[10px] text-muted tabular-nums">{formatPriceNgn(line.price_ngn)} each</p>
+                </div>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
+                  <p className="text-xs font-black tabular-nums text-fg">{formatPriceNgn(line.price_ngn * line.qty)}</p>
+                  <div className="flex items-center gap-1">
+                    <button type="button" aria-label={'Decrease ' + line.title} disabled={cartBusy || line.qty <= 1}
+                      onClick={() => changeCartQty(line.key, line.qty - 1)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-sm font-black disabled:opacity-40">−</button>
+                    <span className="w-6 text-center text-xs font-black tabular-nums text-fg" data-testid="cart-item-qty">{line.qty}</span>
+                    <button type="button" aria-label={'Increase ' + line.title} disabled={cartBusy || line.qty >= line.max_qty}
+                      onClick={() => changeCartQty(line.key, line.qty + 1)}
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface text-sm font-black disabled:opacity-40">+</button>
+                    <button type="button" aria-label={'Remove ' + line.title} disabled={cartBusy}
+                      onClick={() => setCart((prev) => prev.filter((l) => l.key !== line.key))}
+                      className="link-quiet ml-1 text-[11px] font-bold text-danger">Remove</button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-2.5">
+            <span className="text-xs font-bold text-muted">Total</span>
+            <span className="text-base font-black tabular-nums text-fg" data-testid="cart-total">
+              {formatPriceNgn(cart.reduce((sum, line) => sum + line.price_ngn * line.qty, 0))}
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="block text-[11px] font-bold text-muted">
+              Name for pickup (optional)
+              <input data-testid="cart-buyer-name" className="input mt-1 min-h-10 text-sm font-normal" value={cartBuyerName}
+                maxLength={80} placeholder="Your name" onChange={(e) => setCartBuyerName(e.target.value)} />
+            </label>
+            <label className="block text-[11px] font-bold text-muted">
+              Pickup note (optional)
+              <input data-testid="cart-pickup-note" className="input mt-1 min-h-10 text-sm font-normal" value={cartPickupNote}
+                maxLength={300} placeholder="e.g. collect at Gate 2 after game" onChange={(e) => setCartPickupNote(e.target.value)} />
+            </label>
+          </div>
+          <button type="button" data-testid="cart-checkout-btn" disabled={cartBusy} onClick={() => void handleCartCheckout()}
+            className="btn-brand min-h-11 w-full text-sm font-black">
+            {cartBusy ? 'Opening Paystack…' : 'Pay with Paystack · ' + formatPriceNgn(cart.reduce((sum, line) => sum + line.price_ngn * line.qty, 0))}
+          </button>
+          {cartNotice && <p role="alert" data-testid="cart-notice" className="text-xs font-semibold text-danger">{cartNotice}</p>}
+        </div>
+      )}
+
+      {localOrders.length > 0 && (
+        <div className="card space-y-2.5" data-testid="marketplace-pickup-passes">
+          <h2 className="type-section text-fg">Your Pickup Passes</h2>
+          {localOrders.map((o) => (
+            <div key={o.id} data-testid="pickup-pass-card" className="space-y-1.5 rounded-xl border border-line bg-surface-2/60 p-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 space-y-0.5" data-testid="pickup-pass-line">
+                  {pickupLinesForOrder(o).map((line, i) => (
+                    <p key={i} className="text-xs font-extrabold text-fg">{line}</p>
+                  ))}
+                  {o.pickup_note && <p className="text-[10px] font-semibold text-muted">Note: {o.pickup_note}</p>}
+                </div>
+                <span className="shrink-0 rounded-full bg-ok/15 px-2 py-0.5 text-[10px] font-bold uppercase text-ok">
+                  {o.status === 'picked_up' ? 'Picked up' : o.fulfillment_mode === 'preorder' ? 'Pre-order paid' : 'Paid'}
+                </span>
+              </div>
+              <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Pickup QR code — show at pickup</p>
+              <p className="break-all rounded-lg border border-line bg-surface px-2 py-1.5 font-mono text-[11px] font-bold text-fg" data-testid="pickup-pass-code">
+                {o.pickup_code}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
 
       {filtersOpen && (
         <div id="marketplace-filters" className="card space-y-3 !rounded-2xl !p-3.5" data-testid="marketplace-filters-panel">
@@ -247,7 +610,7 @@ export function MarketplacePage() {
           <p className="mt-1 text-xs text-muted">Try another search, group or category.</p>
           {filtersActive && (
             <button type="button" className="btn-ghost mt-3 min-h-10 px-4 text-xs"
-              onClick={() => { setSearch(''); setCategory(null); setGroup('all'); setHideSold(false); setSort('newest') }}>
+              onClick={() => { setSearch(''); setCategory(null); setGroup('all'); setBrowse('all'); setHideSold(false); setSort('newest') }}>
               Clear filters
             </button>
           )}
@@ -258,12 +621,70 @@ export function MarketplacePage() {
         </div>
       )}
 
+      {uid && (
+        <div className="card space-y-3" data-testid="marketplace-pickup-scanner">
+          <div>
+            <h2 className="type-section text-fg">Pickup Scanner &amp; Orders</h2>
+            <p className="text-[11px] text-muted">
+              Scan or paste a buyer's Pickup QR code. The exact variant and size are shown before hand-off.
+            </p>
+          </div>
+          <form onSubmit={(e) => void handleRedeemPickup(e)} className="flex gap-2">
+            <input
+              data-testid="pickup-scan-input"
+              className="input min-h-11 flex-1 font-mono text-xs"
+              placeholder="GSM|orderId|reference"
+              value={pickupCodeInput}
+              onChange={(e) => setPickupCodeInput(e.target.value)}
+              required
+            />
+            <button type="submit" data-testid="pickup-scan-submit" disabled={pickupBusy} className="btn-strong min-h-11 px-4 text-xs">
+              {pickupBusy ? 'Checking…' : 'Verify Pickup'}
+            </button>
+          </form>
+          {pickupMsg && (
+            <p role="status" data-testid="pickup-scan-result" className="rounded-xl bg-ok/10 px-3 py-2 text-xs font-bold text-ok">{pickupMsg}</p>
+          )}
+          {pickupErr && (
+            <p role="alert" data-testid="pickup-scan-error" className="rounded-xl bg-danger/10 px-3 py-2 text-xs font-bold text-danger">{pickupErr}</p>
+          )}
+          {sellerOrders.length > 0 && (
+            <div className="space-y-1.5" data-testid="seller-orders-list">
+              <p className="text-[11px] font-bold text-muted">Recent paid orders</p>
+              {sellerOrders.map((o) => {
+                const title = live.find((l) => l.id === o.listing_id)?.title ?? 'Item'
+                const orderLines = pickupLinesForOrder({ ...o, listing_title: title })
+                return (
+                  <div key={o.id} data-testid="seller-order-row" className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface-2/50 px-3 py-2">
+                    <div className="min-w-0">
+                      <div data-testid="seller-order-line">
+                        {orderLines.map((line, i) => (
+                          <p key={i} className="truncate text-xs font-bold text-fg">{line}</p>
+                        ))}
+                      </div>
+                      <p className="text-[10px] text-muted tabular-nums">
+                        {formatPriceNgn(Math.round(o.total_kobo / 100))} · {o.fulfillment_mode === 'preorder' ? 'Pre-order' : 'Pickup'}
+                      </p>
+                      {o.pickup_note && <p className="truncate text-[10px] text-muted">Note: {o.pickup_note}</p>}
+                    </div>
+                    <span className={'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' + (o.status === 'picked_up' ? 'bg-ok/15 text-ok' : 'bg-brand-soft text-brand')}>
+                      {o.status === 'picked_up' ? 'Picked up' : 'Paid'}
+                    </span>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
       <MarketplaceDetailSheet
         listing={selected}
         viewerId={uid}
         isOwner={selected ? isOwner(selected) : false}
         onClose={() => setSelectedId(null)}
         onEdit={(l) => { setSelectedId(null); setEditing(l); setPostOpen(true) }}
+        onAddToCart={addToCart}
       />
       <MarketplacePostModal
         open={postOpen}

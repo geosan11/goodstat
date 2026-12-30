@@ -17,14 +17,14 @@ const rules: CompetitionRules = {
   custom_rules: 'Bring two jerseys.',
 }
 
-// 3 paid × ₦3,000 = ₦9,000 collected; 50% prize pool = ₦4,500. 4 registered in total.
+// 3 paid × ₦30,000 = ₦90,000 collected; 50% prize pool = ₦45,000. 4 registered in total.
 async function seed(host: string) {
   const ev = await createEventLocal({
     host_user_id: host,
     title: 'Private Figures Cup',
     court_name: 'Rowe Park',
     event_date: new Date().toISOString(),
-    registration_fee_ngn: 3000,
+    registration_fee_ngn: 30000,
     max_players: 16,
     competition_rules: rules,
   })
@@ -45,7 +45,7 @@ function open(path: string) {
 
 function expectHidden() {
   const text = document.body.textContent ?? ''
-  for (const secret of ['₦9,000', '₦4,500', '4/16 spots', '3/4 paid', 'Teams Paid', 'paid teams', 'Paid (3)', 'All (4)', 'Pending (1)']) {
+  for (const secret of ['₦90,000', '₦45,000', '4/16 spots', '3/4 paid', 'Teams Paid', 'paid teams', 'Paid (3)', 'All (4)', 'Pending (1)']) {
     expect(text).not.toContain(secret)
   }
   expect(screen.queryByTestId('live-prize-pool')).not.toBeInTheDocument()
@@ -69,11 +69,11 @@ describe('event payment figures are visible only to the host', () => {
     await screen.findByTestId('competition-rules-block')
 
     expectHidden()
-    expect(screen.getByText('₦3,000')).toBeInTheDocument()
+    expect(screen.getByText('₦30,000')).toBeInTheDocument()
     expect(screen.getByTestId('private-prize-terms')).toHaveTextContent('Prize pool: 50% of entry fees · Winner 70% / Runner-up 30%')
     expect(screen.getByTestId('rules-custom')).toHaveTextContent('Bring two jerseys.')
     const form = screen.getByTestId('player-register-form')
-    expect(within(form).getByRole('button', { name: 'Register & Get Pass (₦3,000)' })).toBeEnabled()
+    expect(within(form).getByRole('button', { name: 'Register & Get Pass (₦30,000)' })).toBeEnabled()
 
     for (const tab of ['bracket', 'roster', 'organizers', 'checklist']) {
       await user.click(screen.getByTestId('event-tab-' + tab))
@@ -85,9 +85,9 @@ describe('event payment figures are visible only to the host', () => {
     const user = userEvent.setup()
     const ev = await seed(TEST_USER_ID)
     open('/events/' + ev.id)
-    expect(await screen.findByTestId('prize-pool-collected')).toHaveTextContent('₦9,000')
-    expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦4,500')
-    expect(screen.getByText('₦9,000 collected')).toBeInTheDocument()
+    expect(await screen.findByTestId('prize-pool-collected')).toHaveTextContent('₦90,000')
+    expect(screen.getByTestId('prize-pool-total')).toHaveTextContent('₦45,000')
+    expect(screen.getByText('₦90,000 collected')).toBeInTheDocument()
     expect(screen.getByText(/3\/4 paid/)).toBeInTheDocument()
     expect(screen.getByText('4/16 spots')).toBeInTheDocument()
     expect(screen.getByTestId('paid-teams-count')).toHaveTextContent('3/16 Teams Paid')
@@ -114,8 +114,8 @@ describe('event payment figures are visible only to the host', () => {
     const other = await seed('someone-else')
     open('/events')
     const card = await screen.findByTestId('event-card-' + other.id)
-    await waitFor(() => expect(card).toHaveTextContent('₦3,000'))
-    expect(card).not.toHaveTextContent('₦9,000')
+    await waitFor(() => expect(card).toHaveTextContent('₦30,000'))
+    expect(card).not.toHaveTextContent('₦90,000')
     expect(card).not.toHaveTextContent('3 paid')
     expect(card).not.toHaveTextContent('4/16 spots')
     expect(card).not.toHaveTextContent('pool')
@@ -127,7 +127,7 @@ describe('event payment figures are visible only to the host', () => {
     const mine = await seed(TEST_USER_ID)
     open('/events')
     const hostCard = await screen.findByTestId('event-card-' + mine.id)
-    await waitFor(() => expect(hostCard).toHaveTextContent('₦9,000'))
+    await waitFor(() => expect(hostCard).toHaveTextContent('₦90,000'))
     expect(hostCard).toHaveTextContent('3 paid')
     expect(hostCard).toHaveTextContent('4/16 spots')
   })

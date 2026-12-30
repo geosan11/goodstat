@@ -22,9 +22,52 @@ Event products initialized through the same endpoint:
 
 | `product` | Price source | Metadata sent to Paystack |
 | --- | --- | --- |
-| `event_ticket` (`SPECTATOR_REG` ₦1,000 / `SPECTATOR_VIP` ₦2,500 / `SNACK_PACK` ₦2,000, optional +₦2,000 snack add-on) | `EVENT_TICKET_PRICES_KOBO` in `api/_lib/paystack.ts` | `product`, `event_id`, `ticket_type`, `attendee_name`, `attendee_email`, `amount_ngn`, `has_snack_pack`, `user_id` |
+| `event_ticket` single (`SPECTATOR_REG` ₦1,000 / `SPECTATOR_VIP` ₦2,500 / `SNACK_PACK` ₦2,000, optional +₦2,000 snack add-on) | `EVENT_TICKET_PRICES_KOBO` in `api/_lib/paystack.ts` | `product`, `event_id`, `ticket_type`, `attendee_name`, `attendee_email`, `amount_ngn`, `has_snack_pack`, `user_id` |
+| `event_ticket` multi (`items:[{tier,qty}]`, up to 10 per tier / 3 tiers) | `EVENT_TICKET_PRICES_KOBO` + atomic stock RPC `reserve_event_ticket_order` | `product`, `event_id`, `items`, `order_id`, `amount_ngn`, `user_id` |
 | `event_ticket` (`TEAM` = event registration pass) | `event_registrations.amount_ngn` (ownership verified) | above + `registration_id` |
-| `event_team_registration` | `event_team_registrations.amount_ngn` + division-room eligibility RPC | `product`, `registration_id`, `event_id`, `user_id` |
+| `event_team_registration` | `event_team_registrations.amount_ngn` (flat ₦30,000 per team) + division-room eligibility RPC | `product`, `registration_id`, `event_id`, `user_id` |
+| `marketplace_order` (multi-item cart) | DB `marketplace_listings.price_ngn` per line (never client prices) | `product`, `order_id`, `items` (listing/variant/qty/price), `buyer_name`, `pickup_note`, optional `event_id`, `user_id` |
+
+### Multi-ticket initialize payload
+
+```json
+{
+  "product": "event_ticket",
+  "eventId": "<event uuid>",
+  "items": [
+    { "tier": "SPECTATOR_REG", "qty": 2 },
+    { "tier": "SPECTATOR_VIP", "qty": 1 }
+  ]
+}
+```
+
+The server reserves stock atomically (30-minute pending TTL, max 10 per tier per order) and, after
+webhook/verify settlement, issues one HMAC QR pass per unit grouped by `order_id`. Stock counts
+issued tickets plus live pending reservations per tier against the event caps
+(`ticket_cap_reg` / `ticket_cap_vip` / `ticket_cap_snack`).
+
+### Marketplace order initialize payload
+
+```json
+{
+  "product": "marketplace_order",
+  "eventId": "<optional event uuid>",
+  "buyerName": "Ada",
+  "pickupNote": "Gate 2 after 6pm",
+  "items": [
+    { "itemId": "<listing uuid>", "variantId": "size-m", "qty": 2 },
+    { "itemId": "<listing uuid>", "qty": 1 }
+  ]
+}
+```
+
+Rules enforced server-side in `api/_lib/paystack.ts` and `reserve_marketplace_order_items`:
+all lines must belong to the same seller (`MULTI_SELLER_CART` if mixed), max 10 lines, max 20 per
+line, max 50 total units; duplicate listing+variant lines are merged; prices and variant stock come
+from the database; stock is decremented atomically under row locks. Settlement creates a paid
+`marketplace_orders` row storing the exact `items`, `pickup_note` and optional `event_id`. The buyer
+receives a fulfillment QR (`GSM|<orderId>|<reference>`) showing every line/variant/size; the seller
+scans it in Marketplace to mark the order picked up (`redeem_marketplace_order`).
 
 ### Recurring plan codes (`billing_settings`)
 
@@ -67,13 +110,24 @@ Server-only (never prefix with `VITE_`, never expose to the browser):
 | `PAYSTACK_PLAN_CODE` | Legacy fallback for the Hooper monthly plan only |
 | `APP_URL` | Canonical app origin, e.g. `https://goodstat.vercel.app` — allowlisted for Paystack `callback_url` |
 | `VERCEL_URL` | Injected automatically by Vercel; also allowlisted for `callback_url` |
+| `AI_PROVIDER` | Optional, `deepseek` (default) or `gemini` — selects the Event-Launch AI provider |
+| `DEEPSEEK_API_KEY` | Server-only DeepSeek API key (primary provider for `/api/ai/extract-form`) |
+| `DEEPSEEK_MODEL` | Optional model override, default `deepseek-chat` |
+| `GEMINI_API_KEY` | Server-only Google Gemini key (standby provider; `GOOGLE_API_KEY` accepted as fallback) |
+| `GEMINI_MODEL` | Optional model override, default `gemini-2.0-flash` |
 
 `callback_url` origins are restricted to `APP_URL` and `VERCEL_URL` (plus localhost when
 `NODE_ENV !== 'production'`). Any other host is replaced by the allowlisted origin.
 
+AI keys are read only in Vercel Functions (`api/ai/extract-form.ts` → `api/_lib/ai.ts`). They must
+never be prefixed with `VITE_` and are never sent to the browser. When no AI key is configured the
+chatbot still appears inside `+ Launch Event` but falls back to manual form entry with a friendly
+"unavailable" reply. If DeepSeek is missing but Gemini is present, Gemini is used automatically;
+setting `AI_PROVIDER=gemini` prefers Gemini when its key is present (falling back to DeepSeek).
+
 ## 3. Supabase migrations & keys
 
-Apply all migrations through `0026_event_division_roster_limits.sql`, specifically:
+Apply **all** migrations in order through `0031_team_fee_and_roster_rules.sql`, specifically:
 
 - `0002_phase2_billing_and_team_remove.sql` — billing columns + service-role protection trigger
 - `0016_freemium_tiers.sql` — Freemium entitlement columns + `paystack_webhook_events` idempotency table
@@ -83,6 +137,14 @@ Apply all migrations through `0026_event_division_roster_limits.sql`, specifical
 - `0026_event_division_roster_limits.sql` — division roster caps
 - `0027_paystack_settlement_hardening.sql` — `paystack_checkouts`, `paystack_payment_anomalies`,
   `paystack_credit_grants`, `increment_organizer_event_credits` RPC
+- `0028_multi_ticket_orders.sql` — `event_ticket_orders`, `tickets.order_id`, ticket caps and
+  `reserve_event_ticket_order` / `complete_event_ticket_order` RPCs
+- `0029_event_archive_and_delete_guard.sql` — `events.archived_at`, delete guard trigger + policies,
+  `archive_event` / `event_has_paid_or_logged` RPCs
+- `0030_merch_variants_and_marketplace_orders.sql` — marketplace variants/fulfillment metadata,
+  `marketplace_orders`, multi-item reserve/complete/redeem RPCs
+- `0031_team_fee_and_roster_rules.sql` — locked 7–10 player roster, coach always counts toward
+  the cap, flat ₦30,000 team entry defaults
 
 Verify in the SQL editor:
 
@@ -135,6 +197,7 @@ select * from public.billing_settings;
 - **Atomic credits**: organizer event-pass credits are granted through
   `increment_organizer_event_credits(p_user_id, p_delta, p_event_key)` (idempotent per webhook
   event key, service_role only).
+- **Multi-ticket & marketplace orders**: `/api/paystack/initialize` also accepts `product:'event_ticket'` with `items:[{tier,qty}]` (atomic stock RPC `reserve_event_ticket_order` / `complete_event_ticket_order`, one HMAC pass per unit grouped by `order_id`) and `product:'marketplace_order'` with `items:[{itemId, variantId?, qty}]` (legacy single `{ itemId, variantId?, qty }` still accepted and normalized; atomic variant stock RPC `reserve_marketplace_order_items` / `complete_marketplace_order`, pickup QR `GSM|<orderId>|<reference>` redeemed via `redeem_marketplace_order`).
 - **Reconcile**: `npm run reconcile` (dry run) / `npm run reconcile -- --apply` (with
   `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `PAYSTACK_SECRET_KEY` exported) verifies pending
   checkouts with Paystack and settles them. See [RUNBOOK-pending-payments.md](./RUNBOOK-pending-payments.md).
@@ -151,11 +214,18 @@ select * from public.billing_settings;
    The callback page calls `/api/paystack/verify`, so this works even if the webhook is delayed.
 4. **Event ticket**: open an event → Spectator/VIP/Snack → pay → webhook issues a `tickets` row
    (`issuance_source = 'paystack_verified'`) and the QR pass appears after sync.
-5. **Event registration pass**: register for a paid event → "Pay ₦X with Paystack" → webhook issues
+5. **Multi-ticket**: under an event's banner choose Spectator Tickets & Fuel Pack → set tier
+   quantities → pay → each unit gets its own QR pass grouped by `order_id`; remaining counts update.
+6. **Event registration pass**: register for a paid event → "Pay ₦X with Paystack" → webhook issues
    the TEAM ticket and marks `event_registrations.payment_status = 'paid'`.
-6. **Team registration**: create a team in a division → "Pay ₦X with Paystack" → webhook calls
+7. **Team registration**: create a team in a division → "Pay ₦30,000 with Paystack" → webhook calls
    `confirm_event_team_payment` and marks `event_team_registrations.payment_status = 'paid'`.
-7. Check `paystack_webhook_events` rows exist for each reference and Vercel function logs for errors.
+   Roster is 7–10 players and the coach counts toward the cap.
+8. **Marketplace**: add one or more items/variants to the cart (same seller) → buy → webhook
+   completes the `marketplace_orders` row → buyer sees pickup QR for every line; seller scans it.
+9. **Event-Launch AI**: inside `+ Launch Event` paste notes → "Extract with AI" → review Draft
+   Preview → Apply to Form → Launch Event. With no AI keys set the form still works manually.
+10. Check `paystack_webhook_events` rows exist for each reference and Vercel function logs for errors.
 
 ### Live mode
 

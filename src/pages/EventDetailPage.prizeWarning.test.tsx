@@ -24,7 +24,7 @@ async function seedEvent(host = TEST_USER_ID, competition_rules: CompetitionRule
     title: 'Prize Cup',
     court_name: 'Rowe Park',
     event_date: new Date().toISOString(),
-    registration_fee_ngn: 3000,
+    registration_fee_ngn: 30000,
     max_players: 160,
     competition_rules,
   })
@@ -62,12 +62,12 @@ beforeEach(async () => {
 describe('event detail live prize pool', () => {
   it('computes the prize pool from collected (paid) entry fees at the selected percentage', async () => {
     const ev = await seedEvent()
-    await seedTeams(ev.id, 4, 3) // 3 paid × ₦3,000 = ₦9,000 collected; 50% = ₦4,500
+    await seedTeams(ev.id, 4, 3) // 3 paid × ₦30,000 = ₦90,000 collected; 50% = ₦45,000
     await openEvent(ev.id)
     const total = await screen.findByTestId('prize-pool-total')
     expect(total).toHaveTextContent('50% of collected entry fees')
-    expect(total).toHaveTextContent('₦4,500')
-    expect(screen.getByTestId('prize-pool-collected')).toHaveTextContent('₦9,000')
+    expect(total).toHaveTextContent('₦45,000')
+    expect(screen.getByTestId('prize-pool-collected')).toHaveTextContent('₦90,000')
   })
 })
 
@@ -79,7 +79,7 @@ describe('organizer minimum-team warning and controls', () => {
     const panel = await screen.findByTestId('organizer-threshold-panel')
     expect(within(panel).getByTestId('registered-team-count')).toHaveTextContent('5 (minimum 8)')
     expect(within(panel).getByTestId('entry-fee-target')).toHaveTextContent('₦480,000')
-    expect(within(panel).getByTestId('entry-fee-target')).toHaveTextContent('₦3,000 × 16 teams × 10 players')
+    expect(within(panel).getByTestId('entry-fee-target')).toHaveTextContent('₦30,000 × 16 teams · flat per team')
     expect(screen.getByTestId('min-team-warning')).toHaveTextContent('Below 8-team minimum — review rules or cancel manually.')
     expect(screen.getByTestId('edit-rules-button')).toBeInTheDocument()
     expect(screen.getByTestId('cancel-event-button')).toBeInTheDocument()

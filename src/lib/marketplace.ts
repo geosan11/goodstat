@@ -9,6 +9,55 @@ export type MarketplaceCondition = 'new' | 'like_new' | 'good' | 'fair'
 export type MarketplaceStatus = 'active' | 'sold'
 export type MarketplaceSyncStatus = 'pending' | 'synced'
 
+/** Merch / food storefront browse category (optional on legacy listings). */
+export type MarketplaceCatalogCategory = 'food' | 'merch'
+export type MarketplaceFulfillmentMode = 'instant_pickup' | 'preorder'
+export interface MarketplaceVariant {
+  id: string
+  label: string
+  size?: string | null
+  colorway?: string | null
+  stock: number
+}
+export const MAX_MARKETPLACE_ORDER_QTY = 20
+export const MARKETPLACE_BROWSE_CATEGORIES: { value: 'all' | MarketplaceCatalogCategory; label: string }[] = [
+  { value: 'all', label: 'All' },
+  { value: 'food', label: 'Food & Drinks' },
+  { value: 'merch', label: 'Merch' },
+]
+export const MARKETPLACE_VARIANT_SIZES = ['S', 'M', 'L', 'XL', 'XXL'] as const
+export const DEFAULT_VARIANT_STOCK = 5
+
+export interface LocalMarketplaceOrderItem {
+  listing_id: string
+  listing_title: string
+  variant_id: string | null
+  variant_label: string | null
+  qty: number
+  unit_price_ngn: number
+  fulfillment_mode?: MarketplaceFulfillmentMode
+}
+
+export interface LocalMarketplaceOrder {
+  id: string
+  reference: string
+  listing_id: string
+  listing_title: string
+  variant_id: string | null
+  variant_label: string | null
+  qty: number
+  unit_price_ngn: number
+  total_kobo: number
+  fulfillment_mode: MarketplaceFulfillmentMode
+  status: 'pending' | 'paid' | 'picked_up' | 'cancelled' | 'refunded'
+  pickup_code: string
+  created_at: string
+  /** Multi-item order lines (food/drinks + merch variants). Legacy orders fall back to the top-level fields. */
+  items?: LocalMarketplaceOrderItem[]
+  event_id?: string | null
+  pickup_note?: string | null
+}
+
 export interface MarketplaceListing {
   id: string
   seller_user_id: string
@@ -27,6 +76,12 @@ export interface MarketplaceListing {
   status: MarketplaceStatus
   /** Stock available: 1 for a single item, or bulk (e.g. 20, 100, 200). Legacy rows without it count as 1. */
   quantity?: number
+  /** Optional merch/food browse category (migration 0030). */
+  catalog_category?: MarketplaceCatalogCategory | null
+  /** Optional fulfillment mode: instant pickup (default) or pre-order. */
+  fulfillment_mode?: MarketplaceFulfillmentMode | null
+  /** Optional size/colorway variants with per-variant stock counts. */
+  variants?: MarketplaceVariant[] | null
   created_at: string
   updated_at: string
   deleted_at: string | null
@@ -138,15 +193,127 @@ export function listingQuantity(l: { quantity?: number | null }): number {
   return Math.max(0, Math.floor(Number(q)))
 }
 
-export function isSoldOut(l: { quantity?: number | null; status: MarketplaceStatus }): boolean {
-  return l.status === 'sold' || listingQuantity(l) === 0
+export function isMarketplaceCatalogCategory(v: unknown): v is MarketplaceCatalogCategory {
+  return v === 'food' || v === 'merch'
+}
+
+export function isFulfillmentMode(v: unknown): v is MarketplaceFulfillmentMode {
+  return v === 'instant_pickup' || v === 'preorder'
+}
+
+/** Normalise stored variants into unique { id, label, stock } rows. */
+export function normalizeMarketplaceVariants(raw: unknown): MarketplaceVariant[] {
+  if (!Array.isArray(raw)) return []
+  const out: MarketplaceVariant[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    const size = typeof rec.size === 'string' && rec.size.trim() ? rec.size.trim() : null
+    const colorway = typeof rec.colorway === 'string' && rec.colorway.trim() ? rec.colorway.trim() : null
+    const label = (typeof rec.label === 'string' && rec.label.trim())
+      || [size ? 'Size ' + size : null, colorway].filter(Boolean).join(' · ')
+      || id
+    const stockNum = Number(rec.stock)
+    const stock = Number.isFinite(stockNum) ? Math.max(0, Math.floor(stockNum)) : 0
+    seen.add(id)
+    out.push({ id, label, size, colorway, stock })
+  }
+  return out
+}
+
+export function listingVariants(l: { variants?: MarketplaceVariant[] | null }): MarketplaceVariant[] {
+  return normalizeMarketplaceVariants(l.variants)
+}
+
+/** Total stock across variants (or legacy quantity when there are no variants). */
+export function listingTotalStock(l: { quantity?: number | null; variants?: MarketplaceVariant[] | null }): number {
+  const variants = listingVariants(l)
+  if (variants.length > 0) return variants.reduce((sum, v) => sum + v.stock, 0)
+  return listingQuantity(l)
+}
+
+export function isSoldOut(l: { quantity?: number | null; status: MarketplaceStatus; variants?: MarketplaceVariant[] | null }): boolean {
+  if (l.status === 'sold') return true
+  return listingTotalStock(l) === 0
 }
 
 /** Detail sheet stock label. */
-export function stockLabel(l: { quantity?: number | null; status: MarketplaceStatus }): string {
+export function stockLabel(l: { quantity?: number | null; status: MarketplaceStatus; variants?: MarketplaceVariant[] | null }): string {
   if (isSoldOut(l)) return 'Sold out'
+  const variants = listingVariants(l)
+  if (variants.length > 0) {
+    const total = variants.reduce((sum, v) => sum + v.stock, 0)
+    return total + ' in stock · ' + variants.length + ' variant' + (variants.length === 1 ? '' : 's')
+  }
   const q = listingQuantity(l)
   return q > 1 ? 'Bulk · ' + q.toLocaleString('en-US') + ' available' : '1 available'
+}
+
+/** Browse category for the Food & Drinks / Merch pills; legacy listings are inferred from title/category. */
+export function catalogCategoryOf(l: Pick<MarketplaceListing, 'catalog_category' | 'category' | 'title'>): MarketplaceCatalogCategory | null {
+  if (isMarketplaceCatalogCategory(l.catalog_category)) return l.catalog_category
+  const hay = (l.title + ' ' + l.category).toLowerCase()
+  if (/\b(food|drink|drinks|snack|snacks|juice|water|shawarma|suya|puff|chapman|zobo|small chops|rice|chicken)\b/.test(hay)) return 'food'
+  if (/\b(merch|tee|t-shirt|tshirt|shirt|jersey|apparel|hoodie|cap|shorts|socks|tank)\b/.test(hay)) return 'merch'
+  return null
+}
+
+/** Status badge shown on merch cards per selected variant / fulfillment mode. */
+export function variantStockBadgeLabel(stock: number, fulfillmentMode?: MarketplaceFulfillmentMode | null): 'Sold out' | 'Pre-order' | 'In stock' {
+  if (stock <= 0) return 'Sold out'
+  return fulfillmentMode === 'preorder' ? 'Pre-order' : 'In stock'
+}
+
+/** Pickup QR line, e.g. "1× goodStat Launch Tee — Size L". */
+export function pickupLine(qty: number, title: string, variantLabel?: string | null): string {
+  const cleanTitle = title.trim()
+  const cleanVariant = variantLabel?.trim()
+  return qty + '× ' + cleanTitle + (cleanVariant ? ' — ' + cleanVariant : '')
+}
+
+/** Normalises server/local order item arrays; legacy single-line orders map to one line. */
+export function localOrderItems(order: {
+  items?: LocalMarketplaceOrderItem[] | null
+  listing_id?: string
+  listing_title: string
+  variant_id?: string | null
+  variant_label?: string | null
+  qty: number
+  unit_price_ngn: number
+  fulfillment_mode?: MarketplaceFulfillmentMode | null
+}): LocalMarketplaceOrderItem[] {
+  if (Array.isArray(order.items) && order.items.length > 0) return order.items
+  return [{
+    listing_id: order.listing_id ?? '',
+    listing_title: order.listing_title,
+    variant_id: order.variant_id ?? null,
+    variant_label: order.variant_label ?? null,
+    qty: order.qty,
+    unit_price_ngn: order.unit_price_ngn,
+    fulfillment_mode: order.fulfillment_mode ?? 'instant_pickup',
+  }]
+}
+
+/** All pickup QR lines for an order, each with exact variant/size. */
+export function pickupLinesForOrder(order: {
+  items?: LocalMarketplaceOrderItem[] | null
+  listing_id?: string
+  listing_title: string
+  variant_id?: string | null
+  variant_label?: string | null
+  qty: number
+  unit_price_ngn: number
+  fulfillment_mode?: MarketplaceFulfillmentMode | null
+}): string[] {
+  return localOrderItems(order).map((line) => pickupLine(line.qty, line.listing_title, line.variant_label))
+}
+
+/** Pickup code scanned by the vendor: GSM|<order_id>|<reference>. */
+export function buildPickupCode(orderId: string, reference: string): string {
+  return 'GSM|' + orderId + '|' + reference
 }
 
 export const BULK_QUANTITY_CHIPS = [1, 10, 20, 50, 100, 200] as const
@@ -174,6 +341,8 @@ export type MarketplaceSort = 'newest' | 'price_asc' | 'price_desc'
 export interface MarketplaceFilter {
   group?: 'all' | MarketplaceGroup
   category?: string | null
+  /** Browse pill filter: All / Food & Drinks / Merch. */
+  browse?: 'all' | MarketplaceCatalogCategory
   search?: string
   sort?: MarketplaceSort
   hideSold?: boolean
@@ -185,8 +354,9 @@ export function filterListings<T extends MarketplaceListing>(listings: T[], f: M
   const terms = q.split(/\s+/).filter(Boolean)
   const out = listings.filter((l) => {
     if (l.deleted_at) return false
-    if (f.hideSold && l.status === 'sold') return false
+    if (f.hideSold && isSoldOut(l)) return false
     if (f.group && f.group !== 'all' && l.group !== f.group) return false
+    if (f.browse && f.browse !== 'all' && catalogCategoryOf(l) !== f.browse) return false
     if (f.category && l.category !== f.category) return false
     if (terms.length) {
       const hay = [l.title, l.description ?? '', l.location, l.category, groupLabel(l.group), l.seller_name ?? '', conditionLabel(l.condition)]

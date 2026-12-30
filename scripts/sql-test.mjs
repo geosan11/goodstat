@@ -1673,5 +1673,172 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   )
 }
 
+// ---------------------------------------------------------------------------
+// Migrations 0027-0031: settlement hardening, multi-ticket, archive guard,
+// marketplace variants/orders & locked ₦30,000 team / 7-10 coach rules
+// ---------------------------------------------------------------------------
+{
+  const later = [
+    '0027_paystack_settlement_hardening.sql',
+    '0028_multi_ticket_orders.sql',
+    '0029_event_archive_and_delete_guard.sql',
+    '0030_merch_variants_and_marketplace_orders.sql',
+    '0031_team_fee_and_roster_rules.sql',
+  ]
+  for (const f of later) {
+    const sql = readFileSync('supabase/migrations/' + f, 'utf8')
+    await db.exec(sql)
+    await db.exec(sql)
+  }
+  ok(true, 'migrations 0027-0031 apply twice cleanly (idempotent)')
+
+  const anonNewTables = await db.query(`
+    select count(*)::int n
+    from information_schema.role_table_grants
+    where table_schema = 'public'
+      and table_name in ('paystack_checkouts','paystack_payment_anomalies','paystack_credit_grants','event_ticket_orders','marketplace_orders')
+      and grantee in ('anon','authenticated')
+      and privilege_type <> 'SELECT'
+  `)
+  ok(anonNewTables.rows[0].n === 0, 'anon/authenticated have no write grants on new billing/order tables')
+  const eventTicketOrdersAnon = await db.query(`
+    select count(*)::int n
+    from information_schema.role_table_grants
+    where table_schema = 'public' and table_name = 'event_ticket_orders' and grantee = 'anon'
+  `)
+  ok(eventTicketOrdersAnon.rows[0].n === 0, 'anon has zero grants on event_ticket_orders')
+
+  const m31Event = await as('service_role', null, () =>
+    db.query("insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players, status) values ($1, 'Rules Cup', 'RLS31', 'Rowe Park', now() + interval '10 days', 30000, 64, 'open') returning id", [ids.owner]),
+  )
+  const rulesEvId = rows(m31Event)[0]?.id
+  ok(Boolean(rulesEvId), 'service_role creates event for 0031 rules')
+
+  const defaults = await as('service_role', null, () =>
+    db.query("select * from public.upsert_event_division($1, 'mixed', 4)", [rulesEvId]),
+  )
+  ok(
+    !defaults.error &&
+      rows(defaults)[0]?.min_players === 7 &&
+      rows(defaults)[0]?.max_players === 10 &&
+      rows(defaults)[0]?.coach_counts_toward_cap === true,
+    'upsert_event_division defaults to min 7 / max 10 / coach counts',
+  )
+
+  const badMin7 = await as('service_role', null, () =>
+    db.query("select * from public.upsert_event_division($1, 'bad-min', 4, 30000, 6, 10, true)", [rulesEvId]),
+  )
+  ok(!!badMin7.error && badMin7.error.includes('invalid_min_players'), '0031 rejects min_players < 7')
+  const badMax11 = await as('service_role', null, () =>
+    db.query("select * from public.upsert_event_division($1, 'bad-max', 4, 30000, 7, 11, true)", [rulesEvId]),
+  )
+  ok(!!badMax11.error && badMax11.error.includes('invalid_max_players'), '0031 rejects max_players > 10')
+
+  const coachFalse = await as('service_role', null, () =>
+    db.query("insert into public.event_divisions (event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap) values ($1, 'coach-false', 2, 30000, 7, 10, false)", [rulesEvId]),
+  )
+  ok(!!coachFalse.error, '0031 DB constraint blocks coach_counts_toward_cap = false')
+  const legacyCoachFalse = await db.query("select count(*)::int n from public.event_divisions where coach_counts_toward_cap = false")
+  ok(legacyCoachFalse.rows[0].n === 0, '0031 migrated all existing divisions to coach_counts_toward_cap = true')
+
+  // 0031 also normalises legacy positive fees to flat ₦30,000 per team; free stays free.
+  const legacyFeeEv = await db.query("insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, status) values ($1, 'Legacy Fee Cup', 'FEE31', 'Rowe Park', now() + interval '5 days', 3000, 'open') returning id", [ids.owner])
+  const legacyFeeEvId = rows(legacyFeeEv)[0]?.id
+  await db.query("insert into public.event_divisions (event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap) values ($1, 'male', 4, 3000, 7, 10, true)", [legacyFeeEvId])
+  const freeEv = await db.query("insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, status) values ($1, 'Free Cup', 'FREE31', 'Rowe Park', now() + interval '5 days', 0, 'open') returning id", [ids.owner])
+  const freeEvId = rows(freeEv)[0]?.id
+  const sql31 = readFileSync('supabase/migrations/0031_team_fee_and_roster_rules.sql', 'utf8')
+  await db.exec(sql31)
+  const legacyFeeAfter = await db.query("select registration_fee_ngn from public.events where id = $1", [legacyFeeEvId])
+  const legacyDivFee = await db.query("select entry_fee_ngn from public.event_divisions where event_id = $1", [legacyFeeEvId])
+  const freeFeeAfter = await db.query("select registration_fee_ngn from public.events where id = $1", [freeEvId])
+  ok(
+    legacyFeeAfter.rows[0]?.registration_fee_ngn === 30000 &&
+      legacyDivFee.rows[0]?.entry_fee_ngn === 30000 &&
+      freeFeeAfter.rows[0]?.registration_fee_ngn === 0,
+    '0031 normalises paid fees to ₦30,000 per team while keeping free events free',
+  )
+
+  // 0028: multi-ticket atomic stock reservation
+  const capEvent = await as('service_role', null, () =>
+    db.query("insert into public.events (host_user_id, title, event_code, court_name, event_date, registration_fee_ngn, max_players, status, ticket_cap_snack) values ($1, 'Snack Cup', 'SNK28', 'Rowe Park', now() + interval '10 days', 30000, 32, 'open', 2) returning id", [ids.owner]),
+  )
+  const capEvId = rows(capEvent)[0]?.id
+  const tixItems = JSON.stringify([{ tier: 'SNACK_PACK', qty: 2, unit_price_kobo: 200000 }])
+  const tRes = await as('service_role', null, () =>
+    db.query("select public.reserve_event_ticket_order('gs_tix_test_1', 'ord_tix_1', $1, $2, $3::jsonb, 400000) as r", [capEvId, ids.alice, tixItems]),
+  )
+  ok(!tRes.error && rows(tRes)[0]?.r?.ok === true, 'multi-ticket reserves stock atomically ' + (tRes.error || ''))
+  const tOver = await as('service_role', null, () =>
+    db.query("select public.reserve_event_ticket_order('gs_tix_test_2', 'ord_tix_2', $1, $2, $3::jsonb, 200000) as r", [capEvId, ids.bob, JSON.stringify([{ tier: 'SNACK_PACK', qty: 1, unit_price_kobo: 200000 }])]),
+  )
+  ok(!!tOver.error && tOver.error.includes('insufficient_stock'), 'multi-ticket blocks oversell against pending reservation')
+
+  // 0029: delete guard blocks events with paid tickets; archive locks event read-only
+  await db.query("grant all on table public.tickets to service_role")
+  const paidTicket = await as('service_role', null, () =>
+    db.query("insert into public.tickets (event_id, user_id, ticket_type, attendee_name, attendee_email, amount_ngn, payment_status, issuance_source, hmac_secret, payload_hmac, payload) values ($1, $2, 'SPECTATOR_REG', 'Ada', 'ada@test.com', 1000, 'paid', 'paystack_verified', 'sec', 'hmac', 'GSQ|test_paid_ticket') returning id", [capEvId, ids.alice]),
+  )
+  ok(!paidTicket.error, 'service_role can insert paid ticket fixture ' + (paidTicket.error || ''))
+  const delBlocked = await as('service_role', null, () =>
+    db.query('delete from public.events where id = $1', [capEvId]),
+  )
+  ok(!!delBlocked.error && delBlocked.error.includes('event_has_paid_or_logged_records'), 'delete guard blocks deleting an event with paid tickets')
+  const arch = await as('authenticated', ids.owner, () =>
+    db.query("select public.archive_event($1) as r", [capEvId]),
+  )
+  ok(!arch.error, 'archive_event moves event to history ' + (arch.error || ''))
+  const unArch = await as('service_role', null, () =>
+    db.query("update public.events set status = 'open' where id = $1", [capEvId]),
+  )
+  ok(!!unArch.error && unArch.error.includes('archived_event_read_only'), 'archived events are read-only ' + (unArch.error || ''))
+
+  // 0030: multi-item marketplace reservation, variant stock and completion
+  const l1 = await as('service_role', null, () =>
+    db.query("insert into public.marketplace_listings (seller_user_id, title, price_ngn, category, \"group\", location, catalog_category, fulfillment_mode, variants, quantity) values ($1, 'goodStat Launch Tee', 7500, 'Jerseys & Apparel', 'basketball', 'Yaba', 'merch', 'preorder', '[{\"id\":\"size-s\",\"label\":\"Size S\",\"stock\":2},{\"id\":\"size-m\",\"label\":\"Size M\",\"stock\":5}]'::jsonb, 7) returning id", [ids.owner]),
+  )
+  const l2 = await as('service_role', null, () =>
+    db.query("insert into public.marketplace_listings (seller_user_id, title, price_ngn, category, \"group\", location, catalog_category, fulfillment_mode, variants, quantity) values ($1, 'Small Chops', 2000, 'Bags & Accessories', 'basketball', 'Yaba', 'food', 'instant_pickup', '[]'::jsonb, 10) returning id", [ids.owner]),
+  )
+  ok(!l1.error && !l2.error, 'service_role creates marketplace listings with variants ' + (l1.error || l2.error || ''))
+  const l1Id = rows(l1)[0]?.id
+  const l2Id = rows(l2)[0]?.id
+  const items30 = JSON.stringify([
+    { listing_id: l1Id, variant_id: 'size-m', qty: 2 },
+    { listing_id: l2Id, variant_id: null, qty: 3 },
+    { listing_id: l1Id, variant_id: 'size-m', qty: 1 },
+  ])
+  const reserveM = await as('service_role', null, () =>
+    db.query("select public.reserve_marketplace_order_items('gs_market_test_1', $1, $2::jsonb, 'Ada', $3, 'Gate 2') as r", [ids.alice, items30, rulesEvId]),
+  )
+  const rm = rows(reserveM)[0]?.r
+  ok(
+    !reserveM.error &&
+      rm?.ok === true &&
+      rm?.qty === 6 &&
+      rm?.total_kobo === (7500 * 3 + 2000 * 3) * 100 &&
+      rm?.items?.length === 2 &&
+      rm.items.some((i) => i.variant_label === 'Size M' && i.qty === 3) &&
+      rm?.pickup_note === 'Gate 2',
+    'multi-item marketplace order merges duplicate lines and prices from DB ' + (reserveM.error || ''),
+  )
+  const l1After = await db.query('select variants, quantity from public.marketplace_listings where id = $1', [l1Id])
+  ok(
+    l1After.rows[0]?.quantity === 4 && l1After.rows[0]?.variants?.find((v) => v.id === 'size-m')?.stock === 2,
+    'multi-item marketplace decrements variant stock atomically',
+  )
+  const l2After = await db.query('select quantity from public.marketplace_listings where id = $1', [l2Id])
+  ok(l2After.rows[0]?.quantity === 7, 'multi-item marketplace decrements plain listing stock')
+  const overM = await as('service_role', null, () =>
+    db.query("select public.reserve_marketplace_order_items('gs_market_test_2', $1, $2::jsonb, 'Ada') as r", [ids.alice, JSON.stringify([{ listing_id: l1Id, variant_id: 'size-m', qty: 3 }])]),
+  )
+  ok(rows(overM)[0]?.r?.ok === false && rows(overM)[0]?.r?.error === 'insufficient_stock', 'multi-item marketplace refuses over-order after merge')
+  const completeM = await as('service_role', null, () =>
+    db.query("select public.complete_marketplace_order('gs_market_test_1', $1) as r", [rm?.total_kobo]),
+  )
+  const cm = rows(completeM)[0]?.r
+  ok(!completeM.error && cm?.ok === true && cm?.items?.length === 2 && cm?.event_id === rulesEvId, 'multi-item marketplace complete returns order lines + event id')
+}
+
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')
 process.exit(failures ? 1 : 0)

@@ -394,6 +394,12 @@ export interface GoodstatEvent {
   competition_rules?: CompetitionRules | null
   /** Optional banner/flyer image (public Storage URL or local compressed data URL). Local-only until migration 0018 adds the column. */
   banner_url?: string | null
+  /** Per-tier ticket stock caps (migration 0028). Defaults: 100 REG / 50 VIP / 100 SNACK. */
+  ticket_cap_reg?: number | null
+  ticket_cap_vip?: number | null
+  ticket_cap_snack?: number | null
+  /** Set when a paid/completed event is archived to read-only Event History (migration 0029). */
+  archived_at?: string | null
 }
 
 /** A player registration for an event, carrying a unique human-readable registration number. */
@@ -551,6 +557,8 @@ export interface EventTicket {
   payment_reference: string | null
   /** Verified Paystack charge reference when issuance_source = paystack_verified. */
   paystack_reference: string | null
+  /** Groups all passes bought in one multi-ticket order (migration 0028). */
+  order_id?: string | null
   issuance_source: TicketIssuanceSource
   issued_by: string | null
   issued_at: string | null

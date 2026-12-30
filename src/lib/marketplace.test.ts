@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildTelUrl, buildWhatsAppUrl, filterListings, formatPriceNgn, groupForCategory, normalizePhone, parsePriceInput,
-  whatsAppMessage, listingQuantity, stockLabel, type MarketplaceListing,
+  buildTelUrl, buildWhatsAppUrl, buildPickupCode, catalogCategoryOf, filterListings, formatPriceNgn, groupForCategory, normalizePhone, parsePriceInput,
+  whatsAppMessage, listingQuantity, stockLabel, listingTotalStock, isSoldOut, normalizeMarketplaceVariants, variantStockBadgeLabel, pickupLine, pickupLinesForOrder, localOrderItems,
+  type MarketplaceListing,
 } from './marketplace'
 
 describe('marketplace helpers', () => {
@@ -73,5 +74,78 @@ describe('marketplace helpers', () => {
     expect(filterListings(rows, { hideSold: true }).map((r) => r.id)).toEqual(['2', '1'])
     expect(filterListings(rows, { sort: 'price_asc' }).map((r) => r.id)).toEqual(['1', '3', '2'])
     expect(filterListings(rows, { sort: 'price_desc' }).map((r) => r.id)).toEqual(['2', '3', '1'])
+  })
+})
+
+describe('merch variants, browse categories and pickup fulfillment', () => {
+  const tee: MarketplaceListing = {
+    id: 'tee', seller_user_id: 's', seller_name: null, seller_avatar_url: null, title: 'goodStat Launch Tee',
+    description: null, price_ngn: 7500, category: 'Jerseys & Apparel', group: 'basketball', condition: 'new',
+    location: 'Yaba', whatsapp_phone: '0803', photos: [], status: 'active', quantity: 7,
+    catalog_category: 'merch', fulfillment_mode: 'preorder',
+    variants: [
+      { id: 'size-s', label: 'Size S', stock: 2 },
+      { id: 'size-m', label: 'Size M', stock: 5 },
+      { id: 'size-l', label: 'Size L', stock: 0 },
+    ],
+    created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z', deleted_at: null, sync_status: 'pending',
+  }
+  const food: MarketplaceListing = {
+    ...tee, id: 'food', title: 'Chapman & Small Chops', category: 'Bags & Accessories', catalog_category: 'food',
+    variants: [], quantity: 20, fulfillment_mode: 'instant_pickup',
+  }
+
+  it('filters by Food & Drinks and Merch browse pills (with legacy inference)', () => {
+    const legacyFood: MarketplaceListing = { ...food, id: 'legacy-food', catalog_category: null, title: 'Zobo drink', category: 'Bags & Accessories' }
+    const legacyMerch: MarketplaceListing = { ...tee, id: 'legacy-merch', catalog_category: null, variants: [], title: 'Retro jersey', category: 'Jerseys & Apparel' }
+    const rows = [tee, food, legacyFood, legacyMerch]
+    expect(filterListings(rows, { browse: 'merch' }).map((r) => r.id).sort()).toEqual(['legacy-merch', 'tee'])
+    expect(filterListings(rows, { browse: 'food' }).map((r) => r.id).sort()).toEqual(['food', 'legacy-food'])
+    expect(filterListings(rows, { browse: 'all' })).toHaveLength(4)
+    expect(catalogCategoryOf(legacyMerch)).toBe('merch')
+    expect(catalogCategoryOf(legacyFood)).toBe('food')
+  })
+
+  it('computes total stock, sold-out state and per-selected-variant badges', () => {
+    expect(listingTotalStock(tee)).toBe(7)
+    expect(stockLabel(tee)).toBe('7 in stock · 3 variants')
+    expect(isSoldOut(tee)).toBe(false)
+    const allOut: MarketplaceListing = { ...tee, variants: [{ id: 'size-s', label: 'Size S', stock: 0 }] }
+    expect(isSoldOut(allOut)).toBe(true)
+    expect(variantStockBadgeLabel(3, 'instant_pickup')).toBe('In stock')
+    expect(variantStockBadgeLabel(3, 'preorder')).toBe('Pre-order')
+    expect(variantStockBadgeLabel(0, 'preorder')).toBe('Sold out')
+  })
+
+  it('normalises malformed variant arrays safely', () => {
+    expect(normalizeMarketplaceVariants([
+      { id: 'size-l', size: 'L', stock: 3 },
+      { id: 'size-l', size: 'L', stock: 9 },
+      { id: '', label: 'x', stock: 1 },
+      { id: 'black', colorway: 'Black', label: 'Size M · Black', stock: -2 },
+      null,
+    ])).toEqual([
+      { id: 'size-l', label: 'Size L', size: 'L', colorway: null, stock: 3 },
+      { id: 'black', label: 'Size M · Black', size: null, colorway: 'Black', stock: 0 },
+    ])
+  })
+
+  it('formats pickup QR lines with exact variant/size and builds the pickup code', () => {
+    expect(pickupLine(1, 'goodStat Launch Tee', 'Size L')).toBe('1× goodStat Launch Tee — Size L')
+    expect(pickupLine(2, 'goodStat Launch Tee', null)).toBe('2× goodStat Launch Tee')
+    expect(buildPickupCode('order-uuid', 'gs_ref')).toBe('GSM|order-uuid|gs_ref')
+  })
+
+  it('renders every item line with exact variant/size for multi-item pickup passes', () => {
+    const order = {
+      listing_id: 'l1', listing_title: 'Tee', variant_id: 'm', variant_label: 'Size M', qty: 2,
+      unit_price_ngn: 7500, fulfillment_mode: 'instant_pickup' as const,
+      items: [
+        { listing_id: 'l1', listing_title: 'goodStat Launch Tee', variant_id: 'm', variant_label: 'Size M', qty: 1, unit_price_ngn: 7500 },
+        { listing_id: 'l2', listing_title: 'Small Chops', variant_id: null, variant_label: null, qty: 3, unit_price_ngn: 2000 },
+      ],
+    }
+    expect(pickupLinesForOrder(order)).toEqual(['1× goodStat Launch Tee — Size M', '3× Small Chops'])
+    expect(localOrderItems({ ...order, items: undefined })).toHaveLength(1)
   })
 })

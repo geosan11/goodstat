@@ -4,6 +4,11 @@ import { matchesOrganizerInvite, type UserIdentity } from './events'
 import { LIST_PAGE_SIZE, readAscPage, type Page, type PageCursor } from './listPaging'
 
 export type EventFilter = 'all' | 'open' | 'hosting' | 'registered'
+export type EventScope = 'upcoming' | 'history'
+
+export function isEventInHistory(ev: Pick<GoodstatEvent, 'status' | 'archived_at'>): boolean {
+  return ev.status === 'completed' || Boolean(ev.archived_at)
+}
 
 export interface PagedEvent {
   id: string
@@ -26,6 +31,7 @@ export async function loadEventsPage(
   uid: string | null,
   identity: UserIdentity,
   size = LIST_PAGE_SIZE,
+  scope: EventScope = 'upcoming',
 ): Promise<Page<PagedEvent>> {
   let registeredIds: Set<string> | null = null
   if (filter === 'registered') {
@@ -34,6 +40,8 @@ export async function loadEventsPage(
   }
   const include = (ev: GoodstatEvent): boolean | Promise<boolean> => {
     if (ev.deleted_at) return false
+    const inHistory = isEventInHistory(ev)
+    if (scope === 'history' ? !inHistory : inHistory) return false
     if (filter === 'open') return ev.status === 'open'
     if (filter === 'registered') return Boolean(registeredIds?.has(ev.id))
     if (filter === 'hosting') {

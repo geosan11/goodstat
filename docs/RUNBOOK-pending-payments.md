@@ -29,9 +29,9 @@ replace it with the `service_role` secret (Supabase → Project Settings → API
 
 ## 2. Sync the database
 
-Apply migration `supabase/migrations/0027_paystack_settlement_hardening.sql` (adds
+Apply migrations through `0030_merch_variants_and_marketplace_orders.sql`. Specifically `0027` adds
 `paystack_checkouts`, `paystack_payment_anomalies`, `paystack_credit_grants` and the
-`increment_organizer_event_credits` RPC). Migrations `0016`, `0024`, `0025`, `0026` must also be applied.
+`increment_organizer_event_credits` RPC; `0028` adds multi-ticket orders/stock caps; `0029` adds event archive/delete guards; `0030` adds merch variants + marketplace orders/pickup. Migrations `0016`, `0024`, `0025`, `0026` must also be applied.
 
 ## 3. Reconcile pending checkouts
 

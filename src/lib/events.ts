@@ -268,27 +268,44 @@ async function postPaystackInitialize(
 }
 
 export type EventCheckoutTicketType = 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK' | 'TEAM'
+export interface EventCheckoutTicketItem {
+  tier: Exclude<EventCheckoutTicketType, 'TEAM'>
+  qty: number
+}
 
 /**
- * Starts a real Paystack checkout for a spectator/VIP/snack ticket or an event
- * registration pass (TEAM). The server derives the price; the client never sends amounts.
+ * Starts a real Paystack checkout for tickets or an event registration pass (TEAM).
+ * Multi-ticket orders send `items: [{ tier, qty }]` + optional `attendeeNames`; the
+ * server derives all prices and validates stock atomically. The client never sends amounts.
  */
 export function startEventTicketCheckout(
   accessToken: string | null,
   input: {
     eventId: string
-    ticketType: EventCheckoutTicketType
+    ticketType?: EventCheckoutTicketType
     attendeeName: string
     hasSnackPack?: boolean
     registrationId?: string
+    items?: EventCheckoutTicketItem[]
+    attendeeNames?: string[]
     callbackUrl?: string
   },
 ): Promise<PaystackCheckoutResult> {
   const callbackUrl = input.callbackUrl ?? window.location.origin + '/events/' + input.eventId + '?payment=callback'
+  if (input.items && input.items.length > 0) {
+    return postPaystackInitialize(accessToken, {
+      product: 'event_ticket',
+      event_id: input.eventId,
+      items: input.items.map((it) => ({ tier: it.tier, qty: it.qty })),
+      attendee_name: input.attendeeName,
+      attendee_names: input.attendeeNames ?? [],
+      callback_url: callbackUrl,
+    })
+  }
   return postPaystackInitialize(accessToken, {
     product: 'event_ticket',
     event_id: input.eventId,
-    ticket_type: input.ticketType,
+    ticket_type: input.ticketType ?? 'TEAM',
     attendee_name: input.attendeeName,
     has_snack_pack: Boolean(input.hasSnackPack),
     registration_id: input.registrationId ?? null,

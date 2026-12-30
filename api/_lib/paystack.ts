@@ -1,4 +1,4 @@
-import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
 
 export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
@@ -41,7 +41,204 @@ export function resolveEventTicketAmountKobo(ticketType: unknown, hasSnackPack: 
   return amount
 }
 
-export type PaystackCheckoutProduct = 'subscription' | 'event_ticket' | 'event_team_registration'
+export type PaystackCheckoutProduct = 'subscription' | 'event_ticket' | 'event_team_registration' | 'marketplace_order'
+
+export const MAX_TICKETS_PER_TIER_PER_ORDER = 10
+
+export interface TicketOrderItem {
+  tier: EventTicketPriceType
+  qty: number
+}
+
+export function isPurchasableTicketTier(value: unknown): value is EventTicketPriceType {
+  return value === 'SPECTATOR_REG' || value === 'SPECTATOR_VIP' || value === 'SNACK_PACK'
+}
+
+export function normalizeTicketOrderItems(raw: unknown): { ok: true; items: TicketOrderItem[] } | { ok: false; error: string } {
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: 'Add at least one ticket to your order.' }
+  if (raw.length > 3) return { ok: false, error: 'Too many ticket types in one order.' }
+  const seen = new Set<string>()
+  const items: TicketOrderItem[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') return { ok: false, error: 'Invalid ticket item.' }
+    const rec = entry as Record<string, unknown>
+    if (!isPurchasableTicketTier(rec.tier)) return { ok: false, error: 'Unknown ticket tier.' }
+    if (seen.has(rec.tier)) return { ok: false, error: 'Duplicate ticket tier in order.' }
+    if (typeof rec.qty !== 'number' || !Number.isInteger(rec.qty) || rec.qty < 1 || rec.qty > MAX_TICKETS_PER_TIER_PER_ORDER) {
+      return { ok: false, error: 'Each ticket tier must be between 1 and ' + MAX_TICKETS_PER_TIER_PER_ORDER + '.' }
+    }
+    seen.add(rec.tier)
+    items.push({ tier: rec.tier, qty: rec.qty })
+  }
+  return { ok: true, items }
+}
+
+export function computeTicketOrderTotalKobo(items: readonly TicketOrderItem[]): number {
+  return items.reduce((sum, item) => sum + EVENT_TICKET_PRICES_KOBO[item.tier] * item.qty, 0)
+}
+
+export function expandTicketOrderUnits(items: readonly TicketOrderItem[]): EventTicketPriceType[] {
+  const units: EventTicketPriceType[] = []
+  for (const item of items) {
+    for (let i = 0; i < item.qty; i++) units.push(item.tier)
+  }
+  return units
+}
+
+/** Deterministic UUID per unit of a paid order so webhook/verify retries never duplicate passes. */
+export function deterministicTicketId(reference: string, index: number): string {
+  const h = createHash('sha256').update('goodstat-ticket:' + reference + ':' + index).digest('hex')
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-')
+}
+
+export const MAX_MARKETPLACE_ORDER_QTY = 20
+const MAX_MARKETPLACE_ORDER_ITEMS_UNITS = 50
+
+export type MarketplaceFulfillmentMode = 'instant_pickup' | 'preorder'
+
+export interface MarketplaceVariantServer {
+  id: string
+  label: string
+  stock: number
+}
+
+export interface MarketplaceListingLookup {
+  id: string
+  title: string
+  price_ngn: number
+  status: string | null
+  quantity?: number | null
+  variants?: unknown
+  fulfillment_mode?: string | null
+  seller_user_id?: string | null
+  deleted_at?: string | null
+  catalog_category?: string | null
+}
+
+export interface MarketplaceOrderItemInfo {
+  listing_id: string
+  listing_title: string
+  variant_id: string | null
+  variant_label: string | null
+  qty: number
+  unit_price_ngn: number
+  amount_kobo: number
+  fulfillment_mode: string
+}
+
+export interface MarketplaceOrderInfo {
+  order_id: string
+  reference: string
+  listing_id: string
+  listing_title: string
+  variant_id: string | null
+  variant_label: string | null
+  qty: number
+  unit_price_ngn: number
+  total_kobo: number
+  fulfillment_mode: string
+  status: string
+  items: MarketplaceOrderItemInfo[]
+  event_id: string | null
+  pickup_note: string | null
+}
+
+/** Normalises the listing `variants` jsonb into [{ id, label, stock }]. */
+export function normalizeMarketplaceVariants(raw: unknown): MarketplaceVariantServer[] {
+  if (!Array.isArray(raw)) return []
+  const out: MarketplaceVariantServer[] = []
+  const seen = new Set<string>()
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const id = typeof rec.id === 'string' ? rec.id.trim() : ''
+    if (!id || seen.has(id)) continue
+    const label = (typeof rec.label === 'string' && rec.label.trim())
+      || [rec.size, rec.colorway].filter((v) => typeof v === 'string' && String(v).trim()).join(' / ')
+      || id
+    const stockNum = Number(rec.stock)
+    const stock = Number.isFinite(stockNum) ? Math.max(0, Math.floor(stockNum)) : 0
+    seen.add(id)
+    out.push({ id, label: label.slice(0, 120), stock })
+  }
+  return out
+}
+
+export function normalizeMarketplaceOrderItems(raw: unknown): MarketplaceOrderItemInfo[] {
+  if (!Array.isArray(raw)) return []
+  const out: MarketplaceOrderItemInfo[] = []
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue
+    const rec = entry as Record<string, unknown>
+    const listingId = typeof rec.listing_id === 'string' ? rec.listing_id : ''
+    if (!listingId) continue
+    const qtyNum = Number(rec.qty ?? 1)
+    const unitNum = Number(rec.unit_price_ngn ?? 0)
+    const qty = Number.isFinite(qtyNum) && qtyNum > 0 ? Math.floor(qtyNum) : 1
+    const unit = Number.isFinite(unitNum) && unitNum > 0 ? Math.round(unitNum) : 0
+    const amount = Number(rec.amount_kobo)
+    out.push({
+      listing_id: listingId,
+      listing_title: String(rec.listing_title ?? rec.title ?? ''),
+      variant_id: typeof rec.variant_id === 'string' && rec.variant_id ? rec.variant_id : null,
+      variant_label: typeof rec.variant_label === 'string' && rec.variant_label ? rec.variant_label : null,
+      qty,
+      unit_price_ngn: unit,
+      amount_kobo: Number.isFinite(amount) && amount > 0 ? Math.round(amount) : unit * qty * 100,
+      fulfillment_mode: rec.fulfillment_mode === 'preorder' ? 'preorder' : 'instant_pickup',
+    })
+  }
+  return out
+}
+
+function marketplaceOrderInfoFromRpc(data: unknown): MarketplaceOrderInfo | undefined {
+  const row = (Array.isArray(data) ? data[0] : data) as Record<string, unknown> | null
+  if (!row || typeof row.order_id !== 'string') return undefined
+  const listingId = String(row.listing_id ?? '')
+  const variantId = typeof row.variant_id === 'string' ? row.variant_id : null
+  const variantLabel = typeof row.variant_label === 'string' ? row.variant_label : null
+  const qty = Number(row.qty ?? 1)
+  const unitPrice = Number(row.unit_price_ngn ?? 0)
+  const fulfillmentMode = String(row.fulfillment_mode ?? 'instant_pickup')
+  let items = normalizeMarketplaceOrderItems(row.items)
+  if (items.length === 0 && listingId) {
+    items = [{
+      listing_id: listingId,
+      listing_title: String(row.listing_title ?? ''),
+      variant_id: variantId,
+      variant_label: variantLabel,
+      qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+      unit_price_ngn: Number.isFinite(unitPrice) ? unitPrice : 0,
+      amount_kobo: Number(row.total_kobo ?? 0),
+      fulfillment_mode: fulfillmentMode === 'preorder' ? 'preorder' : 'instant_pickup',
+    }]
+  }
+  return {
+    order_id: row.order_id,
+    reference: String(row.reference ?? ''),
+    listing_id: listingId,
+    listing_title: String(row.listing_title ?? ''),
+    variant_id: variantId,
+    variant_label: variantLabel,
+    qty: Number.isFinite(qty) && qty > 0 ? qty : 1,
+    unit_price_ngn: Number.isFinite(unitPrice) ? unitPrice : 0,
+    total_kobo: Number(row.total_kobo ?? 0),
+    fulfillment_mode: fulfillmentMode,
+    status: String(row.status ?? 'pending'),
+    items,
+    event_id: typeof row.event_id === 'string' ? row.event_id : null,
+    pickup_note: typeof row.pickup_note === 'string' ? row.pickup_note : null,
+  }
+}
+
+function legacyTicketOrderItems(ticketType: string, hasSnackPack: boolean): TicketOrderItem[] | null {
+  if (!isPurchasableTicketTier(ticketType)) return null
+  const items: TicketOrderItem[] = [{ tier: ticketType, qty: 1 }]
+  if (ticketType !== 'SNACK_PACK' && hasSnackPack) items.push({ tier: 'SNACK_PACK', qty: 1 })
+  return items
+}
+
+
 
 export const PAYSTACK_REQUEST_TIMEOUT_MS = 8_000
 export const SUPABASE_SERVICE_ROLE_ERROR =
@@ -596,6 +793,10 @@ export interface EventTicketLookupEvent {
   status: string | null
   event_date?: string | null
   deleted_at?: string | null
+  archived_at?: string | null
+  ticket_cap_reg?: number | null
+  ticket_cap_vip?: number | null
+  ticket_cap_snack?: number | null
 }
 
 export interface EventRegistrationLookupRow {
@@ -626,6 +827,28 @@ export interface EventCheckoutLookups {
   getEventRegistration(registrationId: string): Promise<EventRegistrationLookupRow | null>
   getTeamRegistration(registrationId: string): Promise<TeamRegistrationLookupRow | null>
   checkTeamCheckoutEligibility(registrationId: string): Promise<TeamCheckoutEligibility | null>
+  /** Atomically reserve stock for a multi-ticket order (row-locked RPC). */
+  reserveTicketOrder?(input: {
+    reference: string
+    order_id: string
+    event_id: string
+    user_id: string
+    items: TicketOrderItem[]
+    total_kobo: number
+  }): Promise<{ ok: boolean; error?: string }>
+  /** Confirm a paid order's reservation (row-locked RPC; idempotent for replays). */
+  completeTicketOrder?(input: { reference: string }): Promise<{ ok: boolean; reason?: string; duplicate?: boolean }>
+  /** Marketplace listing lookup (price, stock, variants) for server-side pricing. */
+  getMarketplaceListing?(listingId: string): Promise<MarketplaceListingLookup | null>
+  /** Atomically validate variant stock + reserve a marketplace order (one or more items). */
+  reserveMarketplaceOrder?(input: {
+    reference: string
+    buyer_user_id: string
+    items: { listing_id: string; variant_id: string | null; qty: number }[]
+    buyer_name: string
+    event_id?: string | null
+    pickup_note?: string | null
+  }): Promise<{ ok: boolean; error?: string }>
 }
 
 function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string): EventCheckoutLookups {
@@ -634,7 +857,7 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
     async getEvent(eventId) {
       const { data, error } = await sb
         .from('events')
-        .select('id, status, event_date, deleted_at')
+        .select('id, status, event_date, deleted_at, archived_at, ticket_cap_reg, ticket_cap_vip, ticket_cap_snack')
         .eq('id', eventId)
         .maybeSingle()
       if (error || !data) return null
@@ -671,6 +894,54 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
         amount_ngn: typeof row.amount_ngn === 'number' ? row.amount_ngn : null,
       }
     },
+    async reserveTicketOrder(input) {
+      const { data, error } = await sb.rpc('reserve_event_ticket_order', {
+        p_reference: input.reference,
+        p_order_id: input.order_id,
+        p_event_id: input.event_id,
+        p_user_id: input.user_id,
+        p_items: input.items,
+        p_total_kobo: input.total_kobo,
+      })
+      if (error) return { ok: false, error: error.message || 'reserve_failed' }
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; error?: string } | null
+      if (row && row.ok === false) return { ok: false, error: row.error ?? 'reserve_failed' }
+      return { ok: true }
+    },
+    async completeTicketOrder(input) {
+      const { data, error } = await sb.rpc('complete_event_ticket_order', { p_reference: input.reference })
+      if (error) return { ok: false, reason: error.message || 'complete_failed' }
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; reason?: string; duplicate?: boolean } | null
+      if (!row) return { ok: true }
+      return {
+        ok: row.ok !== false,
+        reason: typeof row.reason === 'string' ? row.reason : undefined,
+        duplicate: Boolean(row.duplicate),
+      }
+    },
+    async getMarketplaceListing(listingId) {
+      const { data, error } = await sb
+        .from('marketplace_listings')
+        .select('id, title, price_ngn, status, quantity, variants, fulfillment_mode, seller_user_id, deleted_at, catalog_category')
+        .eq('id', listingId)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as MarketplaceListingLookup
+    },
+    async reserveMarketplaceOrder(input) {
+      const { data, error } = await sb.rpc('reserve_marketplace_order_items', {
+        p_reference: input.reference,
+        p_buyer_user_id: input.buyer_user_id,
+        p_items: input.items,
+        p_buyer_name: input.buyer_name,
+        p_event_id: input.event_id ?? null,
+        p_pickup_note: input.pickup_note ?? null,
+      })
+      if (error) return { ok: false, error: error.message || 'reserve_failed' }
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; error?: string } | null
+      if (row && row.ok === false) return { ok: false, error: row.error ?? 'reserve_failed' }
+      return { ok: true }
+    },
   }
 }
 
@@ -701,7 +972,7 @@ function readBearerToken(authHeader: string | string[] | undefined): string | nu
 }
 
 function eventIsOpen(event: EventTicketLookupEvent): boolean {
-  if (!event || event.deleted_at || event.status !== 'open') return false
+  if (!event || event.deleted_at || event.archived_at || event.status !== 'open') return false
   if (event.event_date) {
     const ms = Date.parse(event.event_date)
     if (!Number.isNaN(ms) && ms <= Date.now()) return false
@@ -854,16 +1125,11 @@ async function initializeEventTicketCheckout(args: {
   const body = input.body
   const ticketType = typeof body.ticket_type === 'string' ? body.ticket_type.trim() : ''
   const attendeeNameRaw = typeof body.attendee_name === 'string' ? body.attendee_name.trim() : ''
-  const attendeeName = attendeeNameRaw.slice(0, 80) || verifiedUser.email.split('@')[0] || 'Player'
-  const hasSnackPack = body.has_snack_pack === true
-  const registrationId = typeof body.registration_id === 'string' ? body.registration_id.trim() : ''
+  const buyerName = attendeeNameRaw.slice(0, 80) || verifiedUser.email.split('@')[0] || 'Player'
   const eventIdInput = typeof body.event_id === 'string' ? body.event_id.trim() : ''
 
-  let eventId: string
-  let amountKobo: number
-  let metadata: Record<string, unknown>
-
   if (ticketType === 'TEAM') {
+    const registrationId = typeof body.registration_id === 'string' ? body.registration_id.trim() : ''
     if (!registrationId) {
       return { status: 400, body: { code: 'REGISTRATION_REQUIRED', error: 'registration_id is required for an event registration pass.' } }
     }
@@ -890,55 +1156,150 @@ async function initializeEventTicketCheckout(args: {
     if (!eventIsOpen(ev)) {
       return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is no longer open for registration payments.' } }
     }
-    eventId = reg.event_id
+    const eventId = reg.event_id
     const amountNgn = Math.round(reg.amount_ngn)
-    amountKobo = amountNgn * 100
-    metadata = {
+    const amountKobo = amountNgn * 100
+    const metadata: Record<string, unknown> = {
       product: 'event_ticket',
       event_id: eventId,
       ticket_type: 'TEAM',
-      attendee_name: attendeeName,
+      attendee_name: buyerName,
       attendee_email: verifiedUser.email,
       amount_ngn: amountNgn,
       has_snack_pack: false,
       registration_id: registrationId,
       user_id: verifiedUser.id,
     }
+    const reference = generatePaystackReference()
+    const payload: Record<string, unknown> = {
+      email: verifiedUser.email,
+      amount: amountKobo,
+      currency: PAYSTACK_CURRENCY,
+      reference,
+      callback_url: sanitizeCallbackUrl(body.callback_url, input.env, '/events/' + eventId + '?payment=callback'),
+      metadata,
+    }
+    return initializePaystackTransaction({
+      secretKey: input.env.PAYSTACK_SECRET_KEY!,
+      payload,
+      fetchImpl: input.fetchImpl,
+      extraBody: { product: 'event_ticket', ticket_type: 'TEAM', event_id: eventId },
+      checkout: {
+        env: input.env,
+        recordFn: input.recordCheckout,
+        record: {
+          reference,
+          user_id: verifiedUser.id,
+          product: 'event_ticket',
+          product_ref: registrationId,
+          amount_kobo: amountKobo,
+          metadata,
+        },
+      },
+    })
+  }
+
+  // Multi-ticket order: body.items = [{ tier, qty }]. Legacy single-ticket body
+  // (ticket_type + has_snack_pack) is accepted and normalised into the same order flow.
+  let rawItems: unknown
+  if (Array.isArray(body.items)) {
+    rawItems = body.items
   } else {
-    const resolved = resolveEventTicketAmountKobo(ticketType, hasSnackPack)
-    if (resolved === null) {
+    const legacy = legacyTicketOrderItems(ticketType, body.has_snack_pack === true)
+    if (!legacy) {
       return { status: 400, body: { code: 'INVALID_TICKET_TYPE', error: 'Unknown ticket_type requested.' } }
     }
-    if (!eventIdInput) {
-      return { status: 400, body: { code: 'EVENT_REQUIRED', error: 'event_id is required for ticket checkout.' } }
-    }
-    const ev = await lookups.getEvent(eventIdInput)
-    if (!ev) {
-      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
-    }
-    if (!eventIsOpen(ev)) {
-      return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
-    }
-    eventId = ev.id
-    amountKobo = resolved
-    metadata = {
-      product: 'event_ticket',
-      event_id: eventId,
-      ticket_type: ticketType,
-      attendee_name: attendeeName,
-      attendee_email: verifiedUser.email,
-      amount_ngn: resolved / 100,
-      has_snack_pack: ticketType !== 'SNACK_PACK' && hasSnackPack,
-      registration_id: null,
-      user_id: verifiedUser.id,
+    rawItems = legacy
+  }
+  const normalized = normalizeTicketOrderItems(rawItems)
+  if (!normalized.ok) {
+    return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: normalized.error } }
+  }
+  const items = normalized.items
+  if (!eventIdInput) {
+    return { status: 400, body: { code: 'EVENT_REQUIRED', error: 'event_id is required for ticket checkout.' } }
+  }
+  const ev = await lookups.getEvent(eventIdInput)
+  if (!ev) {
+    return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+  }
+  if (!eventIsOpen(ev)) {
+    return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+  }
+  const eventId = ev.id
+  const totalKobo = computeTicketOrderTotalKobo(items)
+  const totalItems = items.reduce((n, item) => n + item.qty, 0)
+
+  const rawNames = Array.isArray(body.attendee_names) ? body.attendee_names : []
+  const attendeeNames: string[] = []
+  let nameIndex = 0
+  for (const item of items) {
+    for (let i = 0; i < item.qty; i++) {
+      const custom = typeof rawNames[nameIndex] === 'string' ? String(rawNames[nameIndex]).trim() : ''
+      attendeeNames.push((custom || buyerName).slice(0, 80))
+      nameIndex++
     }
   }
 
-  const callbackUrl = sanitizeCallbackUrl(input.body.callback_url, input.env, '/events/' + eventId + '?payment=callback')
   const reference = generatePaystackReference()
+  const orderId = reference
+  let reserved: { ok: boolean; error?: string }
+  try {
+    reserved = lookups.reserveTicketOrder
+      ? await lookups.reserveTicketOrder({
+          reference,
+          order_id: orderId,
+          event_id: eventId,
+          user_id: verifiedUser.id,
+          items,
+          total_kobo: totalKobo,
+        })
+      : { ok: false, error: 'stock_check_unavailable' }
+  } catch {
+    reserved = { ok: false, error: 'reserve_failed' }
+  }
+  if (!reserved.ok) {
+    const errText = reserved.error ?? 'reserve_failed'
+    if (errText.includes('insufficient_stock')) {
+      const tier = errText.split(':')[1]?.trim()
+      const tierName = tier === 'SPECTATOR_REG' ? 'Regular Spectator' : tier === 'SPECTATOR_VIP' ? 'VIP' : tier === 'SNACK_PACK' ? 'Fuel Pack' : 'ticket'
+      return { status: 409, body: { code: 'INSUFFICIENT_TICKET_STOCK', error: 'Not enough ' + tierName + ' tickets remaining.' } }
+    }
+    if (errText.includes('event_closed') || errText.includes('event_started')) {
+      return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+    }
+    if (errText.includes('event_not_found')) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (errText.includes('invalid_') || errText.includes('duplicate_')) {
+      return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: 'Invalid ticket selection.' } }
+    }
+    return { status: 502, body: { code: 'TICKET_RESERVATION_FAILED', error: 'Could not reserve tickets right now. Please try again.' } }
+  }
+
+  const orderItems = items.map((item) => ({
+    tier: item.tier,
+    qty: item.qty,
+    unit_kobo: EVENT_TICKET_PRICES_KOBO[item.tier],
+    amount_kobo: EVENT_TICKET_PRICES_KOBO[item.tier] * item.qty,
+  }))
+  const metadata: Record<string, unknown> = {
+    product: 'event_ticket',
+    kind: 'order',
+    event_id: eventId,
+    order_id: orderId,
+    buyer_name: buyerName,
+    attendee_email: verifiedUser.email,
+    items: orderItems,
+    attendee_names: attendeeNames,
+    total_items: totalItems,
+    amount_ngn: totalKobo / 100,
+    user_id: verifiedUser.id,
+  }
+  const callbackUrl = sanitizeCallbackUrl(body.callback_url, input.env, '/events/' + eventId + '?payment=callback')
   const payload: Record<string, unknown> = {
     email: verifiedUser.email,
-    amount: amountKobo,
+    amount: totalKobo,
     currency: PAYSTACK_CURRENCY,
     reference,
     callback_url: callbackUrl,
@@ -948,7 +1309,7 @@ async function initializeEventTicketCheckout(args: {
     secretKey: input.env.PAYSTACK_SECRET_KEY!,
     payload,
     fetchImpl: input.fetchImpl,
-    extraBody: { product: 'event_ticket', ticket_type: ticketType, event_id: eventId },
+    extraBody: { product: 'event_ticket', kind: 'order', event_id: eventId, order_id: orderId, items: orderItems, total_items: totalItems },
     checkout: {
       env: input.env,
       recordFn: input.recordCheckout,
@@ -956,8 +1317,8 @@ async function initializeEventTicketCheckout(args: {
         reference,
         user_id: verifiedUser.id,
         product: 'event_ticket',
-        product_ref: ticketType === 'TEAM' ? registrationId : ticketType,
-        amount_kobo: amountKobo,
+        product_ref: 'order_' + totalItems + '_tickets',
+        amount_kobo: totalKobo,
         metadata,
       },
     },
@@ -1044,6 +1405,289 @@ async function initializeTeamRegistrationCheckout(args: {
   })
 }
 
+async function initializeMarketplaceOrderCheckout(args: {
+  input: ProcessInitializeInput
+  verifiedUser: VerifiedPaystackUser
+  lookups: EventCheckoutLookups
+}): Promise<HandlerHttpResult> {
+  const { input, verifiedUser, lookups } = args
+  const body = input.body
+
+  // Accepts the multi-item payload { eventId?, items:[{itemId, variantId?, qty}], buyerName, pickupNote? }.
+  // The legacy single-item body { itemId, variantId?, qty } is normalised to a one-line order.
+  const rawItemsInput = Array.isArray(body.items)
+    ? body.items
+    : (() => {
+        const legacyId = typeof body.itemId === 'string'
+          ? body.itemId.trim()
+          : typeof body.item_id === 'string' ? body.item_id.trim() : ''
+        return legacyId ? [{ itemId: legacyId, variantId: body.variantId ?? body.variant_id, qty: body.qty ?? 1 }] : []
+      })()
+  if (rawItemsInput.length === 0) {
+    return { status: 400, body: { code: 'ITEMS_REQUIRED', error: 'Add at least one item to your marketplace order.' } }
+  }
+  if (rawItemsInput.length > 10) {
+    return { status: 400, body: { code: 'TOO_MANY_ITEMS', error: 'A marketplace order can include at most 10 lines.' } }
+  }
+
+  type ParsedItem = { itemId: string; variantIdRaw: string; qty: number }
+  const parsedItems: ParsedItem[] = []
+  let totalUnits = 0
+  for (const raw of rawItemsInput) {
+    if (!raw || typeof raw !== 'object') {
+      return { status: 400, body: { code: 'INVALID_ITEMS', error: 'Marketplace order items are invalid.' } }
+    }
+    const rec = raw as Record<string, unknown>
+    const itemId = typeof rec.itemId === 'string'
+      ? rec.itemId.trim()
+      : typeof rec.item_id === 'string' ? rec.item_id.trim() : ''
+    const variantIdRaw = typeof rec.variantId === 'string'
+      ? rec.variantId.trim()
+      : typeof rec.variant_id === 'string' ? rec.variant_id.trim() : ''
+    const qtyNum = typeof rec.qty === 'number' ? rec.qty : Number(rec.qty)
+    if (!itemId) {
+      return { status: 400, body: { code: 'ITEM_REQUIRED', error: 'itemId is required for marketplace checkout.' } }
+    }
+    if (!Number.isInteger(qtyNum) || qtyNum < 1 || qtyNum > MAX_MARKETPLACE_ORDER_QTY) {
+      return { status: 400, body: { code: 'INVALID_QTY', error: 'Choose a quantity between 1 and ' + MAX_MARKETPLACE_ORDER_QTY + '.' } }
+    }
+    totalUnits += qtyNum
+    if (totalUnits > MAX_MARKETPLACE_ORDER_ITEMS_UNITS) {
+      return { status: 400, body: { code: 'ORDER_TOO_LARGE', error: 'A marketplace order can include at most ' + MAX_MARKETPLACE_ORDER_ITEMS_UNITS + ' units.' } }
+    }
+    parsedItems.push({ itemId, variantIdRaw, qty: qtyNum })
+  }
+
+  const eventIdRaw = typeof body.eventId === 'string'
+    ? body.eventId.trim()
+    : typeof body.event_id === 'string' ? body.event_id.trim() : ''
+  let eventId: string | null = null
+  if (eventIdRaw) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(eventIdRaw)) {
+      return { status: 400, body: { code: 'INVALID_EVENT_ID', error: 'Invalid event id.' } }
+    }
+    const ev = await lookups.getEvent(eventIdRaw)
+    if (!ev || ev.deleted_at) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (ev.archived_at) {
+      return { status: 409, body: { code: 'EVENT_ARCHIVED', error: 'This event is archived; marketplace orders are closed.' } }
+    }
+    eventId = eventIdRaw
+  }
+
+  const pickupNoteRaw = typeof body.pickupNote === 'string'
+    ? body.pickupNote.trim()
+    : typeof body.pickup_note === 'string' ? body.pickup_note.trim() : ''
+  if (pickupNoteRaw.length > 300) {
+    return { status: 400, body: { code: 'PICKUP_NOTE_TOO_LONG', error: 'Pickup note must be 300 characters or fewer.' } }
+  }
+  const pickupNote = pickupNoteRaw || null
+
+  const listingCache = new Map<string, MarketplaceListingLookup | null>()
+  async function loadListing(id: string): Promise<MarketplaceListingLookup | null> {
+    if (listingCache.has(id)) return listingCache.get(id) ?? null
+    const row = lookups.getMarketplaceListing ? await lookups.getMarketplaceListing(id) : null
+    listingCache.set(id, row ?? null)
+    return row ?? null
+  }
+
+  type ResolvedLine = {
+    listing_id: string
+    listing_title: string
+    variant_id: string | null
+    variant_label: string | null
+    qty: number
+    unit_price_ngn: number
+    amount_kobo: number
+    fulfillment_mode: MarketplaceFulfillmentMode
+  }
+  const lines: ResolvedLine[] = []
+  const stockUsed = new Map<string, number>()
+  let sellerId: string | null = null
+
+  for (const item of parsedItems) {
+    const listing = await loadListing(item.itemId)
+    if (!listing || listing.deleted_at) {
+      return { status: 404, body: { code: 'ITEM_NOT_FOUND', error: 'Marketplace item not found.' } }
+    }
+    if (listing.seller_user_id) {
+      if (!sellerId) sellerId = listing.seller_user_id
+      else if (sellerId !== listing.seller_user_id) {
+        return { status: 400, body: { code: 'MULTI_SELLER_CART', error: 'Check out items from one seller at a time.' } }
+      }
+    }
+    if (listing.status !== 'active' || typeof listing.price_ngn !== 'number' || !Number.isFinite(listing.price_ngn) || listing.price_ngn <= 0) {
+      return { status: 409, body: { code: 'ITEM_UNAVAILABLE', error: 'This item is no longer available.' } }
+    }
+    const variants = normalizeMarketplaceVariants(listing.variants)
+    let variantId: string | null = null
+    let variantLabel: string | null = null
+    let availableStock: number
+    if (variants.length > 0) {
+      if (!item.variantIdRaw) {
+        return { status: 400, body: { code: 'VARIANT_REQUIRED', error: 'Choose a size or variant for this item.' } }
+      }
+      const variant = variants.find((v) => v.id === item.variantIdRaw)
+      if (!variant) {
+        return { status: 400, body: { code: 'VARIANT_NOT_FOUND', error: 'That variant is not available for this item.' } }
+      }
+      variantId = variant.id
+      variantLabel = variant.label
+      availableStock = variant.stock
+    } else {
+      if (item.variantIdRaw) {
+        return { status: 400, body: { code: 'VARIANT_NOT_FOUND', error: 'This item has no variants.' } }
+      }
+      availableStock = typeof listing.quantity === 'number' && Number.isFinite(listing.quantity)
+        ? Math.max(0, Math.floor(listing.quantity))
+        : 1
+    }
+    const stockKey = listing.id + '|' + (variantId ?? '')
+    const used = (stockUsed.get(stockKey) ?? 0) + item.qty
+    if (availableStock < used) {
+      const remaining = Math.max(0, availableStock - (stockUsed.get(stockKey) ?? 0))
+      return {
+        status: 409,
+        body: {
+          code: 'OUT_OF_STOCK',
+          error: availableStock <= 0 || remaining <= 0
+            ? (variantLabel ? 'That variant is sold out.' : 'This item is sold out.')
+            : 'Only ' + remaining + (variantLabel ? ' left for that variant.' : ' left in stock.'),
+        },
+      }
+    }
+    stockUsed.set(stockKey, used)
+    const unitPriceNgn = Math.round(listing.price_ngn)
+    lines.push({
+      listing_id: listing.id,
+      listing_title: listing.title,
+      variant_id: variantId,
+      variant_label: variantLabel,
+      qty: item.qty,
+      unit_price_ngn: unitPriceNgn,
+      amount_kobo: unitPriceNgn * item.qty * 100,
+      fulfillment_mode: listing.fulfillment_mode === 'preorder' ? 'preorder' : 'instant_pickup',
+    })
+  }
+
+  const totalKobo = lines.reduce((sum, line) => sum + line.amount_kobo, 0)
+  const fulfillmentMode: MarketplaceFulfillmentMode = lines.some((l) => l.fulfillment_mode === 'preorder')
+    ? 'preorder'
+    : 'instant_pickup'
+  const buyerNameRaw = typeof body.buyerName === 'string'
+    ? body.buyerName.trim()
+    : typeof body.buyer_name === 'string' ? body.buyer_name.trim() : ''
+  const buyerName = (buyerNameRaw || verifiedUser.email.split('@')[0] || 'Buyer').slice(0, 80)
+  const reference = generatePaystackReference()
+
+  let reserved: { ok: boolean; error?: string }
+  try {
+    reserved = lookups.reserveMarketplaceOrder
+      ? await lookups.reserveMarketplaceOrder({
+          reference,
+          buyer_user_id: verifiedUser.id,
+          items: lines.map((l) => ({ listing_id: l.listing_id, variant_id: l.variant_id, qty: l.qty })),
+          buyer_name: buyerName,
+          event_id: eventId,
+          pickup_note: pickupNote,
+        })
+      : { ok: false, error: 'reserve_failed' }
+  } catch {
+    reserved = { ok: false, error: 'reserve_failed' }
+  }
+  if (!reserved.ok) {
+    const errText = reserved.error ?? 'reserve_failed'
+    if (errText.includes('insufficient_stock')) {
+      return { status: 409, body: { code: 'OUT_OF_STOCK', error: 'Not enough stock left for that selection.' } }
+    }
+    if (errText.includes('variant_not_found') || errText.includes('variant_required') || errText.includes('invalid_qty')) {
+      return { status: 400, body: { code: 'VARIANT_NOT_FOUND', error: 'Choose an available variant.' } }
+    }
+    if (errText.includes('item_unavailable')) {
+      return { status: 409, body: { code: 'ITEM_UNAVAILABLE', error: 'This item is no longer available.' } }
+    }
+    if (errText.includes('event_not_found')) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (errText.includes('pickup_note_too_long') || errText.includes('invalid_items') || errText.includes('order_too_large')) {
+      return { status: 400, body: { code: 'INVALID_ITEMS', error: 'Check your order items and pickup note.' } }
+    }
+    return { status: 502, body: { code: 'ORDER_RESERVATION_FAILED', error: 'Could not reserve these items right now. Please try again.' } }
+  }
+
+  const metaItems = lines.map((l) => ({
+    listing_id: l.listing_id,
+    listing_title: l.listing_title,
+    variant_id: l.variant_id,
+    variant_label: l.variant_label,
+    qty: l.qty,
+    unit_price_ngn: l.unit_price_ngn,
+    amount_kobo: l.amount_kobo,
+    fulfillment_mode: l.fulfillment_mode,
+  }))
+  const firstLine = lines[0]!
+  const metadata: Record<string, unknown> = {
+    product: 'marketplace_order',
+    kind: 'marketplace_order',
+    order_id: reference,
+    listing_id: firstLine.listing_id,
+    listing_title: firstLine.listing_title,
+    variant_id: firstLine.variant_id,
+    variant_label: firstLine.variant_label,
+    qty: totalUnits,
+    unit_price_ngn: firstLine.unit_price_ngn,
+    total_kobo: totalKobo,
+    amount_ngn: totalKobo / 100,
+    fulfillment_mode: fulfillmentMode,
+    items: metaItems,
+    event_id: eventId,
+    pickup_note: pickupNote,
+    buyer_name: buyerName,
+    buyer_email: verifiedUser.email,
+    user_id: verifiedUser.id,
+  }
+  const payload: Record<string, unknown> = {
+    email: verifiedUser.email,
+    amount: totalKobo,
+    currency: PAYSTACK_CURRENCY,
+    reference,
+    callback_url: sanitizeCallbackUrl(body.callback_url, input.env, '/marketplace?payment=callback'),
+    metadata,
+  }
+  return initializePaystackTransaction({
+    secretKey: input.env.PAYSTACK_SECRET_KEY!,
+    payload,
+    fetchImpl: input.fetchImpl,
+    extraBody: {
+      product: 'marketplace_order',
+      order_id: reference,
+      listing_id: firstLine.listing_id,
+      listing_title: firstLine.listing_title,
+      variant_id: firstLine.variant_id,
+      variant_label: firstLine.variant_label,
+      qty: totalUnits,
+      total_kobo: totalKobo,
+      fulfillment_mode: fulfillmentMode,
+      items: metaItems,
+      event_id: eventId,
+      pickup_note: pickupNote,
+    },
+    checkout: {
+      env: input.env,
+      recordFn: input.recordCheckout,
+      record: {
+        reference,
+        user_id: verifiedUser.id,
+        product: 'marketplace_order',
+        product_ref: firstLine.listing_id + (firstLine.variant_id ? ':' + firstLine.variant_id : ''),
+        amount_kobo: totalKobo,
+        metadata,
+      },
+    },
+  })
+}
+
 export interface ProcessInitializeInput {
   method?: string
   authHeader?: string | string[]
@@ -1092,8 +1736,9 @@ function validateServerSupabase(env: PaystackEnv): { ok: true; url: string; serv
 
 export async function processPaystackInitialize(input: ProcessInitializeInput): Promise<HandlerHttpResult> {
   const productRaw = typeof input.body.product === 'string' ? input.body.product.trim() : ''
+  const isMarketplaceOrder = productRaw === 'marketplace_order'
 
-  if (productRaw === 'event_ticket' || productRaw === 'event_team_registration') {
+  if (productRaw === 'event_ticket' || productRaw === 'event_team_registration' || isMarketplaceOrder) {
     if (input.method !== 'POST') {
       return { status: 405, body: { code: 'METHOD_NOT_ALLOWED', error: 'Use POST.' } }
     }
@@ -1114,15 +1759,18 @@ export async function processPaystackInitialize(input: ProcessInitializeInput): 
 
     const isTeamReg = productRaw === 'event_team_registration'
     const isTeamTicket = productRaw === 'event_ticket' && input.body.ticket_type === 'TEAM'
-    const needed: (keyof EventCheckoutLookups)[] = isTeamReg
-      ? ['getTeamRegistration', 'getEvent', 'checkTeamCheckoutEligibility']
-      : isTeamTicket
-        ? ['getEventRegistration', 'getEvent']
-        : ['getEvent']
+    const needed: (keyof EventCheckoutLookups)[] = isMarketplaceOrder
+      ? ['getMarketplaceListing', 'reserveMarketplaceOrder']
+      : isTeamReg
+        ? ['getTeamRegistration', 'getEvent', 'checkTeamCheckoutEligibility']
+        : isTeamTicket
+          ? ['getEventRegistration', 'getEvent']
+          : ['getEvent', 'reserveTicketOrder']
     const lookups = mergeEventLookups(input.lookups, supabaseUrl, serviceRoleKey, needed)
     if (!lookups) {
-      return { status: 503, body: { code: 'SUPABASE_NOT_CONFIGURED', error: 'SUPABASE_SERVICE_ROLE_KEY is required for event checkout.' } }
+      return { status: 503, body: { code: 'SUPABASE_NOT_CONFIGURED', error: 'SUPABASE_SERVICE_ROLE_KEY is required for checkout.' } }
     }
+    if (isMarketplaceOrder) return initializeMarketplaceOrderCheckout({ input, verifiedUser, lookups })
     return isTeamReg
       ? initializeTeamRegistrationCheckout({ input, verifiedUser, lookups })
       : initializeEventTicketCheckout({ input, verifiedUser, lookups })
@@ -1253,7 +1901,16 @@ export interface WebhookStore {
   updateProfile(userId: string, patch: Record<string, unknown>): Promise<string | null>
   logActivationEvent(userId: string, update: ExtractedWebhookUpdate): Promise<void>
   /** Issue a verified tournament ticket after charge.success (HMAC payload generated server-side). */
-  issueVerifiedEventTicket?(input: EventTicketWebhookMeta & { paystack_reference: string }): Promise<{ ticket_id: string } | null>
+  issueVerifiedEventTicket?(input: EventTicketWebhookMeta & { paystack_reference: string; ticket_id?: string; order_id?: string | null }): Promise<{ ticket_id: string } | null>
+  /** Confirm a paid multi-ticket order reservation (row-locked RPC; idempotent). */
+  completeTicketOrder?(input: { reference: string }): Promise<{ ok: boolean; reason?: string; duplicate?: boolean }>
+  /** Confirm a paid marketplace order (row-locked RPC; validates paid kobo >= DB total). */
+  completeMarketplaceOrder?(input: { reference: string; paid_kobo: number }): Promise<{
+    ok: boolean
+    reason?: string
+    duplicate?: boolean
+    order?: MarketplaceOrderInfo
+  }>
   /** Mark a team registration paid after verified Paystack charge (does not rely on client flips). */
   markRegistrationPaidVerified?(input: { registration_id: string; paystack_reference: string }): Promise<boolean>
   /** Confirm an open-event delegate team registration via transactional RPC (re-checks division cap). */
@@ -1325,6 +1982,31 @@ export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: 
         /* anomaly logging must never block payment processing */
       }
     },
+    async completeTicketOrder(input) {
+      const { data, error } = await sb.rpc('complete_event_ticket_order', { p_reference: input.reference })
+      if (error) return { ok: false, reason: error.message || 'complete_failed' }
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; reason?: string; duplicate?: boolean } | null
+      if (!row) return { ok: true }
+      return {
+        ok: row.ok !== false,
+        reason: typeof row.reason === 'string' ? row.reason : undefined,
+        duplicate: Boolean(row.duplicate),
+      }
+    },
+    async completeMarketplaceOrder(input) {
+      const { data, error } = await sb.rpc('complete_marketplace_order', {
+        p_reference: input.reference,
+        p_paid_kobo: input.paid_kobo,
+      })
+      if (error) return { ok: false, reason: error.message || 'complete_failed' }
+      const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; reason?: string; duplicate?: boolean } | null
+      return {
+        ok: row?.ok !== false,
+        reason: typeof row?.reason === 'string' ? row.reason : undefined,
+        duplicate: Boolean(row?.duplicate),
+        order: marketplaceOrderInfoFromRpc(data),
+      }
+    },
     async incrementOrganizerEventCredits(userId, delta, eventKey) {
       const { error } = await sb.rpc('increment_organizer_event_credits', {
         p_user_id: userId,
@@ -1375,7 +2057,7 @@ export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: 
     },
     async issueVerifiedEventTicket(input) {
       const { randomBytes, createHmac } = await import('node:crypto')
-      const ticketId = crypto.randomUUID()
+      const ticketId = input.ticket_id ?? crypto.randomUUID()
       const hmacSecret = randomBytes(16).toString('hex')
       const message = 'GS|' + input.event_id + '|' + ticketId + '|' + input.ticket_type
       const payloadHmac = createHmac('sha256', hmacSecret).update(message).digest('hex')
@@ -1394,6 +2076,7 @@ export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: 
         payment_method: 'paystack',
         payment_reference: input.paystack_reference,
         paystack_reference: input.paystack_reference,
+        order_id: input.order_id ?? null,
         issuance_source: 'paystack_verified',
         issued_by: null,
         issued_at: new Date().toISOString(),
@@ -1407,6 +2090,12 @@ export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: 
         snack_redemption_synced: false,
         gate_conflict: false,
         snack_conflict: false,
+      }
+      if (input.ticket_id) {
+        // Deterministic per-unit ID: retries of the same order upsert the same pass row.
+        const { error: idErr } = await sb.from('tickets').upsert(row, { onConflict: 'id' }).select('id').maybeSingle()
+        if (idErr) return null
+        return { ticket_id: ticketId }
       }
       const { error } = await sb.from('tickets').upsert(row, { onConflict: 'paystack_reference' }).select('id').maybeSingle()
       // Fallback: plain insert if unique on paystack_reference is absent
@@ -1475,10 +2164,190 @@ function sameTimestamp(a: string | null | undefined, b: string | null | undefine
  * Enforces charge.success-only, NGN currency, server-derived minimum amount,
  * reference-scoped idempotency (paystack_webhook_events) and monotonic payment state.
  */
+async function processEventTicketOrderWebhook(args: {
+  reference: string
+  meta: Record<string, unknown>
+  fallbackEmail: string | null
+  amountKobo: number
+  store: WebhookStore
+  metaUserId: string | null
+}): Promise<HandlerHttpResult> {
+  const { reference, meta, fallbackEmail, amountKobo, store, metaUserId } = args
+  if (!store.issueVerifiedEventTicket) {
+    return { status: 200, body: { received: true, updated: false, reason: 'ticket_store_unavailable' } }
+  }
+  const eventId = typeof meta.event_id === 'string' ? meta.event_id.trim() : ''
+  const orderId = typeof meta.order_id === 'string' && meta.order_id.trim() ? meta.order_id.trim() : reference
+  const buyerName = typeof meta.buyer_name === 'string' && meta.buyer_name.trim()
+    ? meta.buyer_name.trim()
+    : (typeof meta.attendee_name === 'string' && meta.attendee_name.trim() ? meta.attendee_name.trim() : 'Guest')
+  const normalized = normalizeTicketOrderItems(Array.isArray(meta.items) ? meta.items : null)
+  if (!eventId || !normalized.ok) {
+    return { status: 200, body: { received: true, updated: false, reason: 'invalid_ticket_metadata' } }
+  }
+  const items = normalized.items
+  const expectedKobo = computeTicketOrderTotalKobo(items)
+  if (amountKobo < expectedKobo) {
+    await logPaymentAnomalySafely(store, {
+      reference, product: 'event_ticket', reason: 'amount_mismatch',
+      user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta, expected_kobo: expectedKobo },
+    })
+    return { status: 200, body: { received: true, updated: false, reason: 'amount_mismatch' } }
+  }
+  const units = expandTicketOrderUnits(items)
+  const rawNames = Array.isArray(meta.attendee_names) ? meta.attendee_names : []
+  const attendeeNames = units.map((_, i) => {
+    const custom = typeof rawNames[i] === 'string' ? String(rawNames[i]).trim() : ''
+    return (custom || buyerName).slice(0, 80)
+  })
+  const attendeeEmail = typeof meta.attendee_email === 'string' ? meta.attendee_email : fallbackEmail
+
+  const ticketEventKey = 'charge.success:' + reference + ':event_ticket'
+  const claim = await claimWebhookEventSafely(store, {
+    event_key: ticketEventKey,
+    reference,
+    event: 'charge.success',
+    user_id: metaUserId,
+  })
+  if (!claim.ok) return { status: 500, body: { received: false, error: 'webhook_claim_failed' } }
+  if (!claim.claimed) return { status: 200, body: { received: true, updated: false, duplicate: true } }
+
+  if (store.completeTicketOrder) {
+    let completion: { ok: boolean; reason?: string; duplicate?: boolean }
+    try {
+      completion = await store.completeTicketOrder({ reference })
+    } catch {
+      completion = { ok: false, reason: 'order_completion_exception' }
+    }
+    if (!completion.ok) {
+      const reason = completion.reason ?? 'order_completion_failed'
+      const permanent = reason.includes('insufficient_stock') || reason.includes('order_not_found') ||
+        reason.includes('event_closed') || reason.includes('invalid_items') ||
+        reason.includes('order_failed') || reason.includes('order_abandoned')
+      if (!permanent) {
+        await releaseWebhookEventSafely(store, ticketEventKey)
+        return { status: 500, body: { received: false, error: 'ticket_order_confirmation_failed', reason } }
+      }
+      const anomalyReason = reason.includes('insufficient_stock') ? 'ticket_stock_exhausted_refund_required' : reason
+      await logPaymentAnomalySafely(store, {
+        reference, product: 'event_ticket', reason: anomalyReason,
+        user_id: metaUserId, amount_kobo: amountKobo, metadata: { ...meta, order_id: orderId },
+      })
+      return { status: 200, body: { received: true, updated: false, reason: anomalyReason, order_id: orderId } }
+    }
+  }
+
+  const tickets: { id: string; tier: EventTicketPriceType; attendee_name: string }[] = []
+  for (let i = 0; i < units.length; i++) {
+    const tier = units[i]
+    const ticketId = deterministicTicketId(reference, i)
+    let issued: { ticket_id: string } | null
+    try {
+      issued = await store.issueVerifiedEventTicket({
+        event_id: eventId,
+        ticket_type: tier,
+        attendee_name: attendeeNames[i],
+        attendee_email: attendeeEmail,
+        amount_ngn: EVENT_TICKET_PRICES_KOBO[tier] / 100,
+        has_snack_pack: tier === 'SNACK_PACK',
+        registration_id: null,
+        user_id: metaUserId,
+        paystack_reference: reference,
+        ticket_id: ticketId,
+        order_id: orderId,
+      })
+    } catch {
+      issued = null
+    }
+    if (!issued) {
+      await releaseWebhookEventSafely(store, ticketEventKey)
+      return {
+        status: 500,
+        body: { received: false, updated: false, error: 'ticket_issuance_failed', order_id: orderId, issued_count: tickets.length },
+      }
+    }
+    tickets.push({ id: issued.ticket_id || ticketId, tier, attendee_name: attendeeNames[i] })
+  }
+  await markCheckoutCompletedSafely(store, reference)
+  return {
+    status: 200,
+    body: {
+      received: true,
+      updated: true,
+      order_id: orderId,
+      ticket_id: tickets[0]?.id ?? null,
+      ticket_ids: tickets.map((t) => t.id),
+      tickets,
+      total_items: tickets.length,
+    },
+  }
+}
+
+async function processMarketplaceOrderWebhook(args: {
+  reference: string
+  amountKobo: number
+  metaUserId: string | null
+  meta: Record<string, unknown>
+  store: WebhookStore
+}): Promise<HandlerHttpResult> {
+  const { reference, amountKobo, metaUserId, meta, store } = args
+  if (!store.completeMarketplaceOrder) {
+    return { status: 200, body: { received: true, updated: false, reason: 'marketplace_store_unavailable' } }
+  }
+  const eventKey = 'charge.success:' + reference + ':marketplace_order'
+  const claim = await claimWebhookEventSafely(store, {
+    event_key: eventKey,
+    reference,
+    event: 'charge.success',
+    user_id: metaUserId,
+  })
+  if (!claim.ok) return { status: 500, body: { received: false, error: 'webhook_claim_failed' } }
+  const replay = !claim.claimed
+
+  let completion: { ok: boolean; reason?: string; duplicate?: boolean; order?: MarketplaceOrderInfo }
+  try {
+    completion = await store.completeMarketplaceOrder({ reference, paid_kobo: amountKobo })
+  } catch {
+    completion = { ok: false, reason: 'marketplace_order_completion_exception' }
+  }
+  if (!completion.ok) {
+    const reason = completion.reason ?? 'marketplace_order_completion_failed'
+    const permanent = reason.includes('order_not_found') || reason.includes('amount_mismatch') ||
+      reason.includes('order_cancelled') || reason.includes('order_refunded')
+    if (!permanent) {
+      if (claim.claimed) await releaseWebhookEventSafely(store, eventKey)
+      return { status: 500, body: { received: false, error: 'marketplace_order_confirmation_failed', reason } }
+    }
+    await logPaymentAnomalySafely(store, {
+      reference,
+      product: 'marketplace_order',
+      reason: reason.includes('amount_mismatch') ? 'amount_mismatch' : reason,
+      user_id: metaUserId,
+      amount_kobo: amountKobo,
+      metadata: { ...meta },
+    })
+    return { status: 200, body: { received: true, updated: false, reason, marketplace_order: completion.order ?? null } }
+  }
+  if (replay) {
+    return { status: 200, body: { received: true, updated: false, duplicate: true, marketplace_order: completion.order ?? null } }
+  }
+  await markCheckoutCompletedSafely(store, reference)
+  return {
+    status: 200,
+    body: {
+      received: true,
+      updated: true,
+      duplicate: completion.duplicate === true,
+      order_id: completion.order?.order_id,
+      marketplace_order: completion.order ?? null,
+    },
+  }
+}
+
 async function processEventProductWebhook(args: {
   payload: PaystackWebhookPayload
   meta: Record<string, unknown>
-  product: 'event_ticket' | 'event_team_registration'
+  product: 'event_ticket' | 'event_team_registration' | 'marketplace_order'
   env: PaystackEnv
   store?: WebhookStore
 }): Promise<HandlerHttpResult | null> {
@@ -1506,6 +2375,10 @@ async function processEventProductWebhook(args: {
     const server = validateServerSupabase(env)
     if (!server.ok) return server.result
     store = createSupabaseWebhookStore(server.url, server.serviceRoleKey)
+  }
+
+  if (product === 'marketplace_order') {
+    return processMarketplaceOrderWebhook({ reference, amountKobo, metaUserId, meta, store })
   }
 
   if (product === 'event_team_registration') {
@@ -1600,6 +2473,16 @@ async function processEventProductWebhook(args: {
 
   // event_ticket
   if (!store.issueVerifiedEventTicket) return null
+  if (Array.isArray(meta.items) || meta.kind === 'order') {
+    return processEventTicketOrderWebhook({
+      reference,
+      meta,
+      fallbackEmail: typeof data.customer?.email === 'string' ? data.customer.email : null,
+      amountKobo,
+      store,
+      metaUserId,
+    })
+  }
   const eventId = typeof meta.event_id === 'string' ? meta.event_id.trim() : ''
   const ticketType = typeof meta.ticket_type === 'string' ? meta.ticket_type.trim() : ''
   const attendeeName = typeof meta.attendee_name === 'string' ? meta.attendee_name.trim() : ''
@@ -1776,7 +2659,7 @@ export async function processPaystackEventPayload(input: {
   if (!update) {
     const meta = (payload?.data?.metadata ?? {}) as Record<string, unknown>
     const product = typeof meta.product === 'string' ? meta.product.trim() : ''
-    if (product === 'event_ticket' || product === 'event_team_registration') {
+    if (product === 'event_ticket' || product === 'event_team_registration' || product === 'marketplace_order') {
       const handled = await processEventProductWebhook({
         payload,
         meta,
@@ -2147,7 +3030,8 @@ export async function processPaystackVerify(input: PaystackVerifyInput): Promise
   const productRaw = typeof metadata.product === 'string' ? metadata.product.trim() : ''
   const planCodeRaw = typeof metadata.plan_code === 'string' ? metadata.plan_code.trim() : ''
   const isSubscription = Boolean(planCodeRaw && Object.prototype.hasOwnProperty.call(PLAN_CATALOG, planCodeRaw))
-  const isEventProduct = productRaw === 'event_ticket' || productRaw === 'event_team_registration'
+  const isEventProduct = productRaw === 'event_ticket' || productRaw === 'event_team_registration' ||
+    productRaw === 'marketplace_order'
   if (!isSubscription && !isEventProduct) {
     return { status: 400, body: { code: 'UNKNOWN_PAYMENT_PRODUCT', error: 'This payment is not a goodStat checkout.' } }
   }
@@ -2189,6 +3073,8 @@ export async function processPaystackVerify(input: PaystackVerifyInput): Promise
       reason,
       ticket_id: body.ticket_id,
       registration_id: body.registration_id,
+      order_id: body.order_id,
+      marketplace_order: body.marketplace_order,
     },
   }
 }

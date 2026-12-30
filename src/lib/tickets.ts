@@ -20,6 +20,76 @@ export const SPECTATOR_REG_PRICE_NGN = 1000
 export const SPECTATOR_VIP_PRICE_NGN = 2500
 export const SNACK_PACK_PRICE_NGN = 2000
 
+export type PurchasableTicketTier = 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
+export const PURCHASABLE_TICKET_TIERS: readonly PurchasableTicketTier[] = ['SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
+export const TICKET_TIER_PRICES_NGN: Record<PurchasableTicketTier, number> = {
+  SPECTATOR_REG: SPECTATOR_REG_PRICE_NGN,
+  SPECTATOR_VIP: SPECTATOR_VIP_PRICE_NGN,
+  SNACK_PACK: SNACK_PACK_PRICE_NGN,
+}
+/** Per-order limit per tier (server + UI enforce the same value). */
+export const MAX_TICKETS_PER_TIER_PER_ORDER = 10
+/** Fallback stock caps when an event row has no explicit caps (matches migration 0028 defaults). */
+export const DEFAULT_TICKET_STOCK_CAPS: Record<PurchasableTicketTier, number> = {
+  SPECTATOR_REG: 100,
+  SPECTATOR_VIP: 50,
+  SNACK_PACK: 100,
+}
+
+export function isPurchasableTicketTier(value: unknown): value is PurchasableTicketTier {
+  return value === 'SPECTATOR_REG' || value === 'SPECTATOR_VIP' || value === 'SNACK_PACK'
+}
+
+export interface TicketStockEventCaps {
+  ticket_cap_reg?: number | null
+  ticket_cap_vip?: number | null
+  ticket_cap_snack?: number | null
+}
+
+export function eventTicketStockCaps(ev: TicketStockEventCaps): Record<PurchasableTicketTier, number> {
+  return {
+    SPECTATOR_REG: typeof ev.ticket_cap_reg === 'number' && ev.ticket_cap_reg >= 0 ? ev.ticket_cap_reg : DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG,
+    SPECTATOR_VIP: typeof ev.ticket_cap_vip === 'number' && ev.ticket_cap_vip >= 0 ? ev.ticket_cap_vip : DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP,
+    SNACK_PACK: typeof ev.ticket_cap_snack === 'number' && ev.ticket_cap_snack >= 0 ? ev.ticket_cap_snack : DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK,
+  }
+}
+
+/** Count non-deleted, non-refunded issued tickets per purchasable tier. */
+export function countIssuedTicketsByTier(
+  tickets: readonly Pick<EventTicket, 'ticket_type' | 'has_snack_pack' | 'deleted_at' | 'payment_status'>[],
+): Record<PurchasableTicketTier, number> {
+  const counts: Record<PurchasableTicketTier, number> = { SPECTATOR_REG: 0, SPECTATOR_VIP: 0, SNACK_PACK: 0 }
+  for (const t of tickets) {
+    if (t.deleted_at || t.payment_status === 'refunded') continue
+    if (t.ticket_type === 'SPECTATOR_REG') counts.SPECTATOR_REG++
+    else if (t.ticket_type === 'SPECTATOR_VIP') counts.SPECTATOR_VIP++
+    if (t.ticket_type === 'SNACK_PACK' || t.has_snack_pack) counts.SNACK_PACK++
+  }
+  return counts
+}
+
+export function eventTicketStockRemaining(
+  ev: TicketStockEventCaps,
+  tickets: readonly Pick<EventTicket, 'ticket_type' | 'has_snack_pack' | 'deleted_at' | 'payment_status'>[],
+): Record<PurchasableTicketTier, number> {
+  const caps = eventTicketStockCaps(ev)
+  const issued = countIssuedTicketsByTier(tickets)
+  return {
+    SPECTATOR_REG: Math.max(0, caps.SPECTATOR_REG - issued.SPECTATOR_REG),
+    SPECTATOR_VIP: Math.max(0, caps.SPECTATOR_VIP - issued.SPECTATOR_VIP),
+    SNACK_PACK: Math.max(0, caps.SNACK_PACK - issued.SNACK_PACK),
+  }
+}
+
+/** Expand `{ tier, qty }` order items into one entry per ticket (items order preserved). */
+export function expandTicketOrderItems(items: readonly { tier: PurchasableTicketTier; qty: number }[]): PurchasableTicketTier[] {
+  const out: PurchasableTicketTier[] = []
+  for (const item of items) {
+    for (let i = 0; i < item.qty; i++) out.push(item.tier)
+  }
+  return out
+}
+
 export const TICKET_TIER_LABELS: Record<TicketPassType, string> = {
   TEAM: 'TEAM',
   SPECTATOR_REG: 'REG',
@@ -440,4 +510,11 @@ export function buildTournamentBackupCsv(input: {
   }
 
   return lines.join('\r\n')
+}
+
+/** Human label for a purchasable ticket tier (UI steppers & pass headers). */
+export function formatTicketTierLabel(tier: PurchasableTicketTier): string {
+  if (tier === 'SPECTATOR_REG') return 'Regular Spectator'
+  if (tier === 'SPECTATOR_VIP') return 'VIP / Elevated'
+  return 'Fuel Pack'
 }

@@ -36,10 +36,10 @@ beforeEach(async () => {
 })
 
 describe('event creation competition rules', () => {
-  it('shows the rules section with the coach toggle off and no team counts until a division is picked', async () => {
+  it('shows the rules section with the coach cap locked on and no team counts until a division is picked', async () => {
     await openCreateForm()
     expect(screen.getByTestId('competition-rules-fields')).toBeInTheDocument()
-    expect(screen.getByTestId('coach-cap-toggle')).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByTestId('coach-cap-locked')).toHaveTextContent('Coach is always included')
     expect(screen.queryByLabelText('Male teams')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Female teams')).not.toBeInTheDocument()
   })
@@ -60,18 +60,21 @@ describe('event creation competition rules', () => {
 
     await userEvent.type(screen.getByLabelText('Male teams'), '0')
     await userEvent.type(screen.getByLabelText('Female teams'), '6')
-    await userEvent.type(screen.getByLabelText('Required players per team'), '8')
-    await userEvent.type(screen.getByLabelText('Minimum female players per team'), '9')
+    await userEvent.type(screen.getByLabelText('Male min players'), '6')
+    await userEvent.type(screen.getByLabelText('Male max players'), '10')
+    await userEvent.type(screen.getByLabelText('Female min players'), '8')
+    await userEvent.type(screen.getByLabelText('Female max players'), '7')
     await submit()
     await new Promise((r) => setTimeout(r, 300))
     expect(await screen.findByText(/Male team count must be a whole number/)).toBeInTheDocument()
-    expect(screen.getByText(/Minimum female players cannot be more than/)).toBeInTheDocument()
+    expect(screen.getByText(/Male min players must be between 7 and 10/)).toBeInTheDocument()
+    expect(screen.getByText(/Female max players must be at least Female min players/)).toBeInTheDocument()
     expect(await db.events.count()).toBe(0)
 
     await userEvent.click(screen.getByRole('radio', { name: 'All Male' }))
     expect(screen.queryByLabelText('Female teams')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Minimum female players per team')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Female teams')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Female min players')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Female max players')).not.toBeInTheDocument()
   })
 
   it('saves valid mixed rules on the created event', async () => {
@@ -79,16 +82,19 @@ describe('event creation competition rules', () => {
     await userEvent.click(screen.getByRole('radio', { name: 'Mixed' }))
     await userEvent.type(screen.getByLabelText('Male teams'), '10')
     await userEvent.type(screen.getByLabelText('Female teams'), '6')
-    await userEvent.type(screen.getByLabelText('Required players per team'), '8')
-    await userEvent.type(screen.getByLabelText('Minimum female players per team'), '2')
+    await userEvent.type(screen.getByLabelText('Male min players'), '7')
+    await userEvent.type(screen.getByLabelText('Male max players'), '10')
+    await userEvent.type(screen.getByLabelText('Female min players'), '7')
+    await userEvent.type(screen.getByLabelText('Female max players'), '8')
     await userEvent.click(screen.getByTestId('prize-percent-70'))
     await userEvent.type(screen.getByLabelText('Custom rules (optional)'), 'No zone defence.\nBring water.')
     await submit()
     await waitFor(async () => expect(await db.events.count()).toBe(1))
     const ev = (await db.events.toArray())[0]
     expect(ev.competition_rules).toMatchObject({
-      gender_division: 'mixed', male_team_count: 10, female_team_count: 6, roster_size: 8, min_female_players: 2,
-      coach_counts_toward_cap: false, prize_percent: 70, custom_rules: 'No zone defence.\nBring water.',
+      gender_division: 'mixed', male_team_count: 10, female_team_count: 6, roster_size: 10,
+      male_min_players: 7, male_max_players: 10, female_min_players: 7, female_max_players: 8,
+      coach_counts_toward_cap: true, prize_percent: 70, custom_rules: 'No zone defence.\nBring water.',
     })
     // The overview shows the saved rules.
     expect(await screen.findByTestId('competition-rules-block')).toBeInTheDocument()

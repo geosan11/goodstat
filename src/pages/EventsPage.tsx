@@ -9,9 +9,13 @@ import { computeEventPool, formatNaira, matchesOrganizerInvite, normalizeContact
 import type { EventOrganizer, GoodstatEvent } from '../lib/types'
 import { CourtPickerField, type CourtChoice } from '../components/CourtPickerSheet'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
+import { EventLaunchChatbot } from '../components/EventLaunchChatbot'
+import { DEFAULT_EVENT_DRAFT, draftToRulesDraft, type EventDraft } from '../lib/eventDraft'
+import { customCourtChoice } from '../components/CourtPickerSheet'
+import { TEAM_ENTRY_FEE_NGN } from '../lib/competitionRules'
 import { EventBannerField } from '../components/EventBannerField'
 import { usePagedList, type PageCursor } from '../lib/listPaging'
-import { loadEventsPage, type PagedEvent } from '../lib/eventsPaging'
+import { isEventInHistory, loadEventsPage, type EventScope, type PagedEvent } from '../lib/eventsPaging'
 import { ListLoadMore } from '../components/ListLoadMore'
 import { EMPTY_COMPETITION_RULES_DRAFT, deriveEventMaxPlayers, validateCompetitionRulesDraft, type CompetitionRulesDraft, type CompetitionRulesErrors } from '../lib/competitionRules'
 
@@ -45,6 +49,7 @@ export function EventsPage() {
     return [...rows.values()]
   }, [uid, user?.email, profile?.handle], [])
 
+  const [scope, setScope] = useState<EventScope>('upcoming')
   const [filter, setFilter] = useState<EventFilter>('all')
   const [createOpen, setCreateOpen] = useState(false)
   const [showOptional, setShowOptional] = useState(false)
@@ -54,7 +59,7 @@ export function EventsPage() {
   const [courtChoice, setCourtChoice] = useState<CourtChoice | null>(null)
   const court = courtChoice?.name ?? ''
   const [eventDate, setEventDate] = useState(defaultEventDateInput)
-  const [fee, setFee] = useState('5000')
+  const [fee, setFee] = useState('30000')
   const [jerseyNotes, setJerseyNotes] = useState('')
   const [bankInfo, setBankInfo] = useState('')
   const [err, setErr] = useState<string | null>(null)
@@ -62,6 +67,7 @@ export function EventsPage() {
   const [rulesDraft, setRulesDraft] = useState<CompetitionRulesDraft>(EMPTY_COMPETITION_RULES_DRAFT)
   const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
   const [bannerUrl, setBannerUrl] = useState<string | null>(null)
+  const [aiDraft, setAiDraft] = useState<EventDraft>(DEFAULT_EVENT_DRAFT)
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -77,10 +83,10 @@ export function EventsPage() {
 
   // Batch loading: first 10 events from local Dexie, then the next 10 near the bottom.
   const loadPage = useCallback(
-    (cursor: PageCursor | null) => loadEventsPage(cursor, filter, uid, identity),
-    [filter, uid, identity],
+    (cursor: PageCursor | null) => loadEventsPage(cursor, filter, uid, identity, undefined, scope),
+    [filter, uid, identity, scope],
   )
-  const paged = usePagedList<PagedEvent>(loadPage, filter + '|' + (uid ?? '') + '|' + (identity.email ?? '') + '|' + (identity.handle ?? ''))
+  const paged = usePagedList<PagedEvent>(loadPage, scope + '|' + filter + '|' + (uid ?? '') + '|' + (identity.email ?? '') + '|' + (identity.handle ?? ''))
   const filteredEvents = paged.items
 
   const inviteEventIds = pendingInvites.map((o) => o.event_id).join('|')
@@ -93,6 +99,56 @@ export function EventsPage() {
     () => new Map(inviteEvents.filter((e) => e != null && !e.deleted_at).map((e) => [e!.id, e! as GoodstatEvent])),
     [inviteEvents],
   )
+
+  function applyDraftToForm(d: EventDraft) {
+    setTitle(d.title)
+    setCourtChoice(d.court_name.trim() ? customCourtChoice(d.court_name) : null)
+    if (d.event_date) setEventDate(d.event_date)
+    setFee(String(d.team_fee_ngn || TEAM_ENTRY_FEE_NGN))
+    setJerseyNotes(d.jersey_notes)
+    setBankInfo(d.bank_account_info)
+    setRulesDraft(draftToRulesDraft(d))
+    setRulesErrors({})
+  }
+
+  async function launchFromDraft(d: EventDraft) {
+    setErr(null)
+    if (!d.title.trim()) { setErr('Give your event a title.'); return }
+    if (!d.court_name.trim()) { setErr('Enter the court or venue name.'); return }
+    const rulesCheck = validateCompetitionRulesDraft(draftToRulesDraft(d))
+    setRulesErrors(rulesCheck.errors)
+    if (!rulesCheck.ok || !rulesCheck.rules) { setErr('Check the competition rules — missing division or team counts.'); return }
+    applyDraftToForm(d)
+    setCreating(true)
+    try {
+      const actor = await getLocalUserId(user?.id ?? null)
+      const hostName = profile?.display_name?.trim() || (profile?.handle ? '@' + profile.handle : null) || user?.email?.split('@')[0] || 'Host'
+      const isoDate = d.event_date ? new Date(d.event_date).toISOString() : new Date().toISOString()
+      const created = await createEventLocal({
+        host_user_id: actor,
+        host_name: hostName,
+        title: d.title,
+        court_name: d.court_name,
+        event_date: isoDate,
+        registration_fee_ngn: TEAM_ENTRY_FEE_NGN,
+        max_players: deriveEventMaxPlayers(rulesCheck.rules),
+        jersey_notes: d.jersey_notes,
+        bank_account_info: d.bank_account_info,
+        competition_rules: rulesCheck.rules,
+        banner_url: bannerUrl,
+        ticket_cap_reg: d.ticket_cap_reg,
+        ticket_cap_vip: d.ticket_cap_vip,
+        ticket_cap_snack: d.ticket_cap_snack,
+      })
+      setCreateOpen(false)
+      setAiDraft(DEFAULT_EVENT_DRAFT)
+      navigate('/events/' + created.id)
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : 'Could not create event.')
+    } finally {
+      setCreating(false)
+    }
+  }
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
@@ -123,6 +179,9 @@ export function EventsPage() {
         bank_account_info: bankInfo,
         competition_rules: rulesCheck.rules,
         banner_url: bannerUrl,
+        ticket_cap_reg: aiDraft.ticket_cap_reg,
+        ticket_cap_vip: aiDraft.ticket_cap_vip,
+        ticket_cap_snack: aiDraft.ticket_cap_snack,
       })
       setCreateOpen(false)
       setTitle('')
@@ -132,6 +191,7 @@ export function EventsPage() {
       setRulesDraft(EMPTY_COMPETITION_RULES_DRAFT)
       setRulesErrors({})
       setBannerUrl(null)
+      setAiDraft(DEFAULT_EVENT_DRAFT)
       navigate('/events/' + created.id)
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not create event.')
@@ -168,9 +228,16 @@ export function EventsPage() {
           <div>
             <h2 className="section-title">Launch a Competition Event</h2>
             <p className="mt-0.5 text-xs text-muted">
-              Collect registrations, issue reg numbers, and invite co-organizers.
+              Collect team registrations (₦30,000 flat per team), issue reg numbers, and sell spectator tickets.
             </p>
           </div>
+
+          <EventLaunchChatbot
+            draft={aiDraft}
+            onDraftChange={setAiDraft}
+            onApplyToForm={applyDraftToForm}
+            onLaunch={launchFromDraft}
+          />
 
           <EventBannerField value={bannerUrl} onChange={setBannerUrl} userId={uid} />
 
@@ -263,6 +330,25 @@ export function EventsPage() {
         </form>
       )}
 
+      <div className="flex items-center gap-1 rounded-full border border-line bg-surface-2 p-1" role="tablist" aria-label="Event history" data-testid="events-scope-tabs">
+        {(['upcoming', 'history'] as EventScope[]).map((s) => (
+          <button
+            key={s}
+            type="button"
+            role="tab"
+            aria-selected={scope === s}
+            data-testid={'events-scope-' + s}
+            onClick={() => setScope(s)}
+            className={
+              'min-h-9 flex-1 rounded-full px-3 text-xs font-extrabold transition-colors ' +
+              (scope === s ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
+            }
+          >
+            {s === 'upcoming' ? 'Upcoming' : 'History'}
+          </button>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter events">
         {([
           ['all', 'All'],
@@ -290,9 +376,11 @@ export function EventsPage() {
 
       {paged.loading ? null : filteredEvents.length === 0 ? (
         <div className="card space-y-2 py-8 text-center">
-          <p className="text-sm font-bold text-fg">No events here yet</p>
+          <p className="text-sm font-bold text-fg">{scope === 'history' ? 'No archived events yet' : 'No events here yet'}</p>
           <p className="text-xs text-muted">
-            Tap <span className="font-semibold text-fg">+ Launch Event</span> to open registration, issue player numbers, and invite co-organizers.
+            {scope === 'history'
+              ? 'Completed events archived to History will appear here read-only with their brackets, rosters, stats, ticket logs and payouts.'
+              : 'Tap + Launch Event to open registration, issue player numbers, and invite co-organizers.'}
           </p>
         </div>
       ) : (
@@ -329,7 +417,7 @@ export function EventsPage() {
                             ? 'bg-ok/15 text-ok'
                             : 'bg-surface-2 text-muted')
                         }>
-                          {pool.isFull && ev.status === 'open' ? 'Full' : ev.status}
+                          {isEventInHistory(ev) ? 'Archived' : pool.isFull && ev.status === 'open' ? 'Full' : ev.status}
                         </span>
                         {isHost && (
                           <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand">

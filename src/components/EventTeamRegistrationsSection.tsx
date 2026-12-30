@@ -31,6 +31,8 @@ interface Props {
   defaultEntryFeeNgn: number
   currentUserId: string | null
   canManageEvent: boolean
+  /** Archived/completed events show a read-only summary (no edits, payments or invites). */
+  readOnly?: boolean
 }
 
 export function EventTeamRegistrationsSection({
@@ -40,6 +42,7 @@ export function EventTeamRegistrationsSection({
   defaultEntryFeeNgn,
   currentUserId,
   canManageEvent,
+  readOnly = false,
 }: Props) {
   const { session } = useAuth()
   const [divisions, setDivisions] = useState<EventDivisionConfig[]>([])
@@ -63,9 +66,9 @@ export function EventTeamRegistrationsSection({
   const [divInput, setDivInput] = useState('')
   const [capInput, setCapInput] = useState('16')
   const [feeInput, setFeeInput] = useState(String(defaultEntryFeeNgn || 0))
-  const [minPlayersInput, setMinPlayersInput] = useState('5')
+  const [minPlayersInput, setMinPlayersInput] = useState('7')
   const [maxPlayersInput, setMaxPlayersInput] = useState('10')
-  const [coachCountsInput, setCoachCountsInput] = useState(false)
+  const [coachCountsInput, setCoachCountsInput] = useState(true)
   const [filterDivision, setFilterDivision] = useState('')
   const [filterStatus, setFilterStatus] = useState<TeamPaymentStatus | ''>('')
   const [payRefs, setPayRefs] = useState<Record<string, string>>({})
@@ -302,6 +305,44 @@ export function EventTeamRegistrationsSection({
     }
   }
 
+  if (readOnly) {
+    const teams = orgTeams.length > 0 ? orgTeams : myTeams
+    return (
+      <div className="space-y-3" data-testid="event-team-registrations-section">
+        <div className="space-y-1">
+          <h2 className="type-section">Team Registrations</h2>
+          <p className="type-meta text-muted">Archived history — team entries are read-only.</p>
+        </div>
+        {teams.length === 0 ? (
+          <p className="type-meta text-muted">No team registrations recorded.</p>
+        ) : (
+          <ul className="card divide-y divide-line p-0">
+            {teams.map((team) => (
+              <li key={team.id} className="flex items-center justify-between gap-3 p-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-extrabold text-fg">{team.team_name}</p>
+                  <p className="type-meta text-muted">
+                    {team.division.toUpperCase()} · {team.members.filter((m) => m.role === 'player').length + '/' + team.max_players}P
+                    {team.members.some((m) => m.role === 'coach') ? ' · 1/1C' : ''}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <span className={
+                    'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
+                    (team.payment_status === 'paid' ? 'bg-ok/15 text-ok' : team.payment_status === 'refunded' ? 'bg-danger/15 text-danger' : 'bg-surface-2 text-muted')
+                  }>
+                    {team.payment_status}
+                  </span>
+                  <p className="type-meta mt-0.5 tabular-nums text-muted">{formatNaira(team.amount_ngn)}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-4" data-testid="event-team-registrations-section">
       <div className="space-y-1">
@@ -326,6 +367,17 @@ export function EventTeamRegistrationsSection({
       {loading && myTeams.length === 0 && orgTeams.length === 0 && (
         <p className="type-meta text-muted">Loading team registrations…</p>
       )}
+
+      <details className="card space-y-1.5 !p-3" data-testid="team-entry-instructions">
+        <summary className="cursor-pointer text-xs font-extrabold text-fg">
+          How team entry works · {formatNaira(defaultEntryFeeNgn || 0)} flat per team · 7–10 players
+        </summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-muted">
+          <li>Captain creates the team in a division and pays the flat team fee via Paystack (one payment per team).</li>
+          <li>After payment is confirmed, share the team invite link (<code>/events/team-join/:token</code>) with teammates.</li>
+          <li>Teammates sign in to goodStat and accept the invite into the roster — minimum {7} players, maximum {10} including the coach.</li>
+        </ol>
+      </details>
 
       {!eventLocked && divisions.length > 0 && (
         <form onSubmit={handleCreateTeam} className="card space-y-3">
@@ -552,8 +604,8 @@ export function EventTeamRegistrationsSection({
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <input
                 type="number"
-                min={1}
-                max={50}
+                min={7}
+                max={10}
                 value={minPlayersInput}
                 onChange={(e) => setMinPlayersInput(e.target.value)}
                 placeholder="Min players"
@@ -563,8 +615,8 @@ export function EventTeamRegistrationsSection({
               />
               <input
                 type="number"
-                min={1}
-                max={50}
+                min={7}
+                max={10}
                 value={maxPlayersInput}
                 onChange={(e) => setMaxPlayersInput(e.target.value)}
                 placeholder="Max players"
@@ -576,7 +628,7 @@ export function EventTeamRegistrationsSection({
                 <input
                   type="checkbox"
                   checked={coachCountsInput}
-                  onChange={(e) => setCoachCountsInput(e.target.checked)}
+                  onChange={() => setCoachCountsInput(true)}
                 />
                 Coach counts in cap
               </label>

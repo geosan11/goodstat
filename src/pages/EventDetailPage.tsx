@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventBannerField } from '../components/EventBannerField'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addChecklistItemLocal,
@@ -21,14 +21,17 @@ import {
 } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { syncNow } from '../lib/sync'
+import { buildTeamInviteUrl, fetchMyEventTeamRegistrations } from '../lib/eventTeamRegistrations'
+import { isSupabaseConfigured } from '../lib/supabase'
 import { verifyPaystackPayment } from '../lib/paystack'
+import { archiveEventForActor, deleteEventForActor, getEventRetentionState, type EventRetentionState } from '../lib/eventRetention'
 import { registrationPrefillFromProfile } from '../lib/onboarding'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { EventBracketTab } from '../components/EventBracketTab'
 import { EventTicketsSection } from '../components/EventTicketsSection'
 import { EventTeamRegistrationsSection } from '../components/EventTeamRegistrationsSection'
-import { matchesEventStaff } from '../lib/tickets'
+import { computeTournamentProgress, eventTicketStockRemaining, formatTicketTierLabel, matchesEventStaff, PURCHASABLE_TICKET_TIERS, TICKET_TIER_PRICES_NGN, TOURNAMENT_TEAM_CAP } from '../lib/tickets'
 import {
   computeEventPool,
   formatNaira,
@@ -40,11 +43,12 @@ import {
 } from '../lib/events'
 import type { EventOrganizer, JerseySize } from '../lib/types'
 import {
-  ENTRY_FEE_PER_PLAYER_NGN,
+  TEAM_ENTRY_FEE_NGN,
+  TEAM_MIN_PLAYERS,
+  TEAM_MAX_PLAYERS,
   ENTRY_FEE_TARGET_NGN,
   MIN_TEAM_THRESHOLD,
   MIN_TEAM_WARNING,
-  TARGET_PLAYERS_PER_TEAM,
   TARGET_TEAM_COUNT,
   competitionRulesToDraft,
   validateCompetitionRulesDraft,
@@ -65,6 +69,7 @@ const POSITIONS: readonly { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>()
+  const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user, session } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
@@ -193,6 +198,13 @@ export function EventDetailPage() {
   const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
   const [rulesSaveErr, setRulesSaveErr] = useState<string | null>(null)
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
+  // Delete-vs-archive retention state (paid/ticketed/played events can only be archived to History).
+  const [retention, setRetention] = useState<EventRetentionState | null>(null)
+  const [retentionAction, setRetentionAction] = useState<'delete' | 'archive' | null>(null)
+  const [retentionBusy, setRetentionBusy] = useState(false)
+  const [retentionErr, setRetentionErr] = useState<string | null>(null)
+  const [myTeamInviteToken, setMyTeamInviteToken] = useState<string | null>(null)
+  const [inviteNotice, setInviteNotice] = useState<string | null>(null)
 
   const prefill = registrationPrefillFromProfile(profile)
   const suggestedPlayerName = prefill.playerName || user?.email?.split('@')[0] || ''
@@ -255,6 +267,36 @@ export function EventDetailPage() {
   const registeredTeamCount = pool?.totalRegistered ?? 0
   const isOrganizer = canManageRoster
   const isCancelled = event?.status === 'cancelled'
+  const isArchived = Boolean(event && (event.status === 'completed' || event.archived_at))
+
+  useEffect(() => {
+    let alive = true
+    if (!uid || !isSupabaseConfigured) { setMyTeamInviteToken(null); return }
+    void fetchMyEventTeamRegistrations(eventId ?? '')
+      .then((rows) => {
+        if (!alive) return
+        const paid = rows.find((r) => r.payment_status === 'paid' && r.invite_token && r.is_delegate)
+          ?? rows.find((r) => r.payment_status === 'paid' && r.invite_token)
+        setMyTeamInviteToken(paid?.invite_token ?? null)
+      })
+      .catch(() => { /* offline */ })
+    return () => { alive = false }
+  }, [eventId, uid])
+
+  const retentionKey = [
+    activeRegs.filter((r) => !r.deleted_at && r.payment_status === 'paid' && r.payment_method !== 'free').length,
+    eventTickets.filter((t) => !t.deleted_at).length,
+    bracketMatches.filter((m) => !m.deleted_at && (m.linked_game_id !== null || m.status !== 'scheduled')).length,
+  ].join(':')
+
+  useEffect(() => {
+    let alive = true
+    if (!eventId) return
+    void getEventRetentionState(eventId)
+      .then((state) => { if (alive) setRetention(state) })
+      .catch(() => { /* keep previous state; server guard remains authoritative */ })
+    return () => { alive = false }
+  }, [eventId, event?.status, event?.archived_at, retentionKey])
 
   const visibleRoster = useMemo(() => {
     const base = canManageRoster ? activeRegs : (ownReg ? [ownReg] : [])
@@ -392,7 +434,7 @@ export function EventDetailPage() {
           }>
             {pool.isFull && event.status === 'open' ? 'Full' : event.status}
           </span>
-          {isHost && !isCancelled && (
+          {isHost && !isCancelled && !isArchived && (
             <button
               type="button"
               onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
@@ -407,6 +449,18 @@ export function EventDetailPage() {
       {paymentCallbackMsg && (
         <div role="status" data-testid="payment-callback-banner" className="flex items-center justify-between gap-2 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
           <span>{paymentCallbackMsg}</span>
+        </div>
+      )}
+
+      {isArchived && (
+        <div data-testid="event-history-banner" role="status" className="card space-y-1">
+          <span className="inline-flex items-center rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-fg">
+            Event History · Read-only
+          </span>
+          <p className="text-sm font-bold text-fg">This event is archived.</p>
+          <p className="text-xs text-muted">
+            Brackets, rosters, stats, ticket logs and payout records are preserved for reference and cannot be edited.
+          </p>
         </div>
       )}
 
@@ -438,7 +492,7 @@ export function EventDetailPage() {
                 <dd data-testid="entry-fee-target" className="text-right text-sm font-bold text-fg tabular-nums">
                   {formatNaira(ENTRY_FEE_TARGET_NGN)}
                   <span className="block text-[11px] font-semibold text-muted">
-                    {formatNaira(ENTRY_FEE_PER_PLAYER_NGN)} × {TARGET_TEAM_COUNT} teams × {TARGET_PLAYERS_PER_TEAM} players
+                    {formatNaira(TEAM_ENTRY_FEE_NGN)} × {TARGET_TEAM_COUNT} teams · flat per team
                   </span>
                 </dd>
               </div>
@@ -457,44 +511,68 @@ export function EventDetailPage() {
             </p>
           )}
 
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              data-testid="edit-rules-button"
-              aria-expanded={rulesEditorOpen}
-              onClick={() => {
-                if (rulesEditorOpen) { setRulesEditorOpen(false); return }
-                setRulesDraft(competitionRulesToDraft(event.competition_rules))
-                setRulesErrors({})
-                setRulesSaveErr(null)
-                setRulesEditorOpen(true)
-              }}
-              className="btn-ghost inline-flex items-center rounded-full px-4 text-xs font-bold"
-            >
-              {rulesEditorOpen ? 'Close rules editor' : 'Edit Rules'}
-            </button>
-            {isCancelled ? (
+          {!isArchived && (
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
-                data-testid="restore-event-button"
-                onClick={() => { void updateEventLocal(event.id, { status: 'open' }) }}
-                className="btn-brand inline-flex items-center rounded-full px-4 text-xs font-bold"
+                data-testid="edit-rules-button"
+                aria-expanded={rulesEditorOpen}
+                onClick={() => {
+                  if (rulesEditorOpen) { setRulesEditorOpen(false); return }
+                  setRulesDraft(competitionRulesToDraft(event.competition_rules))
+                  setRulesErrors({})
+                  setRulesSaveErr(null)
+                  setRulesEditorOpen(true)
+                }}
+                className="btn-ghost inline-flex items-center rounded-full px-4 text-xs font-bold"
               >
-                Restore Event
+                {rulesEditorOpen ? 'Close rules editor' : 'Edit Rules'}
               </button>
-            ) : (
-              <button
-                type="button"
-                data-testid="cancel-event-button"
-                onClick={() => setCancelConfirmOpen(true)}
-                className="inline-flex min-h-9 items-center rounded-full bg-surface-2 px-4 text-xs font-bold text-danger"
-              >
-                Cancel Event
-              </button>
-            )}
-          </div>
+              {isCancelled ? (
+                <button
+                  type="button"
+                  data-testid="restore-event-button"
+                  onClick={() => { void updateEventLocal(event.id, { status: 'open' }) }}
+                  className="btn-brand inline-flex items-center rounded-full px-4 text-xs font-bold"
+                >
+                  Restore Event
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  data-testid="cancel-event-button"
+                  onClick={() => setCancelConfirmOpen(true)}
+                  className="inline-flex min-h-9 items-center rounded-full bg-surface-2 px-4 text-xs font-bold text-danger"
+                >
+                  Cancel Event
+                </button>
+              )}
+            </div>
+          )}
 
-          {rulesEditorOpen && rulesDraft && (
+          {isOrganizer && !isArchived && retention && (!retention.canDelete || isHost) && (
+            <div className="space-y-1.5 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="event-retention-panel">
+              <button
+                type="button"
+                data-testid="event-retention-action"
+                onClick={() => { setRetentionErr(null); setRetentionAction(retention.canDelete ? 'delete' : 'archive') }}
+                className={
+                  retention.canDelete
+                    ? 'inline-flex min-h-9 items-center rounded-full border border-danger/40 bg-danger/10 px-4 text-xs font-bold text-danger'
+                    : 'inline-flex min-h-9 items-center rounded-full bg-[#131313] px-4 text-xs font-bold text-white'
+                }
+              >
+                {retention.canDelete ? 'Delete event' : 'Archive to History'}
+              </button>
+              <p className="text-[11px] leading-relaxed text-muted" data-testid="event-retention-explanation">
+                {retention.canDelete
+                  ? 'No paid registrations, issued tickets, or logged games — this draft event can be safely deleted.'
+                  : 'This event went through (' + retention.reasons.join(', ') + '). Deletion is blocked to protect records — archive it to History instead.'}
+              </p>
+            </div>
+          )}
+
+          {!isArchived && rulesEditorOpen && rulesDraft && (
             <form
               noValidate
               data-testid="edit-rules-form"
@@ -525,7 +603,7 @@ export function EventDetailPage() {
         </div>
       )}
 
-      {isOrganizer && cancelConfirmOpen && !isCancelled && (
+      {isOrganizer && cancelConfirmOpen && !isCancelled && !isArchived && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" onClick={() => setCancelConfirmOpen(false)}>
           <div
             role="dialog"
@@ -558,6 +636,76 @@ export function EventDetailPage() {
                 className="btn-brand inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
               >
                 Cancel Event
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {isOrganizer && retentionAction && retention && !isArchived && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          onClick={() => { if (!retentionBusy) setRetentionAction(null) }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="event-retention-modal-title"
+            data-testid={retentionAction === 'delete' ? 'delete-event-modal' : 'archive-event-modal'}
+            className="card w-full max-w-md space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 id="event-retention-modal-title" className="section-title">
+              {retentionAction === 'delete' ? 'Delete this event?' : 'Archive this event to History?'}
+            </h2>
+            {retentionAction === 'delete' ? (
+              <p className="text-sm text-fg">
+                This permanently deletes this empty draft event from this device and Supabase (including its checklist and unpaid registrations). This cannot be undone.
+              </p>
+            ) : (
+              <p className="text-sm text-fg">
+                This event went through ({retention.reasons.join(', ')}). It will move to Event History as read-only, keeping brackets, rosters, stats, ticket logs and payouts for audit. Deletion is blocked to protect these records.
+              </p>
+            )}
+            {retentionErr && (
+              <p role="alert" data-testid="event-retention-error" className="text-xs font-semibold text-danger">{retentionErr}</p>
+            )}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                data-testid="event-retention-dismiss"
+                disabled={retentionBusy}
+                onClick={() => setRetentionAction(null)}
+                className="btn-ghost inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid={retentionAction === 'delete' ? 'delete-event-confirm' : 'archive-event-confirm'}
+                disabled={retentionBusy}
+                onClick={async () => {
+                  setRetentionBusy(true)
+                  setRetentionErr(null)
+                  try {
+                    if (retentionAction === 'delete') {
+                      await deleteEventForActor(event.id, identity)
+                      setRetentionAction(null)
+                      navigate('/events', { replace: true })
+                    } else {
+                      await archiveEventForActor(event.id, identity)
+                      setRetentionAction(null)
+                      setTab('overview')
+                    }
+                  } catch (ex) {
+                    setRetentionErr(ex instanceof Error ? ex.message : 'Could not complete this action.')
+                  } finally {
+                    setRetentionBusy(false)
+                  }
+                }}
+                className="btn-brand inline-flex min-h-11 items-center rounded-full px-4 text-xs font-bold"
+              >
+                {retentionBusy ? 'Working…' : retentionAction === 'delete' ? 'Delete event' : 'Archive to History'}
               </button>
             </div>
           </div>
@@ -614,7 +762,95 @@ export function EventDetailPage() {
         )}
       </div>
 
-      {canManageRoster && (
+      {tab === 'overview' && !isArchived && (() => {
+        const ticketRemaining = eventTicketStockRemaining(event, eventTickets)
+        const totalTicketsLeft = ticketRemaining.SPECTATOR_REG + ticketRemaining.SPECTATOR_VIP + ticketRemaining.SNACK_PACK
+        const teamProgress = computeTournamentProgress(event, activeRegs)
+        const teamSlotsLeft = Math.max(0, Math.min(TOURNAMENT_TEAM_CAP, teamProgress.maxTeams) - teamProgress.paidTeams)
+        async function shareTeamInvite() {
+          if (!myTeamInviteToken) return
+          const url = buildTeamInviteUrl(myTeamInviteToken)
+          try {
+            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+              await navigator.share({ title: 'Join my team on goodStat', url })
+              return
+            }
+            await navigator.clipboard?.writeText(url)
+            setInviteNotice('Invite link copied.')
+          } catch { setInviteNotice(url) }
+        }
+        return (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="event-entry-paths">
+            <div className="card space-y-2.5" data-testid="entry-card-team">
+              <div className="flex items-center justify-between gap-2">
+                <p className="overline">Card A · Team Registration</p>
+                <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand tabular-nums" data-testid="team-slots-remaining">
+                  {teamSlotsLeft} slots left
+                </span>
+              </div>
+              <p className="text-lg font-black tabular-nums text-fg">
+                {formatNaira(TEAM_ENTRY_FEE_NGN)} <span className="text-xs font-bold text-muted">flat / team</span>
+              </p>
+              <p className="text-xs leading-relaxed text-muted">
+                One payment per team. Roster {TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} players; coach counts toward cap. After paying, share your invite link so players join at /events/team-join/:token.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  data-testid="entry-team-register-btn"
+                  onClick={() => {
+                    setTab('roster')
+                    window.setTimeout(() => document.getElementById('team-registration-section')?.scrollIntoView({ behavior: 'smooth' }), 60)
+                  }}
+                  className="btn-brand min-h-10 flex-1 px-3 text-xs font-black"
+                >
+                  Register / Pay {formatNaira(TEAM_ENTRY_FEE_NGN)}
+                </button>
+                <button
+                  type="button"
+                  data-testid="entry-team-share-invite-btn"
+                  disabled={!myTeamInviteToken}
+                  onClick={() => void shareTeamInvite()}
+                  className="btn-secondary min-h-10 px-3 text-xs font-bold"
+                >
+                  {myTeamInviteToken ? 'Share Invite Link' : 'Invite after payment'}
+                </button>
+              </div>
+              {inviteNotice && <p role="status" className="break-all text-[11px] font-semibold text-ok" data-testid="team-invite-notice">{inviteNotice}</p>}
+            </div>
+            <div className="card space-y-2.5" data-testid="entry-card-tickets">
+              <div className="flex items-center justify-between gap-2">
+                <p className="overline">Card B · Spectator Tickets &amp; Fuel Pack</p>
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-fg tabular-nums" data-testid="ticket-total-remaining">
+                  {totalTicketsLeft} left
+                </span>
+              </div>
+              <ul className="grid grid-cols-3 gap-1.5" data-testid="ticket-tier-availability">
+                {PURCHASABLE_TICKET_TIERS.map((tier) => (
+                  <li key={tier} className="rounded-xl bg-surface-2 px-2 py-1.5 text-[11px] font-bold" data-testid={'tier-availability-' + tier}>
+                    <span className="block truncate text-[10px] text-muted">{formatTicketTierLabel(tier)}</span>
+                    <span className="block tabular-nums text-fg">{formatNaira(TICKET_TIER_PRICES_NGN[tier])}</span>
+                    <span className="block text-[10px] font-semibold text-muted tabular-nums">{ticketRemaining[tier]} left</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="text-xs leading-relaxed text-muted">
+                Instant QR passes for gate check-in. Buy multiple tickets in one order and customize attendee names at checkout.
+              </p>
+              <button
+                type="button"
+                data-testid="entry-card-tickets-btn"
+                onClick={() => document.getElementById('spectator-ticket-section')?.scrollIntoView({ behavior: 'smooth' })}
+                className="btn-strong min-h-10 w-full text-xs"
+              >
+                Get Spectator Tickets
+              </button>
+            </div>
+          </div>
+        )
+      })()}
+
+      {canManageRoster && !isArchived && (
         <div className="card">
           <EventBannerField
             value={event.banner_url ?? null}
@@ -745,7 +981,7 @@ export function EventDetailPage() {
                 )}
               </div>
             </div>
-          ) : event.status === 'open' && !pool.isFull ? (
+          ) : event.status === 'open' && !pool.isFull && !isArchived ? (
             <form onSubmit={handleRegister} data-testid="player-register-form" className="card space-y-3.5">
               <div>
                 <h2 className="section-title">Register for this Event</h2>
@@ -835,12 +1071,27 @@ export function EventDetailPage() {
           ) : (
             <div className="card py-5 text-center">
               <p className="text-sm font-bold text-fg">
-                {pool.isFull ? 'All ' + event.max_players + ' spots are filled' : 'Registration is currently closed'}
+                {isArchived
+                  ? 'Event completed — registration is closed'
+                  : pool.isFull ? 'All ' + event.max_players + ' spots are filled' : 'Registration is currently closed'}
               </p>
             </div>
           )}
 
-          <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={isHost ? pool.collectedNgn : 0} showPaymentFigures={isHost} />
+          <details className="card space-y-2 !p-3.5" data-testid="event-rules-accordion">
+            <summary className="flex cursor-pointer flex-wrap items-center gap-1.5 text-xs font-extrabold text-fg">
+              <span>Rules, prizes, roster &amp; schedule</span>
+              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">Prize pool {event.competition_rules?.prize_percent ?? 50}%</span>
+              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">{TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} players</span>
+              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">Coach counts toward cap</span>
+              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">
+                {new Date(event.event_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+              </span>
+            </summary>
+            <div className="mt-3">
+              <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={isHost ? pool.collectedNgn : 0} showPaymentFigures={isHost} />
+            </div>
+          </details>
 
           {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
           {event.jersey_notes && (
@@ -856,13 +1107,13 @@ export function EventDetailPage() {
             matches={bracketMatches}
             staff={eventStaff}
             ownTickets={ownTickets}
-            hasOwnRegistration={Boolean(ownReg)}
             ownRegistrationId={ownReg?.id ?? null}
             defaultAttendeeName={effectivePlayerName}
             userEmail={user?.email ?? null}
             actorUserId={uid ?? 'local'}
             isHost={isHost}
             canAccessScanner={canAccessScanner}
+            readOnly={isArchived}
           />
         </div>
       )}
@@ -873,8 +1124,8 @@ export function EventDetailPage() {
           event={event}
           matches={bracketMatches}
           paidTeamCount={isHost ? pool.paidCount : undefined}
-          canManageBracket={canManageRoster}
-          canOfficialize={canOfficializeBracket}
+          canManageBracket={canManageRoster && !isArchived}
+          canOfficialize={canOfficializeBracket && !isArchived}
           actorUserId={uid ?? 'local'}
         />
       )}
@@ -947,7 +1198,7 @@ export function EventDetailPage() {
                       </span>
                     </div>
 
-                    {canManageRoster && reg.payment_status === 'pending' && (
+                    {canManageRoster && !isArchived && reg.payment_status === 'pending' && (
                       isPaying ? (
                         <div className="flex items-center gap-2">
                           <input
@@ -1005,7 +1256,7 @@ export function EventDetailPage() {
                       )
                     )}
 
-                    {canManageRoster && reg.payment_status === 'paid' && reg.amount_ngn > 0 && (
+                    {canManageRoster && !isArchived && reg.payment_status === 'paid' && reg.amount_ngn > 0 && (
                       <div className="flex justify-end">
                         <button
                           type="button"
@@ -1022,14 +1273,15 @@ export function EventDetailPage() {
             </ul>
           )}
 
-          <div className="pt-2">
+          <div className="pt-2" id="team-registration-section">
             <EventTeamRegistrationsSection
               eventId={event.id}
               eventDate={event.event_date}
               eventStatus={event.status}
               defaultEntryFeeNgn={event.registration_fee_ngn}
               currentUserId={uid}
-              canManageEvent={canManageRoster}
+              canManageEvent={canManageRoster && !isArchived}
+              readOnly={isArchived}
             />
           </div>
         </div>
@@ -1081,7 +1333,7 @@ export function EventDetailPage() {
                 {inviteOpen ? 'Close Invite Form' : '+ Invite Co-Organizer'}
               </button>
 
-              {inviteOpen && (
+              {inviteOpen && !isArchived && (
                 <form onSubmit={handleInvite} data-testid="invite-organizer-form" className="card space-y-3">
                   <h3 className="text-sm font-extrabold text-fg">Invite a Co-Organizer</h3>
                   <label className="block text-xs font-semibold text-muted">
@@ -1158,7 +1410,7 @@ export function EventDetailPage() {
               {activeOrgs.map((org) => {
                 const isOwnOrg = matchesOrganizerInvite(org, identity)
                 const isExpanded = expandedOrgId === org.id
-                const canEditBank = isHost || (isOwnOrg && org.invite_status === 'accepted')
+                const canEditBank = !isArchived && (isHost || (isOwnOrg && org.invite_status === 'accepted'))
                 return (
                   <li key={org.id} data-testid={'organizer-row-' + org.id} className="card space-y-2.5 p-3.5">
                     <div className="flex items-start justify-between gap-2">
@@ -1228,7 +1480,7 @@ export function EventDetailPage() {
                           {isExpanded ? 'Hide Payout / Bank' : (isHost ? 'Pay Organizer / Bank' : 'Edit Bank Details')}
                         </button>
                       )}
-                      {isHost && (
+                      {isHost && !isArchived && (
                         <button
                           type="button"
                           onClick={() => removeEventOrganizerLocal(org.id)}
@@ -1272,7 +1524,7 @@ export function EventDetailPage() {
                           Save Bank Details
                         </button>
 
-                        {isHost && org.payout_status !== 'paid' && (
+                        {isHost && !isArchived && org.payout_status !== 'paid' && (
                           <div className="space-y-2 border-t border-line pt-2.5">
                             <p className="text-[11px] font-extrabold uppercase tracking-wider text-muted">
                               Send Payout ({formatNaira(org.agreed_payout_ngn)})
@@ -1354,7 +1606,7 @@ export function EventDetailPage() {
                     <input
                       type="checkbox"
                       checked={item.completed}
-                      disabled={!isHost}
+                      disabled={!isHost || isArchived}
                       onChange={() => toggleChecklistItemLocal(item.id)}
                       className="h-5 w-5 shrink-0 accent-[var(--brand-fill)]"
                     />
@@ -1363,7 +1615,7 @@ export function EventDetailPage() {
                     </span>
                   </label>
 
-                  {isEditing && isHost ? (
+                  {isEditing && isHost && !isArchived ? (
                     <div className="flex items-center gap-1">
                       <input
                         type="number"
@@ -1388,7 +1640,7 @@ export function EventDetailPage() {
                   ) : (
                     <button
                       type="button"
-                      disabled={!isHost}
+                      disabled={!isHost || isArchived}
                       onClick={() => { setEditingBudgetId(item.id); setEditingBudgetVal(String(item.budget_ngn)) }}
                       className="shrink-0 rounded-lg bg-surface-2 px-2 py-1 text-xs font-bold text-muted hover:text-fg tabular-nums"
                     >
@@ -1400,7 +1652,7 @@ export function EventDetailPage() {
             })}
           </ul>
 
-          {isHost && (
+          {isHost && !isArchived && (
             <form onSubmit={handleAddChecklist} className="card flex items-center gap-2 p-3">
               <input
                 className="input min-h-10 flex-1 text-xs"

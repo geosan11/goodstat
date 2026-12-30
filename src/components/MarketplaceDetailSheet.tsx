@@ -3,9 +3,12 @@ import { SheetModal } from './SheetModal'
 import { BackButton } from './BackButton'
 import { PlayerAvatar } from './PlayerAvatar'
 import {
-  buildTelUrl, buildWhatsAppUrl, conditionLabel, formatPriceNgn, groupLabel, isSoldOut, isUsablePhone, listingQuantity, stockLabel, timeAgo,
+  buildTelUrl, buildWhatsAppUrl, conditionLabel, formatPriceNgn, groupLabel, isSoldOut, isUsablePhone, listingQuantity, listingVariants, stockLabel, timeAgo,
+  MAX_MARKETPLACE_ORDER_QTY, variantStockBadgeLabel,
 } from '../lib/marketplace'
-import { deleteListingLocal, setListingQuantityLocal, toggleListingSoldLocal, type LocalMarketplaceListing } from '../db/dexie'
+import { deleteListingLocal, setListingQuantityLocal, setListingVariantStockLocal, toggleListingSoldLocal, toggleListingVariantSoldOutLocal, type LocalMarketplaceListing } from '../db/dexie'
+import { startMarketplaceOrderCheckout } from '../lib/paystack'
+import { useAuth } from '../auth/AuthProvider'
 import { CategoryPlaceholder } from './MarketplacePlaceholder'
 
 const WhatsAppIcon = () => (
@@ -28,21 +31,36 @@ export const pill = 'inline-flex items-center rounded-full px-2 py-0.5 text-[11p
 
 /** Listing detail sheet: photos, price, seller, WhatsApp / Call contact, and owner controls. */
 export function MarketplaceDetailSheet({
-  listing, viewerId, isOwner, onClose, onEdit,
+  listing, viewerId, isOwner, onClose, onEdit, onAddToCart,
 }: {
   listing: LocalMarketplaceListing | null
   viewerId: string | null
   isOwner: boolean
   onClose: () => void
   onEdit: (listing: LocalMarketplaceListing) => void
+  onAddToCart?: (input: {
+    listing: LocalMarketplaceListing
+    variantId: string | null
+    variantLabel: string | null
+    qty: number
+  }) => string | null
 }) {
   const [photoIdx, setPhotoIdx] = useState(0)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState(false)
   const [manageOpen, setManageOpen] = useState(false)
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null)
+  const [buyQty, setBuyQty] = useState(1)
+  const [buyBusy, setBuyBusy] = useState(false)
+  const [buyNotice, setBuyNotice] = useState<string | null>(null)
+  const [cartNotice, setCartNotice] = useState<string | null>(null)
+  const { session } = useAuth()
   const id = listing?.id ?? null
 
-  useEffect(() => { setPhotoIdx(0); setConfirmDelete(false); setBusy(false); setManageOpen(false) }, [id])
+  useEffect(() => {
+    setPhotoIdx(0); setConfirmDelete(false); setBusy(false); setManageOpen(false)
+    setSelectedVariantId(null); setBuyQty(1); setBuyBusy(false); setBuyNotice(null); setCartNotice(null)
+  }, [id])
 
 
 
@@ -50,6 +68,12 @@ export function MarketplaceDetailSheet({
   const photos = listing.photos ?? []
   const qty = listingQuantity(listing)
   const sold = isSoldOut(listing)
+  const variants = listingVariants(listing)
+  const selectedVariant = variants.find((v) => v.id === selectedVariantId) ?? variants.find((v) => v.stock > 0) ?? variants[0] ?? null
+  const selectedStock = variants.length > 0 ? (selectedVariant?.stock ?? 0) : qty
+  const stockBadge = variantStockBadgeLabel(listing.status === 'sold' ? 0 : selectedStock, listing.fulfillment_mode)
+  const maxBuyQty = Math.max(0, Math.min(selectedStock, MAX_MARKETPLACE_ORDER_QTY))
+  const buySoldOut = listing.status === 'sold' || maxBuyQty <= 0
   const phone = listing.whatsapp_phone
   const hasPhone = isUsablePhone(phone)
   const actor = viewerId ?? listing.seller_user_id
@@ -64,6 +88,56 @@ export function MarketplaceDetailSheet({
     if (!listing || busy) return
     setBusy(true)
     try { await setListingQuantityLocal(listing.id, next, actor) } finally { setBusy(false) }
+  }
+
+  async function changeVariantStock(variantId: string, next: number) {
+    if (!listing || busy) return
+    setBusy(true)
+    try { await setListingVariantStockLocal(listing.id, variantId, next, actor) } finally { setBusy(false) }
+  }
+
+  async function toggleVariantSoldOut(variantId: string) {
+    if (!listing || busy) return
+    setBusy(true)
+    try { await toggleListingVariantSoldOutLocal(listing.id, variantId, actor) } finally { setBusy(false) }
+  }
+
+  async function handleBuy() {
+    if (!listing || buyBusy || buySoldOut) return
+    setBuyBusy(true)
+    setBuyNotice(null)
+    try {
+      const res = await startMarketplaceOrderCheckout(session?.access_token ?? null, {
+        items: [{
+          itemId: listing.id,
+          variantId: variants.length > 0 ? (selectedVariant?.id ?? null) : null,
+          qty: Math.min(Math.max(1, buyQty), Math.max(1, maxBuyQty)),
+        }],
+      })
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
+      }
+      setBuyNotice(res.error ?? 'Could not start Paystack checkout.')
+    } catch (ex) {
+      setBuyNotice(ex instanceof Error ? ex.message : 'Could not start checkout.')
+    } finally {
+      setBuyBusy(false)
+    }
+  }
+
+  function handleAddToCart() {
+    if (!listing || buySoldOut || !onAddToCart) return
+    setCartNotice(null)
+    const qtyToAdd = Math.min(Math.max(1, buyQty), Math.max(1, maxBuyQty))
+    const err = onAddToCart({
+      listing,
+      variantId: variants.length > 0 ? (selectedVariant?.id ?? null) : null,
+      variantLabel: variants.length > 0 ? (selectedVariant?.label ?? null) : null,
+      qty: qtyToAdd,
+    })
+    if (err) setCartNotice(err)
+    else setCartNotice('Added to cart — add more items or check out from your cart.')
   }
 
   async function remove() {
@@ -135,6 +209,107 @@ export function MarketplaceDetailSheet({
           )}
         </div>
 
+        {!isOwner && (
+          <div className="card mt-3 space-y-3 !p-4" data-testid="marketplace-buy-card">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-xs font-extrabold text-fg">
+                {variants.length > 0 ? 'Choose size / variant' : 'Pickup order'}
+              </p>
+              <span
+                data-testid="variant-status-badge"
+                className={
+                  pill + ' ' +
+                  (stockBadge === 'Sold out'
+                    ? 'bg-fg text-bg'
+                    : stockBadge === 'Pre-order'
+                      ? 'bg-warn/15 text-warn'
+                      : 'bg-ok/15 text-ok')
+                }
+              >
+                {stockBadge}
+              </span>
+            </div>
+            {variants.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="Size or variant" data-testid="variant-chips">
+                {variants.map((v) => {
+                  const active = selectedVariant?.id === v.id
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      data-testid={'variant-chip-' + v.id}
+                      aria-pressed={active}
+                      disabled={v.stock <= 0}
+                      onClick={() => { setSelectedVariantId(v.id); setBuyQty(1); setBuyNotice(null) }}
+                      className={
+                        'min-h-10 rounded-full border px-3 text-xs font-bold transition-colors disabled:opacity-45 ' +
+                        (active ? 'chip-filter-active border-brand text-brand' : 'border-line bg-surface-2 text-fg') +
+                        (v.stock <= 0 ? ' line-through' : '')
+                      }
+                    >
+                      {v.label}{v.stock <= 0 ? ' · Sold out' : ''}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-1.5" data-testid="marketplace-buy-stepper">
+                <button
+                  type="button"
+                  aria-label="Decrease order quantity"
+                  data-testid="buy-qty-minus"
+                  disabled={buyBusy || buyQty <= 1}
+                  onClick={() => setBuyQty((q) => Math.max(1, q - 1))}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface text-base font-black text-fg disabled:opacity-40"
+                >
+                  −
+                </button>
+                <span data-testid="buy-qty-value" className="w-7 text-center text-base font-black tabular-nums text-fg">{buyQty}</span>
+                <button
+                  type="button"
+                  aria-label="Increase order quantity"
+                  data-testid="buy-qty-plus"
+                  disabled={buyBusy || buyQty >= Math.max(1, maxBuyQty)}
+                  onClick={() => setBuyQty((q) => Math.min(Math.max(1, maxBuyQty), q + 1))}
+                  className="flex h-10 w-10 items-center justify-center rounded-full border border-line bg-surface text-base font-black text-fg disabled:opacity-40"
+                >
+                  +
+                </button>
+              </div>
+              <p className="text-sm font-black tabular-nums text-fg" data-testid="buy-total">
+                {formatPriceNgn(listing.price_ngn * buyQty)}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="marketplace-buy-btn"
+              disabled={buyBusy || buySoldOut}
+              onClick={() => void handleBuy()}
+              className="btn-brand min-h-11 w-full text-sm font-black"
+            >
+              {buyBusy
+                ? 'Opening Paystack…'
+                : buySoldOut
+                  ? 'Sold out'
+                  : (listing.fulfillment_mode === 'preorder' ? 'Pre-order · ' : 'Buy now · ') + formatPriceNgn(listing.price_ngn * buyQty)}
+            </button>
+            {onAddToCart && (
+              <button
+                type="button"
+                data-testid="marketplace-add-to-cart-btn"
+                disabled={buyBusy || buySoldOut}
+                onClick={handleAddToCart}
+                className="btn-secondary min-h-11 w-full text-sm font-black"
+              >
+                Add to cart
+              </button>
+            )}
+            {cartNotice && <p role="status" data-testid="marketplace-cart-notice" className="text-xs font-semibold text-muted">{cartNotice}</p>}
+            {buyNotice && <p role="alert" className="text-xs font-semibold text-danger">{buyNotice}</p>}
+          </div>
+        )}
+
         {hasPhone && (
           <div className="mt-3 grid grid-cols-[1.4fr_1fr] gap-2" data-testid="detail-contact">
             {hasPhone ? (
@@ -178,6 +353,31 @@ export function MarketplaceDetailSheet({
                 {hasPhone && (
                   <p className="text-[11px] text-muted">Buyers reach you on WhatsApp or by phone at {phone}.</p>
                 )}
+                {variants.length > 0 && (
+                  <div className="space-y-2" data-testid="detail-variant-controls">
+                    <p className="text-[11px] font-bold text-muted">Variant stock (game day)</p>
+                    {variants.map((v) => (
+                      <div key={v.id} className="flex items-center justify-between gap-2 rounded-xl border border-line bg-surface px-3 py-2" data-testid={'owner-variant-row-' + v.id}>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-fg">{v.label}</p>
+                          <p className="text-[10px] text-muted">{v.stock > 0 ? v.stock + ' in stock' : 'Sold out'}</p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button type="button" aria-label={'Decrease ' + v.label + ' stock'} disabled={busy || v.stock <= 0} onClick={() => void changeVariantStock(v.id, v.stock - 1)}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-base font-black disabled:opacity-40">−</button>
+                          <span className="w-7 text-center text-sm font-bold tabular-nums text-fg">{v.stock}</span>
+                          <button type="button" aria-label={'Increase ' + v.label + ' stock'} disabled={busy} onClick={() => void changeVariantStock(v.id, v.stock + 1)}
+                            className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-base font-black disabled:opacity-40">+</button>
+                          <button type="button" data-testid={'owner-variant-toggle-' + v.id} disabled={busy} onClick={() => void toggleVariantSoldOut(v.id)}
+                            className="ml-1 min-h-9 rounded-full border border-line bg-surface px-2 text-[10px] font-bold text-fg">
+                            {v.stock > 0 ? 'Sold out' : 'Restock'}
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {variants.length === 0 && (
                 <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface px-3 py-2" data-testid="detail-quantity-editor">
                   <div className="min-w-0">
                     <p className="text-[11px] font-bold text-muted">Quantity left</p>
@@ -204,6 +404,7 @@ export function MarketplaceDetailSheet({
                       className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-surface text-base font-black disabled:opacity-40">+</button>
                   </div>
                 </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button type="button" className="btn min-h-10 px-3 py-2 text-xs" disabled={busy} onClick={() => void toggleSold()}>
                     {sold ? 'Mark Available' : 'Mark as Sold'}

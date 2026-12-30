@@ -62,7 +62,7 @@ export function CompetitionRulesBlock({ rules, collectedEntryFeesNgn = 0, showPa
         )}
         <Row
           label="Coach"
-          value={rules.coach_counts_toward_cap ? 'Coach counts toward cap' : 'Coach excluded from cap'}
+          value="Coach counts toward cap"
           testId="rules-coach"
         />
       </dl>

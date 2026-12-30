@@ -32,7 +32,7 @@ async function seedEvents(n: number, opts: { host?: string; status?: 'open' | 'c
       title: (opts.prefix ?? 'Event') + ' ' + String(i).padStart(2, '0'),
       court_name: 'Rowe Park',
       event_date: new Date(Date.UTC(2027, 0, opts.sameDate ? 1 : 1, 0, opts.sameDate ? 0 : i)).toISOString(),
-      registration_fee_ngn: 3000,
+      registration_fee_ngn: 30000,
       max_players: 24,
     })
     if (opts.status === 'closed') await db.events.update(ev.id, { status: 'closed' })
