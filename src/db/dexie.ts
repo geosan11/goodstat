@@ -1399,6 +1399,16 @@ export function eventSyncPayload(event: LocalEvent): Record<string, unknown> {
   return rest
 }
 
+function sanitizeTicketPriceNgn(raw: number | null | undefined, fallback: number): number {
+  const n = Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : fallback
+}
+
+function sanitizeTicketCap(raw: number | null | undefined, fallback: number): number {
+  const n = Number(raw)
+  return Number.isFinite(n) ? Math.min(100000, Math.max(0, Math.round(n))) : fallback
+}
+
 export async function createEventLocal(input: {
   host_user_id: string
   host_name?: string | null
@@ -1414,6 +1424,9 @@ export async function createEventLocal(input: {
   ticket_cap_reg?: number
   ticket_cap_vip?: number
   ticket_cap_snack?: number
+  ticket_price_reg_ngn?: number
+  ticket_price_vip_ngn?: number
+  ticket_price_snack_ngn?: number
 }): Promise<LocalEvent> {
   const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
   if (!title) throw new Error('Event title is required.')
@@ -1437,9 +1450,12 @@ export async function createEventLocal(input: {
     bank_account_info: input.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null,
     status: 'open',
     deleted_at: null,
-    ticket_cap_reg: Math.max(0, Math.round(input.ticket_cap_reg ?? 100)),
-    ticket_cap_vip: Math.max(0, Math.round(input.ticket_cap_vip ?? 50)),
-    ticket_cap_snack: Math.max(0, Math.round(input.ticket_cap_snack ?? 100)),
+    ticket_cap_reg: sanitizeTicketCap(input.ticket_cap_reg, 100),
+    ticket_cap_vip: sanitizeTicketCap(input.ticket_cap_vip, 50),
+    ticket_cap_snack: sanitizeTicketCap(input.ticket_cap_snack, 100),
+    ticket_price_reg_ngn: sanitizeTicketPriceNgn(input.ticket_price_reg_ngn, 1000),
+    ticket_price_vip_ngn: sanitizeTicketPriceNgn(input.ticket_price_vip_ngn, 2500),
+    ticket_price_snack_ngn: sanitizeTicketPriceNgn(input.ticket_price_snack_ngn, 2000),
     archived_at: null,
     created_at: ts,
     updated_at: ts,
@@ -1472,7 +1488,7 @@ export async function createEventLocal(input: {
 
 export async function updateEventLocal(
   eventId: string,
-  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules' | 'archived_at'>>,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules' | 'archived_at' | 'ticket_cap_reg' | 'ticket_cap_vip' | 'ticket_cap_snack' | 'ticket_price_reg_ngn' | 'ticket_price_vip_ngn' | 'ticket_price_snack_ngn'>>,
 ): Promise<LocalEvent | null> {
   let updated: LocalEvent | null = null
   const ts = nowIso()
@@ -1492,6 +1508,12 @@ export async function updateEventLocal(
       ...(patch.banner_url !== undefined ? { banner_url: patch.banner_url || null } : {}),
       ...(patch.competition_rules !== undefined ? { competition_rules: patch.competition_rules } : {}),
       ...(patch.archived_at !== undefined ? { archived_at: patch.archived_at } : {}),
+      ...(patch.ticket_cap_reg !== undefined ? { ticket_cap_reg: sanitizeTicketCap(patch.ticket_cap_reg, existing.ticket_cap_reg ?? 100) } : {}),
+      ...(patch.ticket_cap_vip !== undefined ? { ticket_cap_vip: sanitizeTicketCap(patch.ticket_cap_vip, existing.ticket_cap_vip ?? 50) } : {}),
+      ...(patch.ticket_cap_snack !== undefined ? { ticket_cap_snack: sanitizeTicketCap(patch.ticket_cap_snack, existing.ticket_cap_snack ?? 100) } : {}),
+      ...(patch.ticket_price_reg_ngn !== undefined ? { ticket_price_reg_ngn: sanitizeTicketPriceNgn(patch.ticket_price_reg_ngn, existing.ticket_price_reg_ngn ?? 1000) } : {}),
+      ...(patch.ticket_price_vip_ngn !== undefined ? { ticket_price_vip_ngn: sanitizeTicketPriceNgn(patch.ticket_price_vip_ngn, existing.ticket_price_vip_ngn ?? 2500) } : {}),
+      ...(patch.ticket_price_snack_ngn !== undefined ? { ticket_price_snack_ngn: sanitizeTicketPriceNgn(patch.ticket_price_snack_ngn, existing.ticket_price_snack_ngn ?? 2000) } : {}),
       updated_at: ts,
       _dirty: 1,
     }

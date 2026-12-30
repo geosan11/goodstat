@@ -127,7 +127,7 @@ setting `AI_PROVIDER=gemini` prefers Gemini when its key is present (falling bac
 
 ## 3. Supabase migrations & keys
 
-Apply **all** migrations in order through `0031_team_fee_and_roster_rules.sql`, specifically:
+Apply **all** migrations in order through `0032_editable_event_ticket_prices.sql`, specifically:
 
 - `0002_phase2_billing_and_team_remove.sql` — billing columns + service-role protection trigger
 - `0016_freemium_tiers.sql` — Freemium entitlement columns + `paystack_webhook_events` idempotency table
@@ -145,6 +145,8 @@ Apply **all** migrations in order through `0031_team_fee_and_roster_rules.sql`, 
   `marketplace_orders`, multi-item reserve/complete/redeem RPCs
 - `0031_team_fee_and_roster_rules.sql` — locked 7–10 player roster, coach always counts toward
   the cap, flat ₦30,000 team entry defaults
+- `0032_editable_event_ticket_prices.sql` — per-event ticket prices (`ticket_price_reg_ngn`,
+  `ticket_price_vip_ngn`, `ticket_price_snack_ngn`) editable by the host
 
 Verify in the SQL editor:
 

@@ -3,23 +3,21 @@ import { Link } from 'react-router-dom'
 import {
   buildTournamentBackupCsv,
   computeTournamentProgress,
+  eventTicketStockCaps,
   eventTicketStockRemaining,
+  eventTicketTierPrices,
   expandTicketOrderItems,
   formatTicketTierLabel,
   MAX_TICKETS_PER_TIER_PER_ORDER,
   PURCHASABLE_TICKET_TIERS,
-  SNACK_PACK_PRICE_NGN,
-  SPECTATOR_REG_PRICE_NGN,
-  SPECTATOR_VIP_PRICE_NGN,
   TICKET_TIER_FULL_NAMES,
   TICKET_TIER_LABELS,
-  TICKET_TIER_PRICES_NGN,
   TOURNAMENT_PRIZE_POT_SHARE,
   type PurchasableTicketTier,
 } from '../lib/tickets'
 import { formatNaira, startEventTicketCheckout } from '../lib/events'
 import { useAuth } from '../auth/AuthProvider'
-import { addEventStaffLocal, issueEventTicketLocal, removeEventStaffLocal } from '../db/dexie'
+import { addEventStaffLocal, issueEventTicketLocal, removeEventStaffLocal, updateEventLocal } from '../db/dexie'
 import type {
   BracketMatch,
   EventRegistration,
@@ -80,15 +78,28 @@ export function EventTicketsSection({
   const [staffRole, setStaffRole] = useState<EventStaffRole>('staff')
   const [staffErr, setStaffErr] = useState<string | null>(null)
 
+  const [pricingEditorOpen, setPricingEditorOpen] = useState(false)
+  const [priceDraftReg, setPriceDraftReg] = useState('')
+  const [priceDraftVip, setPriceDraftVip] = useState('')
+  const [priceDraftSnack, setPriceDraftSnack] = useState('')
+  const [capDraftReg, setCapDraftReg] = useState('')
+  const [capDraftVip, setCapDraftVip] = useState('')
+  const [capDraftSnack, setCapDraftSnack] = useState('')
+  const [pricingSaving, setPricingSaving] = useState(false)
+  const [pricingNotice, setPricingNotice] = useState<string | null>(null)
+  const [pricingError, setPricingError] = useState<string | null>(null)
+
   const progress = computeTournamentProgress(event, registrations)
   const effectiveName = buyerTouched ? buyerName : (buyerName || defaultAttendeeName)
   const remaining = eventTicketStockRemaining(event, tickets)
+  const ticketPrices = eventTicketTierPrices(event)
+  const stockCaps = eventTicketStockCaps(event)
   const maxForTier = (tier: PurchasableTicketTier) => Math.min(remaining[tier], MAX_TICKETS_PER_TIER_PER_ORDER)
   const selectedItems = PURCHASABLE_TICKET_TIERS
     .filter((tier) => quantities[tier] > 0)
     .map((tier) => ({ tier, qty: quantities[tier] }))
   const totalItems = selectedItems.reduce((sum, item) => sum + item.qty, 0)
-  const totalPrice = selectedItems.reduce((sum, item) => sum + TICKET_TIER_PRICES_NGN[item.tier] * item.qty, 0)
+  const totalPrice = selectedItems.reduce((sum, item) => sum + ticketPrices[item.tier] * item.qty, 0)
   const expandedTiers = expandTicketOrderItems(selectedItems)
   const ticketGroupLabel = (tier: PurchasableTicketTier) => formatTicketTierLabel(tier)
 
@@ -177,11 +188,7 @@ export function EventTicketsSection({
     setBusy(true)
     setNotice(null)
     try {
-      const amount =
-        ticketType === 'SPECTATOR_VIP' ? SPECTATOR_VIP_PRICE_NGN
-          : ticketType === 'SPECTATOR_REG' ? SPECTATOR_REG_PRICE_NGN
-            : ticketType === 'SNACK_PACK' ? SNACK_PACK_PRICE_NGN
-              : 0
+      const amount = ticketPrices[ticketType] ?? 0
       const created = await issueEventTicketLocal({
         event_id: event.id,
         user_id: actorUserId || null,
@@ -251,6 +258,51 @@ export function EventTicketsSection({
     }
   }
 
+  function openPricingEditor() {
+    setPriceDraftReg(String(ticketPrices.SPECTATOR_REG))
+    setPriceDraftVip(String(ticketPrices.SPECTATOR_VIP))
+    setPriceDraftSnack(String(ticketPrices.SNACK_PACK))
+    setCapDraftReg(String(stockCaps.SPECTATOR_REG))
+    setCapDraftVip(String(stockCaps.SPECTATOR_VIP))
+    setCapDraftSnack(String(stockCaps.SNACK_PACK))
+    setPricingNotice(null)
+    setPricingError(null)
+    setPricingEditorOpen((v) => !v)
+  }
+
+  async function handleSavePricing(e: FormEvent) {
+    e.preventDefault()
+    const prices = [Number(priceDraftReg || '0'), Number(priceDraftVip || '0'), Number(priceDraftSnack || '0')]
+    if (!prices.every((n) => Number.isFinite(n) && n > 0)) {
+      setPricingError('Ticket prices must be greater than ₦0.')
+      return
+    }
+    const caps = [Number(capDraftReg || '0'), Number(capDraftVip || '0'), Number(capDraftSnack || '0')]
+    if (!caps.every((n) => Number.isFinite(n) && Number.isInteger(n) && n >= 0)) {
+      setPricingError('Ticket caps must be whole numbers of 0 or more.')
+      return
+    }
+    setPricingSaving(true)
+    setPricingError(null)
+    setPricingNotice(null)
+    try {
+      await updateEventLocal(event.id, {
+        ticket_price_reg_ngn: Math.round(prices[0]),
+        ticket_price_vip_ngn: Math.round(prices[1]),
+        ticket_price_snack_ngn: Math.round(prices[2]),
+        ticket_cap_reg: caps[0],
+        ticket_cap_vip: caps[1],
+        ticket_cap_snack: caps[2],
+      })
+      setPricingNotice('Ticket prices and caps updated.')
+      setPricingEditorOpen(false)
+    } catch (ex) {
+      setPricingError(ex instanceof Error ? ex.message : 'Could not update ticket pricing.')
+    } finally {
+      setPricingSaving(false)
+    }
+  }
+
   return (
     <div className="space-y-4">
       {isHost ? (
@@ -283,6 +335,83 @@ export function EventTicketsSection({
             Spectator tickets ({paidSpectatorCount}) and Fuel Packs ({paidSnackCount}) are tracked separately and never take team roster slots.
           </p>
         </div>
+
+        {!readOnly && (
+          <div className="card space-y-2.5" data-testid="host-ticket-pricing">
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <span className="overline">Ticket Prices &amp; Stock Caps</span>
+                <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                  {formatNaira(ticketPrices.SPECTATOR_REG)} · {formatNaira(ticketPrices.SPECTATOR_VIP)} · {formatNaira(ticketPrices.SNACK_PACK)}
+                  {' · caps '}{stockCaps.SPECTATOR_REG}/{stockCaps.SPECTATOR_VIP}/{stockCaps.SNACK_PACK}
+                </p>
+              </div>
+              <button
+                type="button"
+                data-testid="edit-ticket-pricing-btn"
+                onClick={openPricingEditor}
+                className="btn-secondary min-h-10 shrink-0 px-3 text-xs"
+              >
+                {pricingEditorOpen ? 'Close' : 'Edit prices'}
+              </button>
+            </div>
+            {pricingEditorOpen && (
+              <form onSubmit={handleSavePricing} className="space-y-2.5" data-testid="ticket-pricing-form">
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="block text-[11px] font-semibold text-muted">
+                    Regular (₦)
+                    <input type="number" min={1} step={100} value={priceDraftReg}
+                      onChange={(e) => setPriceDraftReg(e.target.value)}
+                      data-testid="edit-ticket-price-reg"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                  <label className="block text-[11px] font-semibold text-muted">
+                    VIP (₦)
+                    <input type="number" min={1} step={100} value={priceDraftVip}
+                      onChange={(e) => setPriceDraftVip(e.target.value)}
+                      data-testid="edit-ticket-price-vip"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                  <label className="block text-[11px] font-semibold text-muted">
+                    Fuel pack (₦)
+                    <input type="number" min={1} step={100} value={priceDraftSnack}
+                      onChange={(e) => setPriceDraftSnack(e.target.value)}
+                      data-testid="edit-ticket-price-snack"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  <label className="block text-[11px] font-semibold text-muted">
+                    Regular cap
+                    <input type="number" min={0} step={1} value={capDraftReg}
+                      onChange={(e) => setCapDraftReg(e.target.value)}
+                      data-testid="edit-ticket-cap-reg"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                  <label className="block text-[11px] font-semibold text-muted">
+                    VIP cap
+                    <input type="number" min={0} step={1} value={capDraftVip}
+                      onChange={(e) => setCapDraftVip(e.target.value)}
+                      data-testid="edit-ticket-cap-vip"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                  <label className="block text-[11px] font-semibold text-muted">
+                    Fuel pack cap
+                    <input type="number" min={0} step={1} value={capDraftSnack}
+                      onChange={(e) => setCapDraftSnack(e.target.value)}
+                      data-testid="edit-ticket-cap-snack"
+                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                  </label>
+                </div>
+                {pricingError && <p className="text-xs font-semibold text-danger" role="alert">{pricingError}</p>}
+                <button type="submit" disabled={pricingSaving} data-testid="save-ticket-pricing-btn" className="btn-brand min-h-10 w-full text-xs">
+                  {pricingSaving ? 'Saving…' : 'Save ticket prices & caps'}
+                </button>
+              </form>
+            )}
+            {pricingNotice && <p className="text-xs font-semibold text-ok" role="status">{pricingNotice}</p>}
+          </div>
+        )}
 
         </>
       ) : (
@@ -391,13 +520,13 @@ export function EventTicketsSection({
           </p>
           <div className="grid grid-cols-2 gap-2">
             <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
-              Issue REG ₦{SPECTATOR_REG_PRICE_NGN.toLocaleString('en-NG')}
+              Issue REG ₦{ticketPrices.SPECTATOR_REG.toLocaleString('en-NG')}
             </button>
             <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
-              Issue VIP ₦{SPECTATOR_VIP_PRICE_NGN.toLocaleString('en-NG')}
+              Issue VIP ₦{ticketPrices.SPECTATOR_VIP.toLocaleString('en-NG')}
             </button>
             <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
-              Issue Fuel Pack ₦{SNACK_PACK_PRICE_NGN.toLocaleString('en-NG')}
+              Issue Fuel Pack ₦{ticketPrices.SNACK_PACK.toLocaleString('en-NG')}
             </button>
           </div>
         </div>
@@ -438,7 +567,7 @@ export function EventTicketsSection({
               >
                 <div className="min-w-0">
                   <p className="text-xs font-extrabold text-fg">{label}</p>
-                  <p className="mt-0.5 text-sm font-black text-brand tabular-nums">{formatNaira(TICKET_TIER_PRICES_NGN[tier])}</p>
+                  <p className="mt-0.5 text-sm font-black text-brand tabular-nums">{formatNaira(ticketPrices[tier])}</p>
                   <p className="text-[10px] font-semibold text-muted tabular-nums" data-testid={'ticket-stock-' + tier}>
                     {left <= 0 ? 'Sold out' : left + ' left · max ' + Math.min(left, MAX_TICKETS_PER_TIER_PER_ORDER) + ' per order'}
                   </p>

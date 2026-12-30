@@ -31,7 +31,7 @@ import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBann
 import { EventBracketTab } from '../components/EventBracketTab'
 import { EventTicketsSection } from '../components/EventTicketsSection'
 import { EventTeamRegistrationsSection } from '../components/EventTeamRegistrationsSection'
-import { computeTournamentProgress, eventTicketStockRemaining, formatTicketTierLabel, matchesEventStaff, PURCHASABLE_TICKET_TIERS, TICKET_TIER_PRICES_NGN, TOURNAMENT_TEAM_CAP } from '../lib/tickets'
+import { computeTournamentProgress, eventTicketStockRemaining, eventTicketTierPrices, formatTicketTierLabel, matchesEventStaff, PURCHASABLE_TICKET_TIERS, TOURNAMENT_TEAM_CAP } from '../lib/tickets'
 import {
   computeEventPool,
   formatNaira,
@@ -829,7 +829,7 @@ export function EventDetailPage() {
                 {PURCHASABLE_TICKET_TIERS.map((tier) => (
                   <li key={tier} className="rounded-xl bg-surface-2 px-2 py-1.5 text-[11px] font-bold" data-testid={'tier-availability-' + tier}>
                     <span className="block truncate text-[10px] text-muted">{formatTicketTierLabel(tier)}</span>
-                    <span className="block tabular-nums text-fg">{formatNaira(TICKET_TIER_PRICES_NGN[tier])}</span>
+                    <span className="block tabular-nums text-fg">{formatNaira(eventTicketTierPrices(event)[tier])}</span>
                     <span className="block text-[10px] font-semibold text-muted tabular-nums">{ticketRemaining[tier]} left</span>
                   </li>
                 ))}

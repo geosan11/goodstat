@@ -13,6 +13,12 @@ import { EventLaunchChatbot } from '../components/EventLaunchChatbot'
 import { DEFAULT_EVENT_DRAFT, draftToRulesDraft, type EventDraft } from '../lib/eventDraft'
 import { customCourtChoice } from '../components/CourtPickerSheet'
 import { TEAM_ENTRY_FEE_NGN } from '../lib/competitionRules'
+import {
+  DEFAULT_TICKET_STOCK_CAPS,
+  SPECTATOR_REG_PRICE_NGN,
+  SPECTATOR_VIP_PRICE_NGN,
+  SNACK_PACK_PRICE_NGN,
+} from '../lib/tickets'
 import { EventBannerField } from '../components/EventBannerField'
 import { usePagedList, type PageCursor } from '../lib/listPaging'
 import { isEventInHistory, loadEventsPage, type EventScope, type PagedEvent } from '../lib/eventsPaging'
@@ -68,6 +74,13 @@ export function EventsPage() {
   const [rulesErrors, setRulesErrors] = useState<CompetitionRulesErrors>({})
   const [bannerUrl, setBannerUrl] = useState<string | null>(null)
   const [aiDraft, setAiDraft] = useState<EventDraft>(DEFAULT_EVENT_DRAFT)
+  // Editable spectator / VIP / fuel-pack ticket prices (₦) and stock caps.
+  const [ticketPriceReg, setTicketPriceReg] = useState(String(SPECTATOR_REG_PRICE_NGN))
+  const [ticketPriceVip, setTicketPriceVip] = useState(String(SPECTATOR_VIP_PRICE_NGN))
+  const [ticketPriceSnack, setTicketPriceSnack] = useState(String(SNACK_PACK_PRICE_NGN))
+  const [ticketCapReg, setTicketCapReg] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
+  const [ticketCapVip, setTicketCapVip] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
+  const [ticketCapSnack, setTicketCapSnack] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -109,6 +122,12 @@ export function EventsPage() {
     setBankInfo(d.bank_account_info)
     setRulesDraft(draftToRulesDraft(d))
     setRulesErrors({})
+    setTicketPriceReg(String(d.ticket_tiers.SPECTATOR_REG))
+    setTicketPriceVip(String(d.ticket_tiers.SPECTATOR_VIP))
+    setTicketPriceSnack(String(d.ticket_tiers.SNACK_PACK))
+    setTicketCapReg(String(d.ticket_cap_reg))
+    setTicketCapVip(String(d.ticket_cap_vip))
+    setTicketCapSnack(String(d.ticket_cap_snack))
   }
 
   async function launchFromDraft(d: EventDraft) {
@@ -139,6 +158,9 @@ export function EventsPage() {
         ticket_cap_reg: d.ticket_cap_reg,
         ticket_cap_vip: d.ticket_cap_vip,
         ticket_cap_snack: d.ticket_cap_snack,
+        ticket_price_reg_ngn: d.ticket_tiers.SPECTATOR_REG,
+        ticket_price_vip_ngn: d.ticket_tiers.SPECTATOR_VIP,
+        ticket_price_snack_ngn: d.ticket_tiers.SNACK_PACK,
       })
       setCreateOpen(false)
       setAiDraft(DEFAULT_EVENT_DRAFT)
@@ -157,6 +179,18 @@ export function EventsPage() {
     if (!court.trim()) { setErr('Enter the court or venue name.'); return }
     const parsedFee = Number(fee || '0')
     if (!Number.isFinite(parsedFee) || parsedFee < 0) { setErr('Registration fee must be 0 or more.'); return }
+    const parsedPriceReg = Number(ticketPriceReg || '0')
+    const parsedPriceVip = Number(ticketPriceVip || '0')
+    const parsedPriceSnack = Number(ticketPriceSnack || '0')
+    if (![parsedPriceReg, parsedPriceVip, parsedPriceSnack].every((n) => Number.isFinite(n) && n > 0)) {
+      setErr('Ticket prices must be greater than ₦0.'); return
+    }
+    const parsedCapReg = Number(ticketCapReg || '0')
+    const parsedCapVip = Number(ticketCapVip || '0')
+    const parsedCapSnack = Number(ticketCapSnack || '0')
+    if (![parsedCapReg, parsedCapVip, parsedCapSnack].every((n) => Number.isFinite(n) && Number.isInteger(n) && n >= 0)) {
+      setErr('Ticket caps must be whole numbers of 0 or more.'); return
+    }
     const rulesCheck = validateCompetitionRulesDraft(rulesDraft)
     setRulesErrors(rulesCheck.errors)
     if (!rulesCheck.ok || !rulesCheck.rules) { setErr('Check the competition rules below.'); return }
@@ -179,9 +213,12 @@ export function EventsPage() {
         bank_account_info: bankInfo,
         competition_rules: rulesCheck.rules,
         banner_url: bannerUrl,
-        ticket_cap_reg: aiDraft.ticket_cap_reg,
-        ticket_cap_vip: aiDraft.ticket_cap_vip,
-        ticket_cap_snack: aiDraft.ticket_cap_snack,
+        ticket_cap_reg: parsedCapReg,
+        ticket_cap_vip: parsedCapVip,
+        ticket_cap_snack: parsedCapSnack,
+        ticket_price_reg_ngn: parsedPriceReg,
+        ticket_price_vip_ngn: parsedPriceVip,
+        ticket_price_snack_ngn: parsedPriceSnack,
       })
       setCreateOpen(false)
       setTitle('')
@@ -192,6 +229,12 @@ export function EventsPage() {
       setRulesErrors({})
       setBannerUrl(null)
       setAiDraft(DEFAULT_EVENT_DRAFT)
+      setTicketPriceReg(String(SPECTATOR_REG_PRICE_NGN))
+      setTicketPriceVip(String(SPECTATOR_VIP_PRICE_NGN))
+      setTicketPriceSnack(String(SNACK_PACK_PRICE_NGN))
+      setTicketCapReg(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
+      setTicketCapVip(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
+      setTicketCapSnack(String(DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
       navigate('/events/' + created.id)
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not create event.')
@@ -283,6 +326,92 @@ export function EventsPage() {
               onChange={(e) => setFee(e.target.value)}
             />
           </label>
+
+          <div className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="ticket-price-fields">
+            <p className="text-xs font-extrabold text-fg">Ticket prices &amp; stock caps <span className="font-normal text-muted">(editable)</span></p>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block text-[11px] font-semibold text-muted">
+                Regular (₦)
+                <input
+                  type="number"
+                  min={1}
+                  step={100}
+                  data-testid="ticket-price-reg-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketPriceReg}
+                  onChange={(e) => setTicketPriceReg(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-muted">
+                VIP (₦)
+                <input
+                  type="number"
+                  min={1}
+                  step={100}
+                  data-testid="ticket-price-vip-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketPriceVip}
+                  onChange={(e) => setTicketPriceVip(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-muted">
+                Fuel pack (₦)
+                <input
+                  type="number"
+                  min={1}
+                  step={100}
+                  data-testid="ticket-price-snack-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketPriceSnack}
+                  onChange={(e) => setTicketPriceSnack(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              <label className="block text-[11px] font-semibold text-muted">
+                Regular cap
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  data-testid="ticket-cap-reg-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketCapReg}
+                  onChange={(e) => setTicketCapReg(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-muted">
+                VIP cap
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  data-testid="ticket-cap-vip-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketCapVip}
+                  onChange={(e) => setTicketCapVip(e.target.value)}
+                  required
+                />
+              </label>
+              <label className="block text-[11px] font-semibold text-muted">
+                Fuel pack cap
+                <input
+                  type="number"
+                  min={0}
+                  step={1}
+                  data-testid="ticket-cap-snack-input"
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums"
+                  value={ticketCapSnack}
+                  onChange={(e) => setTicketCapSnack(e.target.value)}
+                  required
+                />
+              </label>
+            </div>
+          </div>
 
           <CompetitionRulesFields
             value={rulesDraft}

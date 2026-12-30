@@ -40,6 +40,25 @@ export function isPurchasableTicketTier(value: unknown): value is PurchasableTic
   return value === 'SPECTATOR_REG' || value === 'SPECTATOR_VIP' || value === 'SNACK_PACK'
 }
 
+export interface TicketPriceEventCaps {
+  ticket_price_reg_ngn?: number | null
+  ticket_price_vip_ngn?: number | null
+  ticket_price_snack_ngn?: number | null
+}
+
+function resolveTicketPriceNgn(value: number | null | undefined, fallback: number): number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : fallback
+}
+
+/** Per-event editable ticket prices (NGN), falling back to the shipped defaults. */
+export function eventTicketTierPrices(ev: TicketPriceEventCaps): Record<PurchasableTicketTier, number> {
+  return {
+    SPECTATOR_REG: resolveTicketPriceNgn(ev.ticket_price_reg_ngn, SPECTATOR_REG_PRICE_NGN),
+    SPECTATOR_VIP: resolveTicketPriceNgn(ev.ticket_price_vip_ngn, SPECTATOR_VIP_PRICE_NGN),
+    SNACK_PACK: resolveTicketPriceNgn(ev.ticket_price_snack_ngn, SNACK_PACK_PRICE_NGN),
+  }
+}
+
 export interface TicketStockEventCaps {
   ticket_cap_reg?: number | null
   ticket_cap_vip?: number | null

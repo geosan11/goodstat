@@ -398,6 +398,10 @@ export interface GoodstatEvent {
   ticket_cap_reg?: number | null
   ticket_cap_vip?: number | null
   ticket_cap_snack?: number | null
+  /** Per-tier ticket prices in NGN (migration 0032). Defaults: 1000 REG / 2500 VIP / 2000 SNACK. */
+  ticket_price_reg_ngn?: number | null
+  ticket_price_vip_ngn?: number | null
+  ticket_price_snack_ngn?: number | null
   /** Set when a paid/completed event is archived to read-only Event History (migration 0029). */
   archived_at?: string | null
 }

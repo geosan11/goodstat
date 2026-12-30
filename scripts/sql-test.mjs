@@ -1674,8 +1674,9 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
 }
 
 // ---------------------------------------------------------------------------
-// Migrations 0027-0031: settlement hardening, multi-ticket, archive guard,
-// marketplace variants/orders & locked ₦30,000 team / 7-10 coach rules
+// Migrations 0027-0032: settlement hardening, multi-ticket, archive guard,
+// marketplace variants/orders, locked ₦30,000 team / 7-10 coach rules,
+// and editable per-event ticket prices.
 // ---------------------------------------------------------------------------
 {
   const later = [
@@ -1684,13 +1685,14 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
     '0029_event_archive_and_delete_guard.sql',
     '0030_merch_variants_and_marketplace_orders.sql',
     '0031_team_fee_and_roster_rules.sql',
+    '0032_editable_event_ticket_prices.sql',
   ]
   for (const f of later) {
     const sql = readFileSync('supabase/migrations/' + f, 'utf8')
     await db.exec(sql)
     await db.exec(sql)
   }
-  ok(true, 'migrations 0027-0031 apply twice cleanly (idempotent)')
+  ok(true, 'migrations 0027-0032 apply twice cleanly (idempotent)')
 
   const anonNewTables = await db.query(`
     select count(*)::int n
@@ -1757,6 +1759,25 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
       legacyDivFee.rows[0]?.entry_fee_ngn === 30000 &&
       freeFeeAfter.rows[0]?.registration_fee_ngn === 0,
     '0031 normalises paid fees to ₦30,000 per team while keeping free events free',
+  )
+
+  // 0032: per-event ticket prices default to shipped values and hosts can edit them freely.
+  const defaultPrices = await db.query('select ticket_price_reg_ngn, ticket_price_vip_ngn, ticket_price_snack_ngn from public.events where id = $1', [freeEvId])
+  ok(
+    defaultPrices.rows[0]?.ticket_price_reg_ngn === 1000 &&
+      defaultPrices.rows[0]?.ticket_price_vip_ngn === 2500 &&
+      defaultPrices.rows[0]?.ticket_price_snack_ngn === 2000,
+    '0032 ticket prices default to 1000 / 2500 / 2000',
+  )
+  const hostEditPrices = await as('authenticated', ids.owner, () =>
+    db.query('update public.events set ticket_price_reg_ngn = 1500, ticket_price_vip_ngn = 4000, ticket_price_snack_ngn = 2500 where id = $1 returning ticket_price_reg_ngn, ticket_price_vip_ngn, ticket_price_snack_ngn', [freeEvId]),
+  )
+  ok(
+    !hostEditPrices.error &&
+      rows(hostEditPrices)[0]?.ticket_price_reg_ngn === 1500 &&
+      rows(hostEditPrices)[0]?.ticket_price_vip_ngn === 4000 &&
+      rows(hostEditPrices)[0]?.ticket_price_snack_ngn === 2500,
+    '0032 host can edit ticket prices',
   )
 
   // 0028: multi-ticket atomic stock reservation

@@ -21,7 +21,7 @@ was done. Once a slot is available (or George decides how to free one), follow t
 
 ## 2. Apply the schema
 Apply **all** migrations in `supabase/migrations/` in numeric order, `0001` through
-`0031_team_fee_and_roster_rules.sql`. Every migration is idempotent and safe to re-run.
+`0032_editable_event_ticket_prices.sql`. Every migration is idempotent and safe to re-run.
 
 Option A, SQL editor: open **SQL Editor**, paste and run each migration file in order.
 
@@ -37,6 +37,8 @@ Highlights relevant to current features:
 - `0030_merch_variants_and_marketplace_orders.sql` — merch/food variants + `marketplace_orders`
   (multi-item reserve/complete/redeem RPCs).
 - `0031_team_fee_and_roster_rules.sql` — flat ₦30,000 per team, roster 7–10, coach always counts.
+- `0032_editable_event_ticket_prices.sql` — per-event editable Regular / VIP / Fuel Pack
+  ticket prices (defaults ₦1,000 / ₦2,500 / ₦2,000).
 
 ## 3. Auth settings
 - Authentication → Providers → Email: enabled. Keep "Confirm email" on.
