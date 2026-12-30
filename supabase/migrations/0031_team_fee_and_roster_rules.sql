@@ -3,6 +3,15 @@
 -- and event_divisions.entry_fee_ngn) and enforce 7-10 player rosters where the coach counts
 -- toward the cap. Idempotent: safe to re-run.
 
+-- Defensive: ensure the roster columns exist even if an environment skipped 0026.
+alter table public.event_divisions
+  add column if not exists min_players integer not null default 7,
+  add column if not exists max_players integer not null default 10,
+  add column if not exists coach_counts_toward_cap boolean not null default true;
+
+-- Drop the legacy 4-arg overload (0025) so 4-arg client calls can't be ambiguous.
+drop function if exists public.upsert_event_division(uuid, text, integer, integer);
+
 -- Existing paid events/divisions: move legacy per-player/old tournament fees to flat ₦30,000
 -- per team. Free events (fee 0) stay free.
 update public.events
@@ -119,3 +128,6 @@ begin
   return v_row;
 end;
 $$;
+
+revoke all on function public.upsert_event_division(uuid, text, integer, integer, integer, integer, boolean) from public, anon;
+grant execute on function public.upsert_event_division(uuid, text, integer, integer, integer, integer, boolean) to authenticated, service_role;
