@@ -92,7 +92,7 @@ export function CelebrationWatcher() {
         icon: ach.icon,
         title: ach.title,
         description: ach.description,
-        actionTo: '/players?pane=stats#achievements',
+        actionTo: '/players/' + encodeURIComponent(selfKey),
         actionLabel: 'View Badges',
       })
     }

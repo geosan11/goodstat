@@ -22,6 +22,7 @@ function makeStore(overrides: Partial<WebhookStore> = {}): WebhookStore {
     getProfile: async () => null,
     updateProfile: async () => null,
     logActivationEvent: async () => {},
+    getEventTicketPrices: async () => ({ ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000 }),
     ...overrides,
   }
 }

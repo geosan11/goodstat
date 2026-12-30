@@ -272,7 +272,7 @@ export function ClaimStatsPage() {
 
           <div className="grid grid-cols-2 gap-2">
             <Link
-              to="/players"
+              to={uid ? '/players/' + encodeURIComponent('u:' + uid) : '/players'}
               data-testid="claim-view-profile-link"
               className="inline-flex min-h-11 items-center justify-center rounded-xl border border-line bg-surface-2 px-3 text-xs font-extrabold text-fg"
             >

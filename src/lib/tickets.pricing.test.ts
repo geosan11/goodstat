@@ -2,12 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { eventTicketTierPrices, eventTicketStockCaps } from './tickets'
 
 describe('eventTicketTierPrices', () => {
-  it('falls back to shipped defaults when an event has no explicit prices', () => {
-    expect(eventTicketTierPrices({})).toEqual({
-      SPECTATOR_REG: 1000,
-      SPECTATOR_VIP: 2500,
-      SNACK_PACK: 2000,
-    })
+  it('returns null when the event row has no explicit prices (no stale fallback)', () => {
+    expect(eventTicketTierPrices({})).toBeNull()
   })
 
   it('uses the editable per-event prices when set', () => {
@@ -22,30 +18,44 @@ describe('eventTicketTierPrices', () => {
     })
   })
 
-  it('falls back per tier for invalid or non-positive values', () => {
+  it('returns null when any tier is invalid or non-positive', () => {
     expect(eventTicketTierPrices({
       ticket_price_reg_ngn: 0,
+      ticket_price_vip_ngn: 2500,
+      ticket_price_snack_ngn: 2000,
+    })).toBeNull()
+    expect(eventTicketTierPrices({
+      ticket_price_reg_ngn: 1000,
       ticket_price_vip_ngn: -100,
+      ticket_price_snack_ngn: 2000,
+    })).toBeNull()
+    expect(eventTicketTierPrices({
+      ticket_price_reg_ngn: 1000,
+      ticket_price_vip_ngn: 2500,
       ticket_price_snack_ngn: null,
-    })).toEqual({
-      SPECTATOR_REG: 1000,
-      SPECTATOR_VIP: 2500,
-      SNACK_PACK: 2000,
-    })
+    })).toBeNull()
   })
 })
 
 describe('eventTicketStockCaps', () => {
-  it('uses editable per-event stock caps with defaults', () => {
+  it('uses explicit per-event stock caps including zero', () => {
     expect(eventTicketStockCaps({ ticket_cap_reg: 25, ticket_cap_vip: 0, ticket_cap_snack: 300 })).toEqual({
       SPECTATOR_REG: 25,
       SPECTATOR_VIP: 0,
       SNACK_PACK: 300,
     })
+  })
+
+  it('treats missing or invalid caps as 0 (sold out), never a shipped default', () => {
     expect(eventTicketStockCaps({})).toEqual({
-      SPECTATOR_REG: 100,
-      SPECTATOR_VIP: 50,
-      SNACK_PACK: 100,
+      SPECTATOR_REG: 0,
+      SPECTATOR_VIP: 0,
+      SNACK_PACK: 0,
+    })
+    expect(eventTicketStockCaps({ ticket_cap_reg: -1, ticket_cap_vip: null, ticket_cap_snack: Number.NaN })).toEqual({
+      SPECTATOR_REG: 0,
+      SPECTATOR_VIP: 0,
+      SNACK_PACK: 0,
     })
   })
 })

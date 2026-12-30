@@ -32,6 +32,7 @@ function makeStore(overrides: Partial<WebhookStore> = {}): WebhookStore {
     getProfile: async () => null,
     updateProfile: async () => null,
     logActivationEvent: async () => {},
+    getEventTicketPrices: async () => ({ ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000 }),
     ...overrides,
   }
 }
@@ -102,7 +103,7 @@ describe('own payment references & checkout recording', () => {
       },
       {
         lookups: {
-          getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null }),
+          getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null, ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000, max_tickets_per_order: 10 }),
           reserveTicketOrder: async () => ({ ok: true }),
         },
         recordCheckout: async (_env, record) => { records.push(record) },

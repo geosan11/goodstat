@@ -5,6 +5,8 @@ import { ErrorBoundary } from './components/ErrorBoundary'
 import { Layout } from './components/Layout'
 import { RequireAuth } from './components/RequireAuth'
 import { HomePage } from './pages/HomePage'
+import { GamesPage } from './pages/GamesPage'
+import { PlayersPage } from './pages/PlayersPage'
 import { GameLogPage } from './pages/GameLogPage'
 import { TeamsPage } from './pages/TeamsPage'
 import { ProfilePage } from './pages/ProfilePage'
@@ -52,10 +54,11 @@ export default function App() {
                 <Route index element={<HomePage />} />
                 <Route path="feed" element={<FeedPage />} />
                 <Route path="marketplace" element={<MarketplacePage />} />
+                <Route path="games" element={<GamesPage />} />
                 <Route path="games/:gameId" element={<GameLogPage />} />
                 <Route path="teams" element={<TeamsPage />} />
                 <Route path="standings" element={<StandingsPage />} />
-                <Route path="players" element={<PlayerStatsPage />} />
+                <Route path="players" element={<PlayersPage />} />
                 <Route path="players/:playerId" element={<PlayerStatsPage />} />
                 <Route path="events" element={<EventsPage />} />
                 <Route path="events/:eventId" element={<EventDetailPage />} />

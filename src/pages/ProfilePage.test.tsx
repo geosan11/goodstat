@@ -70,7 +70,7 @@ describe('ProfilePage', () => {
     await screen.findAllByText('Sanni George')
     const card = screen.getByTestId('profile-identity-card')
     expect(within(card).getByTestId('profile-playstyle-tag')).toHaveTextContent('Sniper')
-    expect(within(card).getByTestId('profile-player-stats-link')).toHaveAttribute('href', '/players')
+    expect(within(card).getByTestId('profile-player-stats-link')).toHaveAttribute('href', '/players/' + encodeURIComponent('u:' + uid))
 
     const strip = within(card).getByTestId('profile-mini-stats')
     expect(strip).toHaveTextContent('12.0')

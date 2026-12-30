@@ -22,6 +22,8 @@ import { VerificationSummary } from '../components/GameVerification'
 import { computePlayerProfileStats, computePlayerShowcase } from '../lib/playerProfileStats'
 import { PlayerShareCard } from '../components/PlayerShareCard'
 import { computeCourtPlayerStandings, filterGamesByState } from '../lib/standings'
+import { ThemeToggle } from '../components/ThemeToggle'
+import { formatNaira } from '../lib/events'
 
 export const PROFILE_SYNCED_MSG = 'Profile saved and synced.'
 export const PROFILE_SYNC_FAILED_MSG = 'Saved on this device — cloud sync failed. Tap the cloud icon to retry.'
@@ -36,7 +38,7 @@ function profileInitials(name: string): string {
 }
 
 export function ProfilePage() {
-  const { user, session, configured, signOut } = useAuth()
+  const { user, session, configured } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
@@ -45,6 +47,9 @@ export function ProfilePage() {
   const gameEvents = useLiveQuery(() => db.game_events.toArray(), [], [])
   const teams = useLiveQuery(() => db.teams.toArray(), [], [])
   const teamMembers = useLiveQuery(() => db.team_members.toArray(), [], [])
+  const events = useLiveQuery(() => db.events.toArray(), [], [])
+  const eventRegs = useLiveQuery(() => db.event_registrations.toArray(), [], [])
+  const myTickets = useLiveQuery(() => db.tickets.toArray(), [], [])
 
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -153,6 +158,13 @@ export function ProfilePage() {
   }
 
   const isEmpty = !profile || (!profile.handle && !profile.display_name)
+  const profileEmail = user?.email?.toLowerCase() ?? null
+  const myTeamRows = uid
+    ? teams.filter((t) => t.owner_id === uid || teamMembers.some((m) => m.team_id === t.id && m.user_id === uid))
+    : []
+  const eventTitleById = new Map((events ?? []).map((e) => [e.id, e.title]))
+  const myPassRows = (eventRegs ?? []).filter((r) => !r.deleted_at && uid && r.user_id === uid)
+  const myTicketRows = (myTickets ?? []).filter((t) => !t.deleted_at && t.payment_status === 'paid' && t.ticket_type !== 'TEAM' && (t.user_id === uid || (profileEmail && t.attendee_email?.toLowerCase() === profileEmail)))
   const pro = isHooperProActive(profile)
   const organizer = isOrganizerActive(profile)
   const [upgradeOpen, setUpgradeOpen] = useState(false)
@@ -227,20 +239,20 @@ export function ProfilePage() {
   return (
     <section className="space-y-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2" data-testid="profile-header-actions">
-        <BackButton to="/players" label="Back to Profile" />
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
-          <Link
-            to="/highlights?add=1"
-            data-testid="profile-add-highlight-link"
-            className="inline-flex min-h-9 items-center rounded-full bg-brand-soft px-3.5 text-xs font-bold text-brand transition-colors hover:bg-brand-fill hover:text-white"
-          >
-            + Add Highlight
-          </Link>
-          {user && <SignOutButton />}
-        </div>
+        <BackButton to="/" />
       </div>
-      <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Edit profile & settings'}</h1>
-
+      <div className="flex items-center justify-between gap-2">
+        <h1 className="page-title">{isEmpty ? 'Set up your player profile' : 'Profile'}</h1>
+        <span
+          data-testid="profile-registration-status"
+          className={
+            'shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ' +
+            (isEmpty ? 'bg-warn/15 text-warn' : 'bg-ok/15 text-ok')
+          }
+        >
+          {isEmpty ? 'Profile incomplete' : 'Registered'}
+        </span>
+      </div>
       {/* Upgraded Identity Card with Playstyle Tag & compact PPG · RPG · APG · FG% mini-strip */}
       <div className="card !p-0 overflow-hidden" data-testid="profile-identity-card">
         <div
@@ -273,7 +285,7 @@ export function ProfilePage() {
                 {[handle ? '@' + handle : null, position || null, jersey ? '#' + jersey : null].filter(Boolean).join(' · ') || 'Player profile'}
               </p>
               <Link
-                to="/players"
+                to={uid ? '/players/' + encodeURIComponent('u:' + uid) : '/players'}
                 data-testid="profile-player-stats-link"
                 className="inline-flex min-h-9 shrink-0 items-center rounded-full border border-line bg-surface px-3 text-xs font-bold text-fg transition-colors hover:bg-surface-2"
               >
@@ -311,6 +323,68 @@ export function ProfilePage() {
       </div>
 
       {isEmpty && <p className="text-xs text-muted">Pick a handle so team owners can invite you. You can change everything later.</p>}
+
+      {/* Main job: My Team, My Pass, My Tickets */}
+      <section className="space-y-2" data-testid="profile-my-section">
+        <h2 className="type-section text-fg">My Team, Pass &amp; Tickets</h2>
+        <div className="card space-y-3">
+          <div className="flex items-center justify-between gap-2" data-testid="profile-my-team">
+            <div className="min-w-0">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Team</p>
+              {myTeamRows.length > 0 ? (
+                <p className="truncate text-sm font-extrabold text-fg">{myTeamRows.map((t) => t.name).join(', ')}</p>
+              ) : (
+                <p className="text-xs text-muted">No team yet.</p>
+              )}
+            </div>
+            <Link to="/teams" className="link-quiet shrink-0 text-xs">{myTeamRows.length > 0 ? 'View team →' : 'Find team →'}</Link>
+          </div>
+
+          <div className="border-t border-line pt-3" id="passes" data-testid="profile-my-passes">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Pass</p>
+            {myPassRows.length === 0 ? (
+              <p className="mt-0.5 text-xs text-muted">No event pass yet. Register a team to get one.</p>
+            ) : (
+              <ul className="mt-1 space-y-1">
+                {myPassRows.map((r) => (
+                  <li key={r.id}>
+                    <Link to={'/events/' + r.event_id} className="flex min-h-10 items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold text-fg">{eventTitleById.get(r.event_id) ?? 'Event'}</span>
+                        <span className="block font-mono text-[10px] text-muted">{r.player_name} · {r.registration_number}</span>
+                      </span>
+                      <span className={'shrink-0 font-bold ' + (r.payment_status === 'paid' ? 'text-ok' : 'text-warn')}>
+                        {r.payment_status === 'paid' ? 'Paid' : 'Pending'}
+                      </span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="border-t border-line pt-3" id="tickets" data-testid="profile-my-tickets">
+            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Tickets</p>
+            {myTicketRows.length === 0 ? (
+              <p className="mt-0.5 text-xs text-muted">No event tickets yet.</p>
+            ) : (
+              <ul className="mt-1 space-y-1">
+                {myTicketRows.map((t) => (
+                  <li key={t.id}>
+                    <Link to={'/events/' + t.event_id} className="flex min-h-10 items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0">
+                        <span className="block truncate font-bold text-fg">{eventTitleById.get(t.event_id) ?? 'Event'}</span>
+                        <span className="block truncate text-[10px] text-muted">{t.attendee_name} · {t.ticket_type.replace(/_/g, ' ')}</span>
+                      </span>
+                      <span className="shrink-0 font-semibold text-muted tabular-nums">{formatNaira(t.amount_ngn)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      </section>
 
       <PlayerShareCard
         name={displayName || (handle ? '@' + handle : 'You')}
@@ -352,32 +426,63 @@ export function ProfilePage() {
           })
         }}
       />
-      <Link to="/onboarding" className="link-quiet inline-flex min-h-9 items-center text-sm">Update onboarding</Link>
+      <details className="card group" open={isEmpty || undefined} data-testid="profile-edit-details">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Edit profile details</p>
+            <p className="text-[11px] text-muted">Handle, name, position, height and photo.</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <form onSubmit={(e) => void save(e)} className="mt-3 space-y-3">
+          <AvatarPicker value={avatar} onChange={edit(setAvatar)} />
+          <label className="block text-xs font-semibold text-muted">Handle
+            <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => edit(setHandle)(e.target.value)} autoCapitalize="none" />
+          </label>
+          <label className="block text-xs font-semibold text-muted">Display name
+            <input className="input" value={displayName} onChange={(e) => edit(setDisplayName)(e.target.value)} />
+          </label>
+          <div className="grid grid-cols-2 gap-3">
+            <label className="block text-xs font-semibold text-muted">Position
+              <CustomSelect
+                value={position}
+                onChange={(v) => edit(setPosition)(v as Position | '')}
+                options={[{ value: '', label: '–' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
+              />
+            </label>
+            <label className="block text-xs font-semibold text-muted">Jersey #
+              <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => edit(setJersey)(e.target.value)} />
+            </label>
+          </div>
+          <HeightInputs valueCm={heightCm} onChange={edit(setHeightCm)} idPrefix="profile-height" />
+          <button className="btn w-full" type="submit" disabled={saving || !uid}>{saving ? 'Saving…' : 'Save profile'}</button>
+          {msg && <p role="status" className="text-xs font-semibold">{msg}</p>}
+          <Link to="/onboarding" className="link-quiet inline-flex min-h-9 items-center text-sm">Update onboarding</Link>
+        </form>
+      </details>
 
-      <form onSubmit={(e) => void save(e)} className="card space-y-3">
-        <AvatarPicker value={avatar} onChange={edit(setAvatar)} />
-        <label className="block text-xs font-semibold text-muted">Handle
-          <input className="input" placeholder="e.g. fadeaway_g" value={handle} onChange={(e) => edit(setHandle)(e.target.value)} autoCapitalize="none" />
-        </label>
-        <label className="block text-xs font-semibold text-muted">Display name
-          <input className="input" value={displayName} onChange={(e) => edit(setDisplayName)(e.target.value)} />
-        </label>
-        <div className="grid grid-cols-2 gap-3">
-          <label className="block text-xs font-semibold text-muted">Position
-            <CustomSelect
-              value={position}
-              onChange={(v) => edit(setPosition)(v as Position | '')}
-              options={[{ value: '', label: '–' }, ...POSITIONS.map((p) => ({ value: p, label: p }))]}
-            />
-          </label>
-          <label className="block text-xs font-semibold text-muted">Jersey #
-            <input className="input" type="number" min={0} max={99} inputMode="numeric" value={jersey} onChange={(e) => edit(setJersey)(e.target.value)} />
-          </label>
+      <div className="card flex items-center justify-between gap-3" data-testid="profile-appearance">
+        <div>
+          <p className="text-sm font-bold text-fg">Appearance</p>
+          <p className="text-[11px] text-muted">Light or dark theme for the whole app.</p>
         </div>
-        <HeightInputs valueCm={heightCm} onChange={edit(setHeightCm)} idPrefix="profile-height" />
-        <button className="btn w-full" type="submit" disabled={saving || !uid}>{saving ? 'Saving…' : 'Save profile'}</button>
-        {msg && <p role="status" className="text-xs font-semibold">{msg}</p>}
-      </form>
+        <ThemeToggle />
+      </div>
+
+      <details className="card group" data-testid="profile-organizer-tools">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Organizer tools</p>
+            <p className="text-[11px] text-muted">Launch, host or manage events.</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3 grid gap-2">
+          <Link to="/events" className="btn-secondary inline-flex min-h-11 items-center justify-center text-xs">My events</Link>
+          <Link to="/events?create=1" className="btn-primary inline-flex min-h-11 items-center justify-center text-xs" data-testid="profile-create-event">Create Event</Link>
+          <Link to="/highlights?add=1" className="link-quiet inline-flex min-h-10 items-center text-xs">+ Add Highlight</Link>
+        </div>
+      </details>
 
       {billingCallbackMsg && (
         <div role="status" data-testid="billing-callback-banner" className="flex items-center justify-between gap-2 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
@@ -450,11 +555,9 @@ export function ProfilePage() {
       </details>
 
       {configured && (
-        <div className="card flex items-center justify-between gap-3">
-          <span className="truncate text-xs font-semibold">{user ? user.email : 'Not signed in'}</span>
-          {user
-            ? <button className="btn-ghost text-xs" type="button" onClick={() => void signOut()}>Sign out</button>
-            : <Link to="/auth" className="btn-ghost text-xs">Sign in</Link>}
+        <div className="mt-6 space-y-2 border-t border-line pt-4" data-testid="profile-signout-section">
+          <p className="truncate text-xs font-semibold text-muted">{user ? user.email : 'Not signed in'}</p>
+          {user ? <SignOutButton /> : <Link to="/auth" className="btn-secondary inline-flex min-h-11 w-full items-center justify-center text-xs">Sign in</Link>}
         </div>
       )}
     </section>

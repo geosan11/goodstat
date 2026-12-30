@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { applyAiFieldsToDraft, requestEventAiExtraction, type EventDraft } from '../lib/eventDraft'
 import { formatNaira } from '../lib/events'
-import { TEAM_ENTRY_FEE_NGN, TEAM_MAX_PLAYERS, TEAM_MIN_PLAYERS, divisionLabel } from '../lib/competitionRules'
+import { divisionLabel } from '../lib/competitionRules'
 
 interface Props {
   draft: EventDraft
@@ -65,7 +65,7 @@ export function EventLaunchChatbot({ draft, onDraftChange, onApplyToForm, onLaun
           <p className="overline text-brand">Event-Launch AI Assistant</p>
           <h3 className="text-sm font-black text-fg">Paste notes or chat replies — we fill the form</h3>
           <p className="mt-0.5 text-[11px] text-muted">
-            Available only inside + Launch Event. Team entry stays flat {formatNaira(TEAM_ENTRY_FEE_NGN)} per team; roster {TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} players (coach counts).
+            Available only inside + Launch Event. Team entry is {formatNaira(draft.team_fee_ngn)} per team; roster {draft.male_min_players || '—'}–{draft.male_max_players || '—'} players (coach counts).
           </p>
         </div>
         {provider && (
@@ -80,7 +80,7 @@ export function EventLaunchChatbot({ draft, onDraftChange, onApplyToForm, onLaun
         <textarea
           data-testid="ai-chat-input"
           className="input mt-1 min-h-20 text-sm font-normal"
-          placeholder="e.g. Lagos Launch Cup on Jan 15 2027 at Rowe Park, 9am start, mixed: 10 male teams, 6 female teams, 7–10 players, tickets ₦1,000 regular / ₦2,500 VIP..."
+          placeholder="e.g. Launch Cup on Jan 15 2027 at Rowe Park, 9am start, mixed: 10 male teams, 6 female teams, 7–10 players, tickets ₦1,000 regular / ₦2,500 VIP..."
           value={text}
           onChange={(e) => setText(e.target.value)}
         />

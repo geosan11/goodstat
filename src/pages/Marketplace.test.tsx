@@ -59,14 +59,13 @@ async function postItem(fields: { title: string; price: string; category: string
 }
 
 describe('Marketplace page', () => {
-  it('adds Market to the bottom nav and shows a clean empty state with no invented listings', async () => {
+  it('shows Marketplace reachable from Profile shortcuts and a clean empty state with no invented listings', async () => {
     renderMarket()
     const nav = screen.getByRole('navigation', { name: 'Main' })
-    for (const name of ['Feed', 'Games', 'Teams', 'Market', 'Profile']) {
+    for (const name of ['Home', 'Games', 'Event', 'Players', 'Profile']) {
       expect(within(nav).getByRole('link', { name })).toBeInTheDocument()
     }
-    expect(within(nav).getByRole('link', { name: 'Market' })).toHaveAttribute('href', '/marketplace')
-    expect(screen.getByTestId('fab-new-game')).toBeInTheDocument()
+    expect(screen.queryByTestId('fab-new-game')).not.toBeInTheDocument()
     expect(await screen.findByTestId('marketplace-empty')).toHaveTextContent('+ Post your first item')
     expect(screen.queryAllByTestId('marketplace-card')).toHaveLength(0)
     expect(await db.marketplace_listings.count()).toBe(0)

@@ -195,6 +195,29 @@ export function competitionRulesToDraft(rules: CompetitionRules | null | undefin
   }
 }
 
+/** Roster bounds configured on an event's rules, defaulting to the 7–10 DB constraints. */
+export function rosterBoundsFromRules(rules: CompetitionRules | null | undefined): { min: number; max: number } {
+  const mins: number[] = []
+  const maxs: number[] = []
+  const male = hasMaleDivision(rules?.gender_division ?? '')
+  const female = hasFemaleDivision(rules?.gender_division ?? '')
+  if (male) {
+    if (rules?.male_min_players != null) mins.push(rules.male_min_players)
+    if (rules?.male_max_players != null) maxs.push(rules.male_max_players)
+  }
+  if (female) {
+    if (rules?.female_min_players != null) mins.push(rules.female_min_players)
+    if (rules?.female_max_players != null) maxs.push(rules.female_max_players)
+  }
+  const fallback = rules?.roster_size ?? TEAM_MIN_PLAYERS
+  const min = mins.length > 0 ? Math.min(...mins) : fallback
+  const max = maxs.length > 0 ? Math.max(...maxs) : (rules?.roster_size ?? TEAM_MAX_PLAYERS)
+  return {
+    min: Math.min(TEAM_MAX_PLAYERS, Math.max(TEAM_MIN_PLAYERS, Math.round(min || TEAM_MIN_PLAYERS))),
+    max: Math.min(TEAM_MAX_PLAYERS, Math.max(TEAM_MIN_PLAYERS, Math.round(max || TEAM_MAX_PLAYERS))),
+  }
+}
+
 /** Derive total player capacity from configured divisions (clamped for legacy events.max_players). */
 export function deriveEventMaxPlayers(rules: CompetitionRules): number {
   const maleCap = hasMaleDivision(rules.gender_division)

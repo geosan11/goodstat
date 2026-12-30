@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
-import { HomePage } from './HomePage'
+import { GamesPage } from './GamesPage'
 import { AuthProvider } from '../auth/AuthProvider'
 import { createGameLocal, db } from '../db/dexie'
 import { loadHomeGamesPage } from '../lib/gamesPaging'
@@ -34,7 +34,7 @@ async function seed(n: number, status: 'completed' | 'live' = 'completed', prefi
 }
 
 function renderHome() {
-  return render(<AuthProvider><MemoryRouter><HomePage /></MemoryRouter></AuthProvider>)
+  return render(<AuthProvider><MemoryRouter initialEntries={['/games']}><GamesPage /></MemoryRouter></AuthProvider>)
 }
 
 function titles() {

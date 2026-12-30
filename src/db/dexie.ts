@@ -24,6 +24,7 @@ import {
 } from '../lib/marketplace'
 import type { MarketplaceCondition } from '../lib/marketplace'
 import { buildAlertTargets } from '../lib/followsAndAlerts'
+import { resolvePrizePercent, rosterBoundsFromRules } from '../lib/competitionRules'
 import type {
   BracketMatch, CompetitionRules, EventChecklistItem, EventOrganizer, EventRegistration, EventScanLog, EventStaff, EventStaffRole, EventStatus,
   EventTicket, GoodstatEvent, JerseySize, OrganizerInviteStatus, OrganizerPayoutMethod,
@@ -1427,6 +1428,10 @@ export async function createEventLocal(input: {
   ticket_price_reg_ngn?: number
   ticket_price_vip_ngn?: number
   ticket_price_snack_ngn?: number
+  ticket_benefit_reg?: string | null
+  ticket_benefit_vip?: string | null
+  ticket_benefit_snack?: string | null
+  max_tickets_per_order?: number
 }): Promise<LocalEvent> {
   const title = input.title.trim().slice(0, EVENT_TITLE_MAX)
   if (!title) throw new Error('Event title is required.')
@@ -1456,6 +1461,13 @@ export async function createEventLocal(input: {
     ticket_price_reg_ngn: sanitizeTicketPriceNgn(input.ticket_price_reg_ngn, 1000),
     ticket_price_vip_ngn: sanitizeTicketPriceNgn(input.ticket_price_vip_ngn, 2500),
     ticket_price_snack_ngn: sanitizeTicketPriceNgn(input.ticket_price_snack_ngn, 2000),
+    ticket_benefit_reg: input.ticket_benefit_reg?.trim() || 'General admission and gate entry.',
+    ticket_benefit_vip: input.ticket_benefit_vip?.trim() || 'Front-row seat and priority gate entry.',
+    ticket_benefit_snack: input.ticket_benefit_snack?.trim() || 'One court-side fuel pack (snack + drink).',
+    max_tickets_per_order: Math.max(1, Math.min(50, Math.round(Number(input.max_tickets_per_order) || 10))),
+    prize_percent: resolvePrizePercent(input.competition_rules?.prize_percent),
+    roster_min_players: rosterBoundsFromRules(input.competition_rules).min,
+    roster_max_players: rosterBoundsFromRules(input.competition_rules).max,
     archived_at: null,
     created_at: ts,
     updated_at: ts,
@@ -1488,7 +1500,7 @@ export async function createEventLocal(input: {
 
 export async function updateEventLocal(
   eventId: string,
-  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules' | 'archived_at' | 'ticket_cap_reg' | 'ticket_cap_vip' | 'ticket_cap_snack' | 'ticket_price_reg_ngn' | 'ticket_price_vip_ngn' | 'ticket_price_snack_ngn'>>,
+  patch: Partial<Pick<GoodstatEvent, 'title' | 'court_name' | 'event_date' | 'registration_fee_ngn' | 'max_players' | 'jersey_notes' | 'bank_account_info' | 'status' | 'banner_url' | 'competition_rules' | 'archived_at' | 'ticket_cap_reg' | 'ticket_cap_vip' | 'ticket_cap_snack' | 'ticket_price_reg_ngn' | 'ticket_price_vip_ngn' | 'ticket_price_snack_ngn' | 'ticket_benefit_reg' | 'ticket_benefit_vip' | 'ticket_benefit_snack' | 'max_tickets_per_order' | 'prize_percent' | 'roster_min_players' | 'roster_max_players'>>,
 ): Promise<LocalEvent | null> {
   let updated: LocalEvent | null = null
   const ts = nowIso()
@@ -1506,7 +1518,13 @@ export async function updateEventLocal(
       ...(patch.bank_account_info !== undefined ? { bank_account_info: patch.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
       ...(patch.status !== undefined ? { status: patch.status as EventStatus } : {}),
       ...(patch.banner_url !== undefined ? { banner_url: patch.banner_url || null } : {}),
-      ...(patch.competition_rules !== undefined ? { competition_rules: patch.competition_rules } : {}),
+      ...(patch.competition_rules !== undefined ? {
+        competition_rules: patch.competition_rules,
+        prize_percent: resolvePrizePercent(patch.competition_rules?.prize_percent),
+        roster_min_players: rosterBoundsFromRules(patch.competition_rules).min,
+        roster_max_players: rosterBoundsFromRules(patch.competition_rules).max,
+      } : {}),
+      ...(patch.prize_percent !== undefined ? { prize_percent: resolvePrizePercent(patch.prize_percent) } : {}),
       ...(patch.archived_at !== undefined ? { archived_at: patch.archived_at } : {}),
       ...(patch.ticket_cap_reg !== undefined ? { ticket_cap_reg: sanitizeTicketCap(patch.ticket_cap_reg, existing.ticket_cap_reg ?? 100) } : {}),
       ...(patch.ticket_cap_vip !== undefined ? { ticket_cap_vip: sanitizeTicketCap(patch.ticket_cap_vip, existing.ticket_cap_vip ?? 50) } : {}),
@@ -1514,6 +1532,10 @@ export async function updateEventLocal(
       ...(patch.ticket_price_reg_ngn !== undefined ? { ticket_price_reg_ngn: sanitizeTicketPriceNgn(patch.ticket_price_reg_ngn, existing.ticket_price_reg_ngn ?? 1000) } : {}),
       ...(patch.ticket_price_vip_ngn !== undefined ? { ticket_price_vip_ngn: sanitizeTicketPriceNgn(patch.ticket_price_vip_ngn, existing.ticket_price_vip_ngn ?? 2500) } : {}),
       ...(patch.ticket_price_snack_ngn !== undefined ? { ticket_price_snack_ngn: sanitizeTicketPriceNgn(patch.ticket_price_snack_ngn, existing.ticket_price_snack_ngn ?? 2000) } : {}),
+      ...(patch.ticket_benefit_reg !== undefined ? { ticket_benefit_reg: patch.ticket_benefit_reg?.trim() || null } : {}),
+      ...(patch.ticket_benefit_vip !== undefined ? { ticket_benefit_vip: patch.ticket_benefit_vip?.trim() || null } : {}),
+      ...(patch.ticket_benefit_snack !== undefined ? { ticket_benefit_snack: patch.ticket_benefit_snack?.trim() || null } : {}),
+      ...(patch.max_tickets_per_order !== undefined ? { max_tickets_per_order: Math.max(1, Math.min(50, Math.round(Number(patch.max_tickets_per_order ?? 10)))) } : {}),
       updated_at: ts,
       _dirty: 1,
     }
@@ -2483,6 +2505,25 @@ export async function issueEventTicketLocal(input: {
     }
   })
   return row
+}
+
+/** Lets the pass holder (or event host) correct the attendee name printed on a paid pass. */
+export async function updateEventTicketNameLocal(input: {
+  ticketId: string
+  attendeeName: string
+  actorUserId?: string | null
+}): Promise<LocalEventTicket> {
+  const name = input.attendeeName.trim().slice(0, 80)
+  if (!name) throw new Error('Attendee name is required.')
+  const existing = await db.tickets.get(input.ticketId)
+  if (!existing) throw new Error('Pass not found.')
+  const ts = nowIso()
+  const updated: LocalEventTicket = { ...existing, attendee_name: name, updated_at: ts, _dirty: 1 }
+  await db.transaction('rw', [db.tickets, db.sync_queue], async () => {
+    await db.tickets.put(updated)
+    await enqueue('tickets', 'upsert', updated.id, stripLocal(updated))
+  })
+  return updated
 }
 
 export async function redeemEventTicketLocal(input: {

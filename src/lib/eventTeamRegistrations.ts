@@ -39,6 +39,8 @@ export interface EventTeamRegistrationView {
   paid_at: string | null
   invite_token: string | null
   exception_note: string | null
+  captain_email?: string | null
+  captain_phone?: string | null
   min_players: number
   max_players: number
   coach_counts_toward_cap: boolean
@@ -63,6 +65,8 @@ export interface OrganizerTeamRegistrationView {
   paid_at: string | null
   invite_token: string
   exception_note: string | null
+  captain_email?: string | null
+  captain_phone?: string | null
   min_players: number
   max_players: number
   coach_counts_toward_cap: boolean
@@ -125,6 +129,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   invalid_team_name: 'Team name must be between 1 and 80 characters.',
   invalid_role: 'Choose either Player or Coach.',
   invalid_invite_token: 'This invite link is invalid or has been replaced by the team captain.',
+  captain_email_invalid: 'Enter a valid captain email address.',
+  captain_phone_invalid: 'Enter a valid Nigerian phone number (e.g. 0803 123 4567).',
+  captain_contact_required: 'Add a valid captain email and Nigerian phone number before paying.',
+  captain_email: 'Enter a valid captain email address.',
+  captain_phone: 'Enter a valid Nigerian phone number (e.g. 0803 123 4567).',
   invalid_payment_reference: 'Enter a payment reference to confirm payment.',
   duplicate_payment_reference: 'That payment reference has already been used for another team.',
   already_paid: 'This team registration is already paid.',
@@ -189,9 +198,9 @@ export async function upsertEventDivision(input: {
   division: string
   teamCap: number
   entryFeeNgn?: number | null
-  minPlayers?: number
-  maxPlayers?: number
-  coachCountsTowardCap?: boolean
+  minPlayers: number
+  maxPlayers: number
+  coachCountsTowardCap: boolean
 }): Promise<EventDivisionConfig> {
   const sb = requireClient()
   const { data, error } = await sb.rpc('upsert_event_division', {
@@ -199,8 +208,8 @@ export async function upsertEventDivision(input: {
     p_division: input.division.trim().toLowerCase(),
     p_team_cap: Math.round(input.teamCap),
     p_entry_fee_ngn: input.entryFeeNgn === undefined || input.entryFeeNgn === null ? null : Math.max(0, Math.round(input.entryFeeNgn)),
-    p_min_players: Math.round(input.minPlayers ?? 7),
-    p_max_players: Math.round(input.maxPlayers ?? 10),
+    p_min_players: Math.round(input.minPlayers),
+    p_max_players: Math.round(input.maxPlayers),
     p_coach_counts_toward_cap: true,
   })
   if (error) throw new Error(formatTeamRegError(error))
@@ -211,20 +220,30 @@ export async function createEventTeamRegistration(input: {
   eventId: string
   division: string
   teamName: string
+  captainEmail: string
+  captainPhone: string
 }): Promise<EventTeamRegistrationView> {
   const sb = requireClient()
   const { data, error } = await sb.rpc('create_event_team_registration', {
     p_event_id: input.eventId,
     p_division: input.division.trim().toLowerCase(),
     p_team_name: input.teamName.trim(),
+    p_captain_email: input.captainEmail.trim(),
+    p_captain_phone: input.captainPhone.trim(),
   })
   if (error) throw new Error(formatTeamRegError(error))
+  const created = data as { id?: string }
+  const fresh = created?.id ? await fetchMyEventTeamRegistrations(input.eventId).catch(() => []) : []
+  const matched = fresh.find((r) => r.id === created.id)
+  if (matched) return matched
   const row = data as Record<string, unknown>
   return {
     ...(row as unknown as Omit<EventTeamRegistrationView, 'is_delegate' | 'members' | 'min_players' | 'max_players' | 'coach_counts_toward_cap' | 'player_count' | 'coach_filled' | 'meets_min_players'>),
     is_delegate: true,
-    min_players: 7,
-    max_players: 10,
+    captain_email: input.captainEmail.trim(),
+    captain_phone: input.captainPhone.trim(),
+    min_players: 0,
+    max_players: 0,
     coach_counts_toward_cap: true,
     player_count: 0,
     coach_filled: false,

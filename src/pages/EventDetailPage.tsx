@@ -10,7 +10,6 @@ import {
   getLocalUserId,
   inviteEventOrganizerLocal,
   recordOrganizerPayoutLocal,
-  registerForEventLocal,
   removeEventOrganizerLocal,
   toggleChecklistItemLocal,
   updateChecklistItemBudgetLocal,
@@ -29,43 +28,35 @@ import { registrationPrefillFromProfile } from '../lib/onboarding'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { EventBracketTab } from '../components/EventBracketTab'
-import { EventTicketsSection } from '../components/EventTicketsSection'
+import { EventTicketsSection, EventHostToolsSection } from '../components/EventTicketsSection'
 import { EventTeamRegistrationsSection } from '../components/EventTeamRegistrationsSection'
-import { computeTournamentProgress, eventTicketStockRemaining, eventTicketTierPrices, formatTicketTierLabel, matchesEventStaff, PURCHASABLE_TICKET_TIERS, TOURNAMENT_TEAM_CAP } from '../lib/tickets'
+import {
+  computeTournamentProgress,
+  eventPrizePercent,
+  eventRosterRange,
+  eventTeamSlots,
+  matchesEventStaff,
+} from '../lib/tickets'
 import {
   computeEventPool,
   formatNaira,
   initiateOrganizerPaystackTransfer,
   startEventTicketCheckout,
-  JERSEY_SIZES,
   matchesOrganizerInvite,
   ORGANIZER_ROLE_SUGGESTIONS,
 } from '../lib/events'
-import type { EventOrganizer, JerseySize } from '../lib/types'
+import type { EventOrganizer } from '../lib/types'
 import {
-  TEAM_ENTRY_FEE_NGN,
-  TEAM_MIN_PLAYERS,
-  TEAM_MAX_PLAYERS,
-  ENTRY_FEE_TARGET_NGN,
   MIN_TEAM_THRESHOLD,
   MIN_TEAM_WARNING,
-  TARGET_TEAM_COUNT,
   competitionRulesToDraft,
   validateCompetitionRulesDraft,
   type CompetitionRulesDraft,
   type CompetitionRulesErrors,
 } from '../lib/competitionRules'
 
-type DetailTab = 'overview' | 'bracket' | 'roster' | 'organizers' | 'checklist'
+type DetailTab = 'main' | 'bracket' | 'roster' | 'organizers' | 'checklist'
 type RosterFilter = 'all' | 'paid' | 'pending'
-
-const POSITIONS: readonly { value: 1 | 2 | 3 | 4 | 5; label: string }[] = [
-  { value: 1, label: '1 · PG' },
-  { value: 2, label: '2 · SG' },
-  { value: 3, label: '3 · SF' },
-  { value: 4, label: '4 · PF' },
-  { value: 5, label: '5 · C' },
-]
 
 export function EventDetailPage() {
   const { eventId } = useParams<{ eventId: string }>()
@@ -108,17 +99,13 @@ export function EventDetailPage() {
     [],
   )
 
-  const [tab, setTab] = useState<DetailTab>('overview')
+  const [tab, setTab] = useState<DetailTab>('main')
+  const [mode, setMode] = useState<'play' | 'watch'>('play')
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all')
-
-  // Player registration form state
-  const [playerName, setPlayerName] = useState('')
-  const [playerNameTouched, setPlayerNameTouched] = useState(false)
-  const [phone, setPhone] = useState('')
-  const [jerseySize, setJerseySize] = useState<JerseySize>('L')
-  const [position, setPosition] = useState<1 | 2 | 3 | 4 | 5>(1)
-  const [regErr, setRegErr] = useState<string | null>(null)
-  const [regBusy, setRegBusy] = useState(false)
+  const [hasMyTeamRegistration, setHasMyTeamRegistration] = useState(false)
+  const [joinTeamOpen, setJoinTeamOpen] = useState(false)
+  const [joinTeamInput, setJoinTeamInput] = useState('')
+  const [joinTeamErr, setJoinTeamErr] = useState<string | null>(null)
   const [paystackNote, setPaystackNote] = useState<string | null>(null)
   const [paystackBusy, setPaystackBusy] = useState(false)
   const [paymentCallbackMsg, setPaymentCallbackMsg] = useState<string | null>(null)
@@ -208,12 +195,7 @@ export function EventDetailPage() {
 
   const prefill = registrationPrefillFromProfile(profile)
   const suggestedPlayerName = prefill.playerName || user?.email?.split('@')[0] || ''
-  const [positionTouched, setPositionTouched] = useState(false)
-  useEffect(() => {
-    if (positionTouched || !prefill.preferredPosition) return
-    setPosition(prefill.preferredPosition)
-  }, [positionTouched, prefill.preferredPosition])
-  const effectivePlayerName = playerNameTouched ? playerName : (playerName || suggestedPlayerName)
+  const effectivePlayerName = suggestedPlayerName
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -271,10 +253,11 @@ export function EventDetailPage() {
 
   useEffect(() => {
     let alive = true
-    if (!uid || !isSupabaseConfigured) { setMyTeamInviteToken(null); return }
+    if (!uid || !isSupabaseConfigured) { setMyTeamInviteToken(null); setHasMyTeamRegistration(false); return }
     void fetchMyEventTeamRegistrations(eventId ?? '')
       .then((rows) => {
         if (!alive) return
+        setHasMyTeamRegistration(rows.length > 0)
         const paid = rows.find((r) => r.payment_status === 'paid' && r.invite_token && r.is_delegate)
           ?? rows.find((r) => r.payment_status === 'paid' && r.invite_token)
         setMyTeamInviteToken(paid?.invite_token ?? null)
@@ -318,29 +301,6 @@ export function EventDetailPage() {
   }
 
   const eventsById = new Map([[event.id, event]])
-
-  async function handleRegister(e: FormEvent) {
-    e.preventDefault()
-    if (!event) return
-    setRegErr(null)
-    setRegBusy(true)
-    try {
-      const actor = await getLocalUserId(user?.id ?? null)
-      await registerForEventLocal({
-        event_id: event.id,
-        user_id: actor,
-        player_name: effectivePlayerName,
-        phone,
-        jersey_size: jerseySize,
-        preferred_position: position,
-      })
-      setPhone('')
-    } catch (ex) {
-      setRegErr(ex instanceof Error ? ex.message : 'Could not complete registration.')
-    } finally {
-      setRegBusy(false)
-    }
-  }
 
   async function handleInvite(e: FormEvent) {
     e.preventDefault()
@@ -414,6 +374,55 @@ export function EventDetailPage() {
     setNewCheckBudget('')
   }
 
+  const range = eventRosterRange(event)
+  const prizePercent = eventPrizePercent(event)
+  const teamProgress = computeTournamentProgress(event, activeRegs)
+  const hasDraw = bracketMatches.some((m) => !m.deleted_at)
+  const hasTeams = activeRegs.length > 0 || hasMyTeamRegistration
+  const canRegisterTeam = !isArchived && !isCancelled && event.status === 'open' && teamProgress.paidTeams < teamProgress.maxTeams
+
+  const tabs: [DetailTab, string][] = []
+  if (hasDraw) tabs.push(['bracket', 'Bracket'])
+  if (hasTeams) tabs.push(['roster', 'Teams Entered'])
+  if (isOrganizer) tabs.push(['organizers', 'Payouts'])
+  if (!isArchived && (isOrganizer || Boolean(ownReg) || hasMyTeamRegistration)) tabs.push(['checklist', 'Prep'])
+  // Team registration can be opened from the Play button even before the first team exists.
+  const rosterRequested = tab === 'roster' && !isArchived && hasTeams
+  const currentTab: DetailTab = tabs.some(([key]) => key === tab) || rosterRequested ? tab : 'main'
+
+  async function shareInviteForMe() {
+    if (!myTeamInviteToken) return
+    const url = buildTeamInviteUrl(myTeamInviteToken)
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: 'Join my team on goodStat', url })
+        return
+      }
+      await navigator.clipboard?.writeText(url)
+      setInviteNotice('Invite link copied.')
+    } catch {
+      setInviteNotice(url)
+    }
+  }
+
+  function handleJoinTeam(e: FormEvent) {
+    e.preventDefault()
+    const raw = joinTeamInput.trim()
+    if (!raw) {
+      setJoinTeamErr('Paste your team invite link or invite code.')
+      return
+    }
+    const token = raw.includes('/events/team-join/')
+      ? raw.split('/events/team-join/')[1]?.split(/[?#]/)[0]
+      : raw
+    if (!token || token.length < 6) {
+      setJoinTeamErr('That invite link looks incomplete. Ask your captain to resend it.')
+      return
+    }
+    setJoinTeamErr(null)
+    navigate('/events/team-join/' + encodeURIComponent(token))
+  }
+
   return (
     <section className="space-y-4">
       {event.banner_url && (
@@ -425,26 +434,7 @@ export function EventDetailPage() {
         />
       )}
 
-      <div className="flex items-center justify-between gap-2">
-        <BackButton to="/events" />
-        <div className="flex items-center gap-2">
-          <span className={
-            'inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider ' +
-            (event.status === 'open' && !pool.isFull ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')
-          }>
-            {pool.isFull && event.status === 'open' ? 'Full' : event.status}
-          </span>
-          {isHost && !isCancelled && !isArchived && (
-            <button
-              type="button"
-              onClick={() => updateEventLocal(event.id, { status: event.status === 'open' ? 'closed' : 'open' })}
-              className="inline-flex min-h-9 items-center rounded-full border border-line bg-surface px-3.5 text-xs font-bold text-muted hover:text-fg"
-            >
-              {event.status === 'open' ? 'Close reg' : 'Reopen'}
-            </button>
-          )}
-        </div>
-      </div>
+      <BackButton to="/events" />
 
       {paymentCallbackMsg && (
         <div role="status" data-testid="payment-callback-banner" className="flex items-center justify-between gap-2 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2.5 text-xs font-semibold text-fg">
@@ -474,8 +464,514 @@ export function EventDetailPage() {
         </div>
       )}
 
+
+      <PendingEventInvitesBanner
+        invites={pendingOwnInvites}
+        eventsById={eventsById}
+        responderUserId={uid}
+        compact
+      />
+
+      {/* Compact Event Hero */}
+      <div className="card space-y-3" data-testid="event-hero">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h1 className="type-title text-fg">{event.title}</h1>
+            <p className="mt-1 text-sm font-semibold text-fg">
+              {new Date(event.event_date).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+            </p>
+            <p className="text-xs text-muted">{event.court_name}</p>
+          </div>
+        </div>
+        {!isArchived && (
+          <div role="tablist" aria-label="Event mode" className="grid grid-cols-2 gap-1 rounded-2xl border border-line bg-surface-2 p-1" data-testid="event-mode-toggle">
+            {(['play', 'watch'] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                role="tab"
+                aria-selected={mode === m}
+                data-testid={'event-mode-' + m}
+                onClick={() => setMode(m)}
+                className={
+                  'min-h-11 rounded-xl text-sm font-extrabold transition-colors ' +
+                  (mode === m ? 'bg-[#131313] text-white shadow-sm' : 'text-muted hover:text-fg')
+                }
+              >
+                {m === 'play' ? 'Play' : 'Watch'}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+        <div className="space-y-4">
+          {mode === 'play' && (
+            <div className="card space-y-3" data-testid="event-play-panel">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h2 className="type-section text-fg">Team Entry</h2>
+                  <p className="mt-0.5 text-[11px] text-muted">One payment per team</p>
+                </div>
+                {isHost && (
+                  <span className="rounded-full bg-brand-soft px-2.5 py-0.5 text-[11px] font-bold text-brand tabular-nums">
+                    {Math.max(0, teamProgress.maxTeams - teamProgress.paidTeams)} spots left
+                  </span>
+                )}
+              </div>
+              <p className="type-title text-fg tabular-nums">
+                {event.registration_fee_ngn > 0 ? formatNaira(event.registration_fee_ngn) : 'Free'}
+                <span className="ml-1 text-xs font-bold text-muted">/ team</span>
+              </p>
+              <p className="text-xs leading-relaxed text-muted">
+                Roster {range.min}–{range.max} players · coach counts toward cap · {eventTeamSlots(event)} team slots.
+              </p>
+              {!isArchived && !canRegisterTeam && (
+                <p className="text-xs font-semibold text-muted" data-testid="team-entry-closed-reason">
+                  {isCancelled
+                    ? 'This event was cancelled.'
+                    : event.status !== 'open'
+                      ? 'Team registration is closed for this event.'
+                      : 'All team spots are filled.'}
+                </p>
+              )}
+              <div className="flex flex-col gap-2">
+                <button
+                  type="button"
+                  data-testid="entry-team-register-btn"
+                  disabled={!canRegisterTeam}
+                  onClick={() => {
+                    setTab('roster')
+                    window.setTimeout(() => document.getElementById('team-registration-section')?.scrollIntoView({ behavior: 'smooth' }), 60)
+                  }}
+                  className="btn-primary min-h-12 w-full text-sm"
+                >
+                  {event.registration_fee_ngn > 0 ? 'Register Team · ' + formatNaira(event.registration_fee_ngn) : 'Register Team'}
+                </button>
+                {!isArchived && (
+                  <button
+                    type="button"
+                    data-testid="entry-team-join-btn"
+                    onClick={() => { setJoinTeamErr(null); setJoinTeamOpen((v) => !v) }}
+                    className="btn-secondary min-h-11 w-full text-sm"
+                  >
+                    {joinTeamOpen ? 'Close Join Form' : 'Join Your Team'}
+                  </button>
+                )}
+              </div>
+              {joinTeamOpen && (
+                <form onSubmit={handleJoinTeam} className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="join-team-form">
+                  <label className="block text-[11px] font-semibold text-muted">
+                    Invite link or code from your captain
+                    <input
+                      type="text"
+                      value={joinTeamInput}
+                      onChange={(e) => setJoinTeamInput(e.target.value)}
+                      placeholder="Paste team invite link or code"
+                      className="input mt-1 min-h-11 text-sm"
+                    />
+                  </label>
+                  {joinTeamErr && <p role="alert" className="text-[11px] font-semibold text-danger">{joinTeamErr}</p>}
+                  <button type="submit" className="btn-strong min-h-11 w-full text-xs">Open Team Invite</button>
+                </form>
+              )}
+              {myTeamInviteToken && (
+                <button
+                  type="button"
+                  data-testid="entry-team-share-invite-btn"
+                  onClick={() => void shareInviteForMe()}
+                  className="btn-quiet min-h-11 w-full text-xs"
+                >
+                  Share your team invite link
+                </button>
+              )}
+              {inviteNotice && <p role="status" className="break-all text-[11px] font-semibold text-ok" data-testid="team-invite-notice">{inviteNotice}</p>}
+              {ownReg && (
+                <div className="rounded-xl border border-line bg-surface-2/50 p-3 text-xs" data-testid="registration-pass-card">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-bold text-fg">{ownReg.player_name}</span>
+                    <span className={ownReg.payment_status === 'paid' ? 'font-bold text-ok' : 'font-bold text-warn'}>
+                      {ownReg.payment_status === 'paid' ? 'Paid' : 'Pending payment'}
+                    </span>
+                  </div>
+                  <p className="mt-1 font-mono text-[11px] text-muted">{ownReg.registration_number}</p>
+                  {ownReg.payment_status === 'pending' && ownReg.amount_ngn > 0 && (
+                    <div className="mt-2 space-y-1.5">
+                      <button
+                        type="button"
+                        disabled={paystackBusy}
+                        onClick={() => {
+                          setPaystackBusy(true)
+                          setPaystackNote(null)
+                          void startEventTicketCheckout(session?.access_token ?? null, {
+                            eventId: event.id,
+                            ticketType: 'TEAM',
+                            attendeeName: ownReg.player_name,
+                            registrationId: ownReg.id,
+                            callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
+                          }).then((res) => {
+                            setPaystackBusy(false)
+                            if (res.ok && res.authorizationUrl) {
+                              window.location.assign(res.authorizationUrl)
+                              return
+                            }
+                            setPaystackNote(res.error ?? 'Could not start Paystack checkout.')
+                          })
+                        }}
+                        className="btn-secondary min-h-10 w-full text-xs"
+                      >
+                        {paystackBusy ? 'Opening Paystack…' : 'Pay ' + formatNaira(ownReg.amount_ngn) + ' with Paystack'}
+                      </button>
+                      {paystackNote && <p role="alert" className="text-[11px] text-danger">{paystackNote}</p>}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
+          {mode === 'watch' && (
+            <div data-testid="event-watch-panel">
+              <EventTicketsSection
+                event={event}
+                registrations={activeRegs}
+                tickets={eventTickets}
+                matches={bracketMatches}
+                staff={eventStaff}
+                ownTickets={ownTickets}
+                ownRegistrationId={ownReg?.id ?? null}
+                defaultAttendeeName={effectivePlayerName}
+                userEmail={user?.email ?? null}
+                actorUserId={uid ?? 'local'}
+                isHost={isHost}
+                canAccessScanner={canAccessScanner}
+                readOnly={isArchived}
+              />
+            </div>
+          )}
+
+          {isArchived && ownTickets.length > 0 && (
+            <EventTicketsSection
+              event={event}
+              registrations={activeRegs}
+              tickets={eventTickets}
+              matches={bracketMatches}
+              staff={eventStaff}
+              ownTickets={ownTickets}
+              ownRegistrationId={ownReg?.id ?? null}
+              defaultAttendeeName={effectivePlayerName}
+              userEmail={user?.email ?? null}
+              actorUserId={uid ?? 'local'}
+              isHost={isHost}
+              canAccessScanner={canAccessScanner}
+              readOnly
+            />
+          )}
+
+          <details className="card space-y-2 !p-3.5" data-testid="event-rules-accordion">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-extrabold text-fg">
+              <span>Rules and Schedule</span>
+              <span className="text-[11px] font-semibold text-muted" aria-hidden>Tap to view</span>
+            </summary>
+            <div className="mt-2 space-y-3">
+              <dl className="space-y-1 text-xs">
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Date &amp; time</dt>
+                  <dd className="font-bold text-fg">
+                    {new Date(event.event_date).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                  </dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt className="text-muted">Venue</dt>
+                  <dd className="font-bold text-fg">{event.court_name}</dd>
+                </div>
+              </dl>
+              <div className="flex flex-wrap gap-1.5">
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">{prizePercent}% prize pool</span>
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">{range.min}–{range.max} players per team</span>
+                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">Coach counts toward cap</span>
+              </div>
+              <CompetitionRulesBlock
+                rules={event.competition_rules}
+                collectedEntryFeesNgn={isHost ? pool.collectedNgn : 0}
+                showPaymentFigures={isHost}
+              />
+              {event.jersey_notes && (
+                <div className="space-y-1 border-t border-line pt-2">
+                  <p className="overline">Jerseys &amp; Gear</p>
+                  <p className="type-body text-fg">{event.jersey_notes}</p>
+                </div>
+              )}
+            </div>
+          </details>
+
+          <details className="card space-y-2 !p-3.5" data-testid="event-prizes-accordion">
+            <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-extrabold text-fg">
+              <span>Prizes</span>
+              <span className="text-[11px] font-semibold text-muted" aria-hidden>Tap to view</span>
+            </summary>
+            <div className="mt-2 space-y-2">
+              <p className="text-xs text-muted">
+                Prize pool: {prizePercent}% of team entry fees · Winner 70% / Runner-up 30% per division.
+              </p>
+              {isHost ? (
+                <dl className="space-y-1 text-xs">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Collected team fees</dt>
+                    <dd className="font-bold text-fg tabular-nums" data-testid="prize-pool-collected">{formatNaira(pool.collectedNgn)}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Current prize pool</dt>
+                    <dd className="text-right font-bold text-fg tabular-nums" data-testid="prize-pool-total">
+                      <span className="block text-[10px] font-semibold text-muted">{prizePercent}% of collected entry fees</span>
+                      {formatNaira(teamProgress.dynamicPrizePotNgn)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">Target prize pool</dt>
+                    <dd className="font-bold text-fg tabular-nums">{formatNaira(teamProgress.targetPrizePotNgn)}</dd>
+                  </div>
+                </dl>
+              ) : (
+                <p className="text-[11px] text-muted">The prize pool grows with every paid team entry.</p>
+              )}
+            </div>
+          </details>
+
+          {hasTeams && (
+            <details className="card space-y-2 !p-3.5" data-testid="event-teams-accordion">
+              <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-extrabold text-fg">
+                <span>Teams Entered</span>
+                <span className="text-[11px] font-semibold text-muted" aria-hidden>Tap to view</span>
+              </summary>
+              <div className="mt-2 flex items-center justify-between gap-3">
+                <p className="text-xs text-muted">
+                  {activeRegs.length > 0
+                    ? activeRegs.length + ' team' + (activeRegs.length === 1 ? '' : 's') + ' entered.'
+                    : 'No teams have entered yet.'}
+                  {hasMyTeamRegistration && ' Your team registration is recorded.'}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('roster')}
+                  className="btn-secondary min-h-10 shrink-0 px-3 text-xs"
+                >
+                  Open teams
+                </button>
+              </div>
+            </details>
+          )}
+        </div>
+
+      {tabs.length > 0 && (
+        <div
+          role="tablist"
+          aria-label="Event sections"
+          className="flex flex-wrap gap-1 rounded-2xl border border-line bg-surface-2 p-1"
+          data-testid="event-tabs"
+        >
+          {tabs.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              data-testid={'event-tab-' + key}
+              aria-selected={currentTab === key}
+              onClick={() => setTab(key)}
+              className={
+                'min-h-11 flex-1 whitespace-nowrap rounded-xl px-3 text-xs font-extrabold transition-colors ' +
+                (currentTab === key ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
+              }
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* TAB 2: 16-TEAM BRACKET */}
+      {currentTab === 'bracket' && (
+        <EventBracketTab
+          event={event}
+          matches={bracketMatches}
+          paidTeamCount={isHost ? pool.paidCount : undefined}
+          canManageBracket={canManageRoster && !isArchived}
+          canOfficialize={canOfficializeBracket && !isArchived}
+          actorUserId={uid ?? 'local'}
+        />
+      )}
+
+      {/* TAB 3: ROSTER */}
+      {currentTab === 'roster' && (
+        <div className="space-y-3">
+          <h2 className="type-section">Teams Entered</h2>
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              {([
+                ['all', isHost ? 'All (' + activeRegs.length + ')' : 'All'],
+                ['paid', isHost ? 'Paid (' + pool.paidCount + ')' : 'Paid'],
+                ['pending', isHost ? 'Pending (' + pool.pendingCount + ')' : 'Pending'],
+              ] as [RosterFilter, string][]).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setRosterFilter(val)}
+                  className={
+                    'min-h-8 rounded-full px-2.5 text-[11px] font-bold transition-colors ' +
+                    (rosterFilter === val ? 'bg-brand-fill text-white' : 'border border-line bg-surface text-muted')
+                  }
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {!canManageRoster && (
+            <p className="text-xs text-muted">
+              Full player roster is visible to the event host and accepted co-organizers.
+            </p>
+          )}
+
+          {visibleRoster.length === 0 ? (
+            <div className="card py-6 text-center text-xs text-muted">No registrations match this filter.</div>
+          ) : (
+            <ul className="space-y-2.5">
+              {visibleRoster.map((reg) => {
+                const isPaying = payingRegId === reg.id
+                return (
+                  <li key={reg.id} className="card space-y-2.5 p-3.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-extrabold text-brand tabular-nums">
+                            {reg.registration_number}
+                          </span>
+                          <span className={
+                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
+                            (reg.payment_status === 'paid'
+                              ? 'bg-ok/15 text-ok'
+                              : reg.payment_status === 'refunded'
+                                ? 'bg-surface-2 text-muted'
+                                : 'bg-warn/15 text-warn')
+                          }>
+                            {reg.payment_status}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-sm font-bold text-fg truncate">{reg.player_name}</p>
+                        <p className="text-[11px] text-muted">
+                          Size {reg.jersey_size} · Pos {reg.preferred_position}
+                          {reg.phone ? ' · ' + reg.phone : ''}
+                          {reg.payment_reference ? ' · Ref ' + reg.payment_reference : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-xs font-extrabold text-fg tabular-nums">
+                        {reg.amount_ngn > 0 ? formatNaira(reg.amount_ngn) : 'Free'}
+                      </span>
+                    </div>
+
+                    {canManageRoster && !isArchived && reg.payment_status === 'pending' && (
+                      isPaying ? (
+                        <div className="flex items-center gap-2">
+                          <input
+                            className="input min-h-9 flex-1 text-xs"
+                            placeholder="Optional payment ref (e.g. GTB-042)"
+                            value={payRegRef}
+                            onChange={(e) => setPayRegRef(e.target.value)}
+                          />
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              await updateRegistrationPaymentLocal({
+                                registration_id: reg.id,
+                                payment_status: 'paid',
+                                payment_method: 'manual',
+                                payment_reference: payRegRef,
+                                actorUserId: uid,
+                                actorEmail: user?.email ?? null,
+                                actorHandle: profile?.handle ?? null,
+                                auditNote: 'Host marked team registration paid',
+                              })
+                              if (!eventTickets.some((t) => !t.deleted_at && t.registration_id === reg.id && t.ticket_type === 'TEAM')) {
+                                await issueEventTicketLocal({
+                                  event_id: event.id,
+                                  user_id: reg.user_id,
+                                  registration_id: reg.id,
+                                  attendee_name: reg.player_name,
+                                  ticket_type: 'TEAM',
+                                  amount_ngn: reg.amount_ngn,
+                                  payment_method: 'manual',
+                                  payment_reference: payRegRef || reg.registration_number,
+                                  issuance_source: 'host_manual_override',
+                                  issued_by: uid,
+                                  audit_note: 'Host marked team registration paid',
+                                  actorEmail: user?.email ?? null,
+                                  actorHandle: profile?.handle ?? null,
+                                })
+                              }
+                              setPayingRegId(null)
+                              setPayRegRef('')
+                            }}
+                            className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-brand-fill px-3 text-xs font-bold text-white"
+                          >
+                            Confirm
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => { setPayingRegId(reg.id); setPayRegRef('') }}
+                          className="btn-secondary min-h-9 w-full text-xs"
+                        >
+                          Mark Paid
+                        </button>
+                      )
+                    )}
+
+                    {canManageRoster && !isArchived && reg.payment_status === 'paid' && reg.amount_ngn > 0 && (
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded', actorUserId: uid, actorEmail: user?.email ?? null, actorHandle: profile?.handle ?? null, auditNote: 'Host marked refunded' })}
+                          className="text-[11px] font-semibold text-muted hover:text-danger"
+                        >
+                          Mark refunded
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+
+          <div className="pt-2" id="team-registration-section">
+            <EventTeamRegistrationsSection
+              eventId={event.id}
+              eventDate={event.event_date}
+              eventStatus={event.status}
+              defaultEntryFeeNgn={event.registration_fee_ngn}
+              currentUserId={uid}
+              canManageEvent={canManageRoster && !isArchived}
+              readOnly={isArchived}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: CO-ORGANIZERS & PAYOUT LEDGER */}
+      {currentTab === 'organizers' && (
+        <div className="space-y-4">
       {isOrganizer && (
         <div data-testid="organizer-threshold-panel" className="card space-y-3">
+          {isHost && !isArchived && (
+            <EventBannerField
+              value={event.banner_url ?? null}
+              showPreview={false}
+              userId={uid}
+              onChange={async (url) => { await updateEventLocal(event.id, { banner_url: url }) }}
+            />
+          )}
           <div>
             <p className="overline">Organizer · Team threshold</p>
             <dl className="mt-1">
@@ -490,9 +986,9 @@ export function EventDetailPage() {
               <div className="flex items-baseline justify-between gap-3 py-1">
                 <dt className="text-xs font-semibold text-muted">Entry-fee target</dt>
                 <dd data-testid="entry-fee-target" className="text-right text-sm font-bold text-fg tabular-nums">
-                  {formatNaira(ENTRY_FEE_TARGET_NGN)}
+                  {formatNaira(Math.max(0, event.registration_fee_ngn) * eventTeamSlots(event))}
                   <span className="block text-[11px] font-semibold text-muted">
-                    {formatNaira(TEAM_ENTRY_FEE_NGN)} × {TARGET_TEAM_COUNT} teams · flat per team
+                    {formatNaira(event.registration_fee_ngn)} × {eventTeamSlots(event)} teams · flat per team
                   </span>
                 </dd>
               </div>
@@ -695,7 +1191,7 @@ export function EventDetailPage() {
                     } else {
                       await archiveEventForActor(event.id, identity)
                       setRetentionAction(null)
-                      setTab('overview')
+                      setTab('main')
                     }
                   } catch (ex) {
                     setRetentionErr(ex instanceof Error ? ex.message : 'Could not complete this action.')
@@ -712,395 +1208,8 @@ export function EventDetailPage() {
         </div>
       )}
 
-      {/* Compact Event Hero */}
-      <div className="card space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <span className="overline">Event · {event.event_code}</span>
-            <h1 className="mt-0.5 text-xl font-extrabold leading-tight tracking-tight text-fg">
-              {event.title}
-            </h1>
-            <p className="mt-1 text-xs text-muted">
-              {event.court_name} · {new Date(event.event_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-            </p>
-          </div>
-          <div className="shrink-0 text-right">
-            <p className="text-base font-extrabold text-brand tabular-nums">
-              {event.registration_fee_ngn > 0 ? formatNaira(event.registration_fee_ngn) : 'Free'}
-            </p>
-            {isHost && (
-              <>
-              <p className="text-[11px] font-semibold text-muted tabular-nums">
-                {pool.totalRegistered}/{event.max_players} spots
-              </p>
-              </>
-            )}
-          </div>
-        </div>
 
-        {isHost && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-xs font-semibold tabular-nums">
-              <span className="text-fg">
-                {event.registration_fee_ngn > 0
-                  ? formatNaira(pool.collectedNgn) + ' collected'
-                  : pool.totalRegistered + ' registered'}
-              </span>
-              <span className="text-muted">
-                {event.registration_fee_ngn > 0
-                  ? 'Target ' + formatNaira(pool.targetPoolNgn) + ' (' + pool.paidCount + '/' + pool.totalRegistered + ' paid)'
-                  : pool.spotsRemaining + ' spots left'}
-              </span>
-            </div>
-            <div className="h-2 w-full overflow-hidden rounded-full bg-surface-2">
-              <div
-                className="h-full rounded-full bg-brand-fill transition-all"
-                style={{ width: pool.collectionPct + '%' }}
-              />
-            </div>
-          </div>
-        )}
-      </div>
-
-      {tab === 'overview' && !isArchived && (() => {
-        const ticketRemaining = eventTicketStockRemaining(event, eventTickets)
-        const totalTicketsLeft = ticketRemaining.SPECTATOR_REG + ticketRemaining.SPECTATOR_VIP + ticketRemaining.SNACK_PACK
-        const teamProgress = computeTournamentProgress(event, activeRegs)
-        const teamSlotsLeft = Math.max(0, Math.min(TOURNAMENT_TEAM_CAP, teamProgress.maxTeams) - teamProgress.paidTeams)
-        async function shareTeamInvite() {
-          if (!myTeamInviteToken) return
-          const url = buildTeamInviteUrl(myTeamInviteToken)
-          try {
-            if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
-              await navigator.share({ title: 'Join my team on goodStat', url })
-              return
-            }
-            await navigator.clipboard?.writeText(url)
-            setInviteNotice('Invite link copied.')
-          } catch { setInviteNotice(url) }
-        }
-        return (
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" data-testid="event-entry-paths">
-            <div className="card space-y-2.5" data-testid="entry-card-team">
-              <div className="flex items-center justify-between gap-2">
-                <p className="overline">Card A · Team Registration</p>
-                <span className="rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-bold text-brand tabular-nums" data-testid="team-slots-remaining">
-                  {teamSlotsLeft} slots left
-                </span>
-              </div>
-              <p className="text-lg font-black tabular-nums text-fg">
-                {formatNaira(TEAM_ENTRY_FEE_NGN)} <span className="text-xs font-bold text-muted">flat / team</span>
-              </p>
-              <p className="text-xs leading-relaxed text-muted">
-                One payment per team. Roster {TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} players; coach counts toward cap. After paying, share your invite link so players join at /events/team-join/:token.
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  data-testid="entry-team-register-btn"
-                  onClick={() => {
-                    setTab('roster')
-                    window.setTimeout(() => document.getElementById('team-registration-section')?.scrollIntoView({ behavior: 'smooth' }), 60)
-                  }}
-                  className="btn-brand min-h-10 flex-1 px-3 text-xs font-black"
-                >
-                  Register / Pay {formatNaira(TEAM_ENTRY_FEE_NGN)}
-                </button>
-                <button
-                  type="button"
-                  data-testid="entry-team-share-invite-btn"
-                  disabled={!myTeamInviteToken}
-                  onClick={() => void shareTeamInvite()}
-                  className="btn-secondary min-h-10 px-3 text-xs font-bold"
-                >
-                  {myTeamInviteToken ? 'Share Invite Link' : 'Invite after payment'}
-                </button>
-              </div>
-              {inviteNotice && <p role="status" className="break-all text-[11px] font-semibold text-ok" data-testid="team-invite-notice">{inviteNotice}</p>}
-            </div>
-            <div className="card space-y-2.5" data-testid="entry-card-tickets">
-              <div className="flex items-center justify-between gap-2">
-                <p className="overline">Card B · Spectator Tickets &amp; Fuel Pack</p>
-                <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-fg tabular-nums" data-testid="ticket-total-remaining">
-                  {totalTicketsLeft} left
-                </span>
-              </div>
-              <ul className="grid grid-cols-3 gap-1.5" data-testid="ticket-tier-availability">
-                {PURCHASABLE_TICKET_TIERS.map((tier) => (
-                  <li key={tier} className="rounded-xl bg-surface-2 px-2 py-1.5 text-[11px] font-bold" data-testid={'tier-availability-' + tier}>
-                    <span className="block truncate text-[10px] text-muted">{formatTicketTierLabel(tier)}</span>
-                    <span className="block tabular-nums text-fg">{formatNaira(eventTicketTierPrices(event)[tier])}</span>
-                    <span className="block text-[10px] font-semibold text-muted tabular-nums">{ticketRemaining[tier]} left</span>
-                  </li>
-                ))}
-              </ul>
-              <p className="text-xs leading-relaxed text-muted">
-                Instant QR passes for gate check-in. Buy multiple tickets in one order and customize attendee names at checkout.
-              </p>
-              <button
-                type="button"
-                data-testid="entry-card-tickets-btn"
-                onClick={() => document.getElementById('spectator-ticket-section')?.scrollIntoView({ behavior: 'smooth' })}
-                className="btn-strong min-h-10 w-full text-xs"
-              >
-                Get Spectator Tickets
-              </button>
-            </div>
-          </div>
-        )
-      })()}
-
-      {canManageRoster && !isArchived && (
-        <div className="card">
-          <EventBannerField
-            value={event.banner_url ?? null}
-            showPreview={false}
-            userId={uid}
-            onChange={async (url) => { await updateEventLocal(event.id, { banner_url: url }) }}
-          />
-        </div>
-      )}
-
-      {/* Inline Pending Co-Organizer Invite for this event */}
-      <PendingEventInvitesBanner
-        invites={pendingOwnInvites}
-        eventsById={eventsById}
-        responderUserId={uid}
-        compact
-      />
-
-      {/* 5-Tab Segmented Control */}
-      <div
-        role="tablist"
-        aria-label="Event sections"
-        className="grid grid-cols-5 gap-1 rounded-2xl border border-line bg-surface-2 p-1"
-      >
-        {([
-          ['overview', 'Overview'],
-          ['bracket', 'Bracket'],
-          ['roster', 'Roster'],
-          ['organizers', 'Payouts'],
-          ['checklist', 'Prep'],
-        ] as [DetailTab, string][]).map(([key, label]) => (
-          <button
-            key={key}
-            type="button"
-            role="tab"
-            data-testid={'event-tab-' + key}
-            aria-selected={tab === key}
-            onClick={() => setTab(key)}
-            className={
-              'min-h-11 rounded-xl px-1.5 text-xs font-extrabold transition-colors truncate ' +
-              (tab === key ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
-            }
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-
-      {/* TAB 1: OVERVIEW & REGISTER */}
-      {tab === 'overview' && (
-        <div className="space-y-4">
-          {ownReg ? (
-            <div
-              data-testid="registration-pass-card"
-              className="overflow-hidden rounded-2xl border border-brand/35 bg-surface shadow-sm"
-            >
-              <div className="flex items-center justify-between bg-brand-fill px-4 py-2.5 text-white">
-                <span className="text-[11px] font-extrabold uppercase tracking-wider">
-                  Player Registration Pass
-                </span>
-                <span className={
-                  'rounded-full px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wider ' +
-                  (ownReg.payment_status === 'paid' ? 'bg-white text-[#b3261e]' : 'bg-white/20 text-white')
-                }>
-                  {ownReg.payment_status === 'paid' ? 'Paid ✓' : 'Pending Payment'}
-                </span>
-              </div>
-              <div className="space-y-3 p-4">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div>
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Registration Number</p>
-                    <p data-testid="registration-number" className="mt-0.5 font-mono text-2xl font-extrabold tracking-tight text-fg tabular-nums">
-                      {ownReg.registration_number}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-muted">Jersey · Pos</p>
-                    <p className="mt-0.5 text-sm font-extrabold text-fg">
-                      Size {ownReg.jersey_size} · #{ownReg.preferred_position}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-line pt-2.5 text-xs">
-                  <span className="font-bold text-fg">{ownReg.player_name}</span>
-                  <span className="text-muted tabular-nums">
-                    {ownReg.amount_ngn > 0 ? formatNaira(ownReg.amount_ngn) : 'Free entry'}
-                    {ownReg.payment_reference ? ' · Ref ' + ownReg.payment_reference : ''}
-                  </span>
-                </div>
-
-                {ownReg.payment_status === 'pending' && ownReg.amount_ngn > 0 && (
-                  <div className="space-y-2 rounded-xl border border-line bg-surface-2/60 p-3">
-                    {event.bank_account_info && (
-                      <p className="text-xs text-fg">
-                        <span className="font-bold">Transfer to:</span> {event.bank_account_info}
-                      </p>
-                    )}
-                    <button
-                      type="button"
-                      disabled={paystackBusy}
-                      onClick={() => {
-                        setPaystackBusy(true)
-                        setPaystackNote(null)
-                        void startEventTicketCheckout(session?.access_token ?? null, {
-                          eventId: event.id,
-                          ticketType: 'TEAM',
-                          attendeeName: ownReg.player_name,
-                          registrationId: ownReg.id,
-                          callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
-                        }).then((res) => {
-                          setPaystackBusy(false)
-                          if (res.ok && res.authorizationUrl) {
-                            window.location.assign(res.authorizationUrl)
-                            return
-                          }
-                          setPaystackNote(res.error ?? 'Could not start Paystack checkout.')
-                        })
-                      }}
-                      className="btn min-h-10 w-full text-xs"
-                    >
-                      {paystackBusy ? 'Opening Paystack…' : 'Pay ' + formatNaira(ownReg.amount_ngn) + ' with Paystack'}
-                    </button>
-                    {paystackNote && (
-                      <p className="text-[11px] leading-relaxed text-muted">{paystackNote}</p>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : event.status === 'open' && !pool.isFull && !isArchived ? (
-            <form onSubmit={handleRegister} data-testid="player-register-form" className="card space-y-3.5">
-              <div>
-                <h2 className="section-title">Register for this Event</h2>
-                <p className="mt-0.5 text-xs text-muted">
-                  Get your official registration number instantly and lock your jersey size.
-                </p>
-                {(prefill.homeCourt || prefill.jerseyNumber != null) && (
-                  <p className="mt-1 text-xs font-semibold text-muted" data-testid="registration-prefill-hint">
-                    {[prefill.homeCourt, prefill.jerseyNumber != null ? 'Jersey #' + prefill.jerseyNumber : null].filter(Boolean).join(' · ')}
-                  </p>
-                )}
-              </div>
-
-              <label className="block text-xs font-semibold text-muted">
-                Player name
-                <input
-                  className="input mt-1 min-h-11 text-sm font-normal"
-                  placeholder="Your full name or court name"
-                  value={effectivePlayerName}
-                  onChange={(e) => { setPlayerNameTouched(true); setPlayerName(e.target.value) }}
-                  required
-                />
-              </label>
-
-              <label className="block text-xs font-semibold text-muted">
-                Phone / WhatsApp (optional)
-                <input
-                  className="input mt-1 min-h-11 text-sm font-normal"
-                  placeholder="e.g. 0803 123 4567"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                />
-              </label>
-
-              <div>
-                <span className="block text-xs font-semibold text-muted">Jersey size</span>
-                <div className="mt-1.5 grid grid-cols-5 gap-1.5">
-                  {JERSEY_SIZES.map((sz) => (
-                    <button
-                      key={sz}
-                      type="button"
-                      onClick={() => setJerseySize(sz)}
-                      className={
-                        'min-h-10 rounded-xl text-xs font-extrabold transition-colors ' +
-                        (jerseySize === sz
-                          ? 'bg-brand-fill text-white'
-                          : 'border border-line bg-surface-2 text-fg')
-                      }
-                    >
-                      {sz}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <span className="block text-xs font-semibold text-muted">Preferred position</span>
-                <div className="mt-1.5 grid grid-cols-5 gap-1">
-                  {POSITIONS.map((p) => (
-                    <button
-                      key={p.value}
-                      type="button"
-                      onClick={() => { setPositionTouched(true); setPosition(p.value) }}
-                      className={
-                        'min-h-10 rounded-xl px-1 text-[11px] font-bold transition-colors ' +
-                        (position === p.value
-                          ? 'bg-brand-fill text-white'
-                          : 'border border-line bg-surface-2 text-fg')
-                      }
-                    >
-                      {p.value}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {regErr && <p className="text-xs font-semibold text-danger">{regErr}</p>}
-
-              <button type="submit" disabled={regBusy} className="btn min-h-12 w-full text-sm">
-                {regBusy
-                  ? 'Registering…'
-                  : event.registration_fee_ngn > 0
-                    ? 'Register & Get Pass (' + formatNaira(event.registration_fee_ngn) + ')'
-                    : 'Register Free & Get Pass'}
-              </button>
-            </form>
-          ) : (
-            <div className="card py-5 text-center">
-              <p className="text-sm font-bold text-fg">
-                {isArchived
-                  ? 'Event completed — registration is closed'
-                  : pool.isFull ? 'All ' + event.max_players + ' spots are filled' : 'Registration is currently closed'}
-              </p>
-            </div>
-          )}
-
-          <details className="card space-y-2 !p-3.5" data-testid="event-rules-accordion">
-            <summary className="flex cursor-pointer flex-wrap items-center gap-1.5 text-xs font-extrabold text-fg">
-              <span>Rules, prizes, roster &amp; schedule</span>
-              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">Prize pool {event.competition_rules?.prize_percent ?? 50}%</span>
-              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">{TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} players</span>
-              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">Coach counts toward cap</span>
-              <span className="rounded-full bg-surface-2 px-2 py-0.5 text-[10px] font-bold text-muted">
-                {new Date(event.event_date).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
-              </span>
-            </summary>
-            <div className="mt-3">
-              <CompetitionRulesBlock rules={event.competition_rules} collectedEntryFeesNgn={isHost ? pool.collectedNgn : 0} showPaymentFigures={isHost} />
-            </div>
-          </details>
-
-          {/* Pool & Prep live cleanly under their Payouts & Prep tabs; only keep jersey notes on Overview when present */}
-          {event.jersey_notes && (
-            <div className="card space-y-1.5">
-              <p className="overline">Jerseys &amp; Gear</p>
-              <p className="type-body text-fg">{event.jersey_notes}</p>
-            </div>
-          )}
-          <EventTicketsSection
+          <EventHostToolsSection
             event={event}
             registrations={activeRegs}
             tickets={eventTickets}
@@ -1115,181 +1224,7 @@ export function EventDetailPage() {
             canAccessScanner={canAccessScanner}
             readOnly={isArchived}
           />
-        </div>
-      )}
 
-      {/* TAB 2: 16-TEAM BRACKET */}
-      {tab === 'bracket' && (
-        <EventBracketTab
-          event={event}
-          matches={bracketMatches}
-          paidTeamCount={isHost ? pool.paidCount : undefined}
-          canManageBracket={canManageRoster && !isArchived}
-          canOfficialize={canOfficializeBracket && !isArchived}
-          actorUserId={uid ?? 'local'}
-        />
-      )}
-
-      {/* TAB 3: ROSTER */}
-      {tab === 'roster' && (
-        <div className="space-y-3">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              {([
-                ['all', isHost ? 'All (' + activeRegs.length + ')' : 'All'],
-                ['paid', isHost ? 'Paid (' + pool.paidCount + ')' : 'Paid'],
-                ['pending', isHost ? 'Pending (' + pool.pendingCount + ')' : 'Pending'],
-              ] as [RosterFilter, string][]).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setRosterFilter(val)}
-                  className={
-                    'min-h-8 rounded-full px-2.5 text-[11px] font-bold transition-colors ' +
-                    (rosterFilter === val ? 'bg-brand-fill text-white' : 'border border-line bg-surface text-muted')
-                  }
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {!canManageRoster && (
-            <p className="text-xs text-muted">
-              Full player roster is visible to the event host and accepted co-organizers.
-            </p>
-          )}
-
-          {visibleRoster.length === 0 ? (
-            <div className="card py-6 text-center text-xs text-muted">No registrations match this filter.</div>
-          ) : (
-            <ul className="space-y-2.5">
-              {visibleRoster.map((reg) => {
-                const isPaying = payingRegId === reg.id
-                return (
-                  <li key={reg.id} className="card space-y-2.5 p-3.5">
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs font-extrabold text-brand tabular-nums">
-                            {reg.registration_number}
-                          </span>
-                          <span className={
-                            'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ' +
-                            (reg.payment_status === 'paid'
-                              ? 'bg-ok/15 text-ok'
-                              : reg.payment_status === 'refunded'
-                                ? 'bg-surface-2 text-muted'
-                                : 'bg-warn/15 text-warn')
-                          }>
-                            {reg.payment_status}
-                          </span>
-                        </div>
-                        <p className="mt-1 text-sm font-bold text-fg truncate">{reg.player_name}</p>
-                        <p className="text-[11px] text-muted">
-                          Size {reg.jersey_size} · Pos {reg.preferred_position}
-                          {reg.phone ? ' · ' + reg.phone : ''}
-                          {reg.payment_reference ? ' · Ref ' + reg.payment_reference : ''}
-                        </p>
-                      </div>
-                      <span className="shrink-0 text-xs font-extrabold text-fg tabular-nums">
-                        {reg.amount_ngn > 0 ? formatNaira(reg.amount_ngn) : 'Free'}
-                      </span>
-                    </div>
-
-                    {canManageRoster && !isArchived && reg.payment_status === 'pending' && (
-                      isPaying ? (
-                        <div className="flex items-center gap-2">
-                          <input
-                            className="input min-h-9 flex-1 text-xs"
-                            placeholder="Optional payment ref (e.g. GTB-042)"
-                            value={payRegRef}
-                            onChange={(e) => setPayRegRef(e.target.value)}
-                          />
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              await updateRegistrationPaymentLocal({
-                                registration_id: reg.id,
-                                payment_status: 'paid',
-                                payment_method: 'manual',
-                                payment_reference: payRegRef,
-                                actorUserId: uid,
-                                actorEmail: user?.email ?? null,
-                                actorHandle: profile?.handle ?? null,
-                                auditNote: 'Host marked team registration paid',
-                              })
-                              if (!eventTickets.some((t) => !t.deleted_at && t.registration_id === reg.id && t.ticket_type === 'TEAM')) {
-                                await issueEventTicketLocal({
-                                  event_id: event.id,
-                                  user_id: reg.user_id,
-                                  registration_id: reg.id,
-                                  attendee_name: reg.player_name,
-                                  ticket_type: 'TEAM',
-                                  amount_ngn: reg.amount_ngn,
-                                  payment_method: 'manual',
-                                  payment_reference: payRegRef || reg.registration_number,
-                                  issuance_source: 'host_manual_override',
-                                  issued_by: uid,
-                                  audit_note: 'Host marked team registration paid',
-                                  actorEmail: user?.email ?? null,
-                                  actorHandle: profile?.handle ?? null,
-                                })
-                              }
-                              setPayingRegId(null)
-                              setPayRegRef('')
-                            }}
-                            className="inline-flex min-h-9 shrink-0 items-center rounded-xl bg-brand-fill px-3 text-xs font-bold text-white"
-                          >
-                            Confirm
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => { setPayingRegId(reg.id); setPayRegRef('') }}
-                          className="btn-secondary min-h-9 w-full text-xs"
-                        >
-                          Mark Paid
-                        </button>
-                      )
-                    )}
-
-                    {canManageRoster && !isArchived && reg.payment_status === 'paid' && reg.amount_ngn > 0 && (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded', actorUserId: uid, actorEmail: user?.email ?? null, actorHandle: profile?.handle ?? null, auditNote: 'Host marked refunded' })}
-                          className="text-[11px] font-semibold text-muted hover:text-danger"
-                        >
-                          Mark refunded
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                )
-              })}
-            </ul>
-          )}
-
-          <div className="pt-2" id="team-registration-section">
-            <EventTeamRegistrationsSection
-              eventId={event.id}
-              eventDate={event.event_date}
-              eventStatus={event.status}
-              defaultEntryFeeNgn={event.registration_fee_ngn}
-              currentUserId={uid}
-              canManageEvent={canManageRoster && !isArchived}
-              readOnly={isArchived}
-            />
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: CO-ORGANIZERS & PAYOUT LEDGER */}
-      {tab === 'organizers' && (
-        <div className="space-y-4">
           {/* Net Pool & Payout Summary */}
           <div className="card space-y-2.5" data-testid="payout-summary-card">
             <div className="flex items-center justify-between">
@@ -1577,7 +1512,7 @@ export function EventDetailPage() {
       )}
 
       {/* TAB 4: PREPARATION CHECKLIST */}
-      {tab === 'checklist' && (
+      {currentTab === 'checklist' && (
         <div className="space-y-3.5">
           <div className="card space-y-2">
             <div className="flex items-center justify-between">

@@ -12,6 +12,7 @@ beforeEach(async () => {
   await db.delete()
   await db.open()
   window.history.pushState({}, '', '/')
+  localStorage.setItem('goodstat-onboarded', '1')
   signInForTest()
 })
 
@@ -23,7 +24,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     else expect(screen.queryByText(/Local preview/)).not.toBeInTheDocument()
     // The auth gate confirms the cached session with the server before the app shell mounts.
     expect(await screen.findByRole('link', { name: 'Games' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Teams' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Players' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Profile' })).toBeInTheDocument()
   })
 
@@ -36,9 +37,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
   it('saves an empty player profile locally to Dexie', async () => {
     render(<App />)
     await userEvent.click(await screen.findByRole('link', { name: 'Profile' }))
-    // Bottom-nav Profile now opens the 2-screen Player Card (/players); tap Edit Profile to reach /profile
-    await userEvent.click(await screen.findByRole('link', { name: /Edit profile/i }))
-    expect(await screen.findByText('Set up your player profile')).toBeInTheDocument()
+    // ProfilePage shows the edit form when the profile is incomplete; type directly into it.
     await userEvent.type(screen.getByPlaceholderText('e.g. fadeaway_g'), 'CourtKing')
     await userEvent.click(screen.getByRole('button', { name: 'Save profile' }))
     // Signed in (mandatory auth gate): the local save lands in Dexie while the cloud push is attempted
@@ -52,6 +51,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
   it('creates a pickup game (team_id = null) or team game via optional team selector', async () => {
     const team = await createTeamLocal({ owner_id: 'u1', name: 'Lagos Hoopers' })
     render(<App />)
+    await userEvent.click(await screen.findByRole('link', { name: 'Games' }))
     await userEvent.click(await screen.findByTestId('start-game-toggle'))
     await userEvent.type(await screen.findByLabelText('Game title'), 'Evening run')
     await pickCourt(userEvent.setup())
@@ -80,6 +80,7 @@ describe('app shell & Phase 2 flows (local preview)', () => {
     await createGameLocal({ created_by: 'u1', title: 'Test Game 1' })
     await createGameLocal({ created_by: 'u1', title: 'Test Game 2' })
     render(<App />)
+    await userEvent.click(await screen.findByRole('link', { name: 'Games' }))
     expect(screen.queryByText('Free test game limit reached')).not.toBeInTheDocument()
     for (const title of ['Test Game 3', 'Test Game 4']) {
       await userEvent.click(await screen.findByTestId('start-game-toggle'))

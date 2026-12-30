@@ -1,23 +1,29 @@
-import { useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import {
   buildTournamentBackupCsv,
   computeTournamentProgress,
+  eventTicketBenefit,
+  eventTicketMaxPerOrder,
   eventTicketStockCaps,
   eventTicketStockRemaining,
   eventTicketTierPrices,
   expandTicketOrderItems,
   formatTicketTierLabel,
-  MAX_TICKETS_PER_TIER_PER_ORDER,
   PURCHASABLE_TICKET_TIERS,
   TICKET_TIER_FULL_NAMES,
   TICKET_TIER_LABELS,
-  TOURNAMENT_PRIZE_POT_SHARE,
   type PurchasableTicketTier,
 } from '../lib/tickets'
 import { formatNaira, startEventTicketCheckout } from '../lib/events'
 import { useAuth } from '../auth/AuthProvider'
-import { addEventStaffLocal, issueEventTicketLocal, removeEventStaffLocal, updateEventLocal } from '../db/dexie'
+import {
+  addEventStaffLocal,
+  issueEventTicketLocal,
+  removeEventStaffLocal,
+  updateEventTicketNameLocal,
+  updateEventLocal,
+} from '../db/dexie'
 import type {
   BracketMatch,
   EventRegistration,
@@ -27,7 +33,9 @@ import type {
   GoodstatEvent,
 } from '../lib/types'
 
-interface Props {
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+
+interface TicketsProps {
   event: GoodstatEvent
   registrations: readonly EventRegistration[]
   tickets: readonly EventTicket[]
@@ -42,66 +50,28 @@ interface Props {
   canAccessScanner: boolean
   /** Archived/completed events render passes read-only (no purchase or host-issue controls). */
   readOnly?: boolean
+  /** Increment to open the focused ticket sheet from the Event Watch panel. */
+  openSheetSignal?: number
 }
 
-export function EventTicketsSection({
+/** Hide the floating bottom navigation while the focused ticket sheet is open. */
+function notifyTicketSheet(open: boolean) {
+  if (typeof window === 'undefined') return
+  window.dispatchEvent(new CustomEvent('goodstat:ticket-sheet', { detail: { open } }))
+}
+
+function TicketPasses({
   event,
-  registrations,
-  tickets,
-  matches,
-  staff,
   ownTickets,
-  ownRegistrationId,
-  defaultAttendeeName,
-  userEmail,
-  actorUserId,
-  isHost,
-  canAccessScanner,
-  readOnly = false,
-}: Props) {
-  const { session } = useAuth()
-  const [quantities, setQuantities] = useState<Record<PurchasableTicketTier, number>>({
-    SPECTATOR_REG: 1,
-    SPECTATOR_VIP: 0,
-    SNACK_PACK: 0,
-  })
-  const [customizeNames, setCustomizeNames] = useState(false)
-  const [attendeeNames, setAttendeeNames] = useState<string[]>([])
-  const [buyerName, setBuyerName] = useState(defaultAttendeeName)
-  const [buyerTouched, setBuyerTouched] = useState(false)
-  const [busy, setBusy] = useState(false)
+}: {
+  event: GoodstatEvent
+  ownTickets: readonly EventTicket[]
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null)
+  const [draftName, setDraftName] = useState('')
+  const [busyId, setBusyId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-
-  const [staffName, setStaffName] = useState('')
-  const [staffContact, setStaffContact] = useState('')
-  const [staffRole, setStaffRole] = useState<EventStaffRole>('staff')
-  const [staffErr, setStaffErr] = useState<string | null>(null)
-
-  const [pricingEditorOpen, setPricingEditorOpen] = useState(false)
-  const [priceDraftReg, setPriceDraftReg] = useState('')
-  const [priceDraftVip, setPriceDraftVip] = useState('')
-  const [priceDraftSnack, setPriceDraftSnack] = useState('')
-  const [capDraftReg, setCapDraftReg] = useState('')
-  const [capDraftVip, setCapDraftVip] = useState('')
-  const [capDraftSnack, setCapDraftSnack] = useState('')
-  const [pricingSaving, setPricingSaving] = useState(false)
-  const [pricingNotice, setPricingNotice] = useState<string | null>(null)
-  const [pricingError, setPricingError] = useState<string | null>(null)
-
-  const progress = computeTournamentProgress(event, registrations)
-  const effectiveName = buyerTouched ? buyerName : (buyerName || defaultAttendeeName)
-  const remaining = eventTicketStockRemaining(event, tickets)
-  const ticketPrices = eventTicketTierPrices(event)
-  const stockCaps = eventTicketStockCaps(event)
-  const maxForTier = (tier: PurchasableTicketTier) => Math.min(remaining[tier], MAX_TICKETS_PER_TIER_PER_ORDER)
-  const selectedItems = PURCHASABLE_TICKET_TIERS
-    .filter((tier) => quantities[tier] > 0)
-    .map((tier) => ({ tier, qty: quantities[tier] }))
-  const totalItems = selectedItems.reduce((sum, item) => sum + item.qty, 0)
-  const totalPrice = selectedItems.reduce((sum, item) => sum + ticketPrices[item.tier] * item.qty, 0)
-  const expandedTiers = expandTicketOrderItems(selectedItems)
-  const ticketGroupLabel = (tier: PurchasableTicketTier) => formatTicketTierLabel(tier)
 
   const ticketGroups = useMemo(() => {
     const groups: { key: string; orderId: string | null; tickets: EventTicket[] }[] = []
@@ -119,55 +89,6 @@ export function EventTicketsSection({
     return groups
   }, [ownTickets])
 
-  function effectiveAttendeeName(index: number): string {
-    const custom = attendeeNames[index]?.trim()
-    return custom || effectiveName
-  }
-
-  function changeQty(tier: PurchasableTicketTier, delta: number) {
-    setQuantities((prev) => {
-      const max = maxForTier(tier)
-      const next = Math.max(0, Math.min(max, prev[tier] + delta))
-      return { ...prev, [tier]: next }
-    })
-    setNotice(null)
-  }
-
-  const paidSpectatorCount = tickets.filter(
-    (t) => !t.deleted_at && t.payment_status === 'paid' && (t.ticket_type === 'SPECTATOR_REG' || t.ticket_type === 'SPECTATOR_VIP'),
-  ).length
-  const paidSnackCount = tickets.filter(
-    (t) => !t.deleted_at && t.payment_status === 'paid' && (t.ticket_type === 'SNACK_PACK' || t.has_snack_pack),
-  ).length
-
-  async function handleBuySpectatorTicket(e: FormEvent) {
-    e.preventDefault()
-    if (!effectiveName.trim() || selectedItems.length === 0) return
-    setBusy(true)
-    setNotice(null)
-    try {
-      // Tickets are ONLY created after verified Paystack success or host manual override.
-      // The server computes the total from its catalog, reserves stock atomically and issues
-      // one HMAC pass per unit grouped by order_id.
-      const res = await startEventTicketCheckout(session?.access_token ?? null, {
-        eventId: event.id,
-        attendeeName: effectiveName,
-        items: selectedItems,
-        attendeeNames: expandedTiers.map((_, i) => effectiveAttendeeName(i)),
-        callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
-      })
-      if (res.ok && res.authorizationUrl) {
-        window.location.assign(res.authorizationUrl)
-        return
-      }
-      setNotice(res.error ?? 'Could not start Paystack checkout.')
-    } catch (ex) {
-      setNotice(ex instanceof Error ? ex.message : 'Could not start checkout.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
   async function shareTicket(t: EventTicket) {
     const text = TICKET_TIER_FULL_NAMES[t.ticket_type] + ' · ' + t.attendee_name + '\n' + t.payload
     try {
@@ -183,21 +104,550 @@ export function EventTicketsSection({
     }
   }
 
-  async function handleHostManualIssue(ticketType: 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK') {
-    if (!isHost || !effectiveName.trim()) return
+  async function saveName(ticket: EventTicket) {
+    if (!draftName.trim()) {
+      setNotice('Enter the pass holder name.')
+      return
+    }
+    setBusyId(ticket.id)
+    setNotice(null)
+    try {
+      await updateEventTicketNameLocal({ ticketId: ticket.id, attendeeName: draftName })
+      setEditingId(null)
+      setNotice('Pass name updated.')
+    } catch (ex) {
+      setNotice(ex instanceof Error ? ex.message : 'Could not update the pass name.')
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  if (ownTickets.length === 0) return null
+  return (
+    <div className="space-y-3" data-testid="user-qr-passes">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="type-section text-fg">Your Event Passes</h3>
+        <Link to="/profile" className="link-quiet text-xs">All passes</Link>
+      </div>
+      {notice && <p role="status" className="text-xs font-semibold text-ok">{notice}</p>}
+      {ticketGroups.map((group) => {
+        const multi = group.tickets.length > 1
+        return (
+          <div key={group.key} className="space-y-2" data-testid="ticket-order-group">
+            {multi && (
+              <div className="flex items-center justify-between px-1 text-[11px] font-bold text-muted">
+                <span data-testid="ticket-order-summary">
+                  Order {group.orderId ? group.orderId.slice(-6).toUpperCase() : ''} · {group.tickets.length} passes
+                </span>
+                <span aria-hidden>Swipe passes →</span>
+              </div>
+            )}
+            <div
+              data-testid={multi ? 'ticket-pass-carousel' : undefined}
+              className={multi ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1' : ''}
+            >
+              {group.tickets.map((t) => (
+                <div
+                  key={t.id}
+                  data-testid="ticket-pass-card"
+                  className={'overflow-hidden rounded-2xl border border-line bg-surface ' + (multi ? 'w-[88%] shrink-0 snap-center' : 'w-full')}
+                >
+                  <div className="flex items-center justify-between bg-[#131313] px-4 py-2 text-white">
+                    <span className="text-[11px] font-extrabold uppercase tracking-wider">
+                      {TICKET_TIER_FULL_NAMES[t.ticket_type]}
+                    </span>
+                    <span className="rounded-full bg-[#C62A27] px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                      {TICKET_TIER_LABELS[t.ticket_type]}
+                    </span>
+                  </div>
+                  <div className="space-y-2.5 p-4">
+                    {editingId === t.id ? (
+                      <div className="space-y-2">
+                        <label className="block text-[11px] font-semibold text-muted">
+                          Pass holder name
+                          <input
+                            className="input mt-1 min-h-11 text-sm"
+                            value={draftName}
+                            onChange={(e) => setDraftName(e.target.value)}
+                            maxLength={80}
+                            data-testid="edit-pass-name-input"
+                          />
+                        </label>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === t.id}
+                            onClick={() => void saveName(t)}
+                            className="btn-secondary min-h-11 flex-1 text-xs"
+                          >
+                            {busyId === t.id ? 'Saving…' : 'Save name'}
+                          </button>
+                          <button type="button" onClick={() => setEditingId(null)} className="btn-ghost min-h-11 px-3 text-xs">
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-extrabold text-fg">{t.attendee_name}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-muted tabular-nums">{formatNaira(t.amount_ngn)}</span>
+                          <button
+                            type="button"
+                            onClick={() => { setDraftName(t.attendee_name); setEditingId(t.id) }}
+                            className="text-[11px] font-bold text-brand underline underline-offset-2"
+                            data-testid="edit-pass-name-btn"
+                          >
+                            Edit name
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
+                      <p className="text-[10px] font-bold uppercase tracking-wider text-muted">QR Pass Code</p>
+                      <p className="mt-0.5 break-all font-mono text-xs font-bold text-fg" data-testid="ticket-qr-payload">
+                        {t.payload}
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
+                        {t.ticket_type !== 'SNACK_PACK' && (
+                          <span className={'rounded-full px-2.5 py-0.5 ' + (t.gate_checked_in ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')}>
+                            Gate: {t.gate_checked_in ? 'Checked In ✓' : 'Unused'}
+                          </span>
+                        )}
+                        {(t.has_snack_pack || t.ticket_type === 'SNACK_PACK') && (
+                          <span className={'rounded-full px-2.5 py-0.5 ' + (t.snack_redeemed ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')}>
+                            Fuel Pack: {t.snack_redeemed ? 'Redeemed ✓' : 'Ready'}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await navigator.clipboard?.writeText(t.payload)
+                              setCopiedId(t.id)
+                              window.setTimeout(() => setCopiedId((prev) => (prev === t.id ? null : prev)), 1500)
+                            } catch { /* clipboard unavailable */ }
+                          }}
+                          className="btn-secondary min-h-11 px-3 text-xs"
+                        >
+                          {copiedId === t.id ? 'Copied ✓' : 'Copy Code'}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="share-ticket-pass"
+                          onClick={() => void shareTicket(t)}
+                          className="btn-secondary min-h-11 px-3 text-xs"
+                        >
+                          Share Pass
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )
+      })}
+      <p className="text-[11px] text-muted">{event.title} · passes survive refresh and re-login.</p>
+    </div>
+  )
+}
+
+/** Spectator / Fuel Pack purchase entry point + focused ticket sheet. */
+export function EventTicketsSection({
+  event,
+  tickets,
+  ownTickets,
+  defaultAttendeeName,
+  userEmail,
+  readOnly = false,
+  openSheetSignal = 0,
+}: TicketsProps) {
+  const { session } = useAuth()
+  const [sheetOpen, setSheetOpen] = useState(false)
+  const [quantities, setQuantities] = useState<Record<PurchasableTicketTier, number>>({
+    SPECTATOR_REG: 1,
+    SPECTATOR_VIP: 0,
+    SNACK_PACK: 0,
+  })
+  const [buyerEmail, setBuyerEmail] = useState(userEmail ?? '')
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (userEmail && !buyerEmail) setBuyerEmail(userEmail)
+  }, [buyerEmail, userEmail])
+  useEffect(() => {
+    if (!sheetOpen) return
+    notifyTicketSheet(true)
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheetOpen(false) }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKey)
+      notifyTicketSheet(false)
+    }
+  }, [sheetOpen])
+  useEffect(() => () => notifyTicketSheet(false), [])
+  useEffect(() => {
+    if (openSheetSignal > 0) {
+      setNotice(null)
+      setSheetOpen(true)
+    }
+  }, [openSheetSignal])
+
+  const effectiveName = defaultAttendeeName
+  const remaining = eventTicketStockRemaining(event, tickets)
+  const ticketPrices = eventTicketTierPrices(event)
+  const maxPerOrder = eventTicketMaxPerOrder(event)
+  const maxForTier = (tier: PurchasableTicketTier) => Math.min(remaining[tier], maxPerOrder)
+  const selectedItems = PURCHASABLE_TICKET_TIERS
+    .filter((tier) => quantities[tier] > 0 && maxForTier(tier) > 0)
+    .map((tier) => ({ tier, qty: quantities[tier] }))
+  const totalItems = selectedItems.reduce((sum, item) => sum + item.qty, 0)
+  const totalPrice = ticketPrices
+    ? selectedItems.reduce((sum, item) => sum + ticketPrices[item.tier] * item.qty, 0)
+    : 0
+  const emailValid = EMAIL_RE.test(buyerEmail.trim())
+
+  function changeQty(tier: PurchasableTicketTier, delta: number) {
+    setQuantities((prev) => {
+      const max = maxForTier(tier)
+      const next = Math.max(0, Math.min(max, prev[tier] + delta))
+      return { ...prev, [tier]: next }
+    })
+    setNotice(null)
+  }
+
+  async function handleBuy(e: FormEvent) {
+    e.preventDefault()
+    if (!ticketPrices || !emailValid || selectedItems.length === 0) return
     setBusy(true)
     setNotice(null)
     try {
-      const amount = ticketPrices[ticketType] ?? 0
+      const names = expandTicketOrderItems(selectedItems).map(() => effectiveName.trim())
+      const res = await startEventTicketCheckout(session?.access_token ?? null, {
+        eventId: event.id,
+        attendeeName: effectiveName.trim(),
+        buyerEmail: buyerEmail.trim(),
+        items: selectedItems,
+        attendeeNames: names,
+        callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
+      })
+      if (res.ok && res.authorizationUrl) {
+        window.location.assign(res.authorizationUrl)
+        return
+      }
+      setNotice(res.error ?? 'Could not start Paystack checkout. Please try again.')
+    } catch (ex) {
+      setNotice(ex instanceof Error ? ex.message : 'Could not start checkout. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const anyAvailable = PURCHASABLE_TICKET_TIERS.some((tier) => maxForTier(tier) > 0)
+
+  return (
+    <div className="space-y-4">
+      <TicketPasses event={event} ownTickets={ownTickets} />
+
+      {!readOnly && (
+        <div className="card space-y-2.5" data-testid="ticket-entry-card">
+          {ticketPrices ? (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="type-section text-fg">Spectator Tickets</h3>
+                <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-bold text-muted">
+                  {anyAvailable ? 'Registration Open' : 'Sold out'}
+                </span>
+              </div>
+              <ul className="space-y-1.5">
+                {PURCHASABLE_TICKET_TIERS.map((tier) => {
+                  const left = remaining[tier]
+                  return (
+                    <li key={tier} className="flex items-start justify-between gap-3 text-xs">
+                      <div className="min-w-0">
+                        <p className="font-extrabold text-fg">{formatTicketTierLabel(tier)}</p>
+                        <p className="mt-0.5 text-[11px] leading-snug text-muted">{eventTicketBenefit(event, tier)}</p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-black tabular-nums text-fg">{formatNaira(ticketPrices[tier])}</p>
+                        {left <= 0 ? (
+                          <p className="text-[10px] font-bold text-danger">Sold out</p>
+                        ) : left <= 10 ? (
+                          <p className="text-[10px] font-bold text-warn">Only {left} left</p>
+                        ) : null}
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+              <button
+                type="button"
+                data-testid="open-ticket-sheet-btn"
+                disabled={!anyAvailable}
+                onClick={() => { setNotice(null); setSheetOpen(true) }}
+                className="btn-primary min-h-12 w-full text-sm"
+              >
+                {anyAvailable ? 'Get Tickets' : 'Tickets sold out'}
+              </button>
+            </>
+          ) : (
+            <div className="space-y-2" role="alert" data-testid="ticket-pricing-error">
+              <h3 className="type-section text-fg">Tickets unavailable</h3>
+              <p className="text-xs leading-relaxed text-muted">
+                Ticket prices are not set for this event yet, so ticket checkout is disabled. The organizer needs to publish prices first.
+              </p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="btn-secondary min-h-11 w-full text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          )}
+          {ticketPrices && (
+            <p className="text-[11px] text-muted">
+              Instant QR passes for gate check-in.
+            </p>
+          )}
+        </div>
+      )}
+
+      {sheetOpen && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 sm:items-center sm:p-4" onClick={() => { if (!busy) setSheetOpen(false) }}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ticket-sheet-title"
+            data-testid="ticket-sheet"
+            className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
+              <div>
+                <h2 id="ticket-sheet-title" className="type-section text-fg">Get Tickets</h2>
+                <p className="text-[11px] text-muted">{event.title}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close ticket sheet"
+                disabled={busy}
+                onClick={() => setSheetOpen(false)}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+              >
+                ✕
+              </button>
+            </div>
+
+            <form id="spectator-ticket-section" onSubmit={handleBuy} data-testid="spectator-ticket-form" className="flex min-h-0 flex-1 flex-col">
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+                {!ticketPrices ? (
+                  <p role="alert" className="text-xs font-semibold text-danger" data-testid="ticket-pricing-error">
+                    Ticket prices are not configured for this event yet. Checkout is disabled.
+                  </p>
+                ) : !anyAvailable ? (
+                  <p role="alert" className="text-xs font-semibold text-danger">All ticket tiers are sold out.</p>
+                ) : (
+                  <>
+                    <label className="block text-xs font-semibold text-muted">
+                      Email for receipt and passes
+                      <input
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        className="input mt-1 min-h-11 text-sm"
+                        placeholder="you@example.com"
+                        value={buyerEmail}
+                        onChange={(e) => setBuyerEmail(e.target.value)}
+                        required
+                        data-testid="ticket-buyer-email"
+                      />
+                    </label>
+                    {buyerEmail.length > 0 && !emailValid && (
+                      <p role="alert" className="text-[11px] font-semibold text-danger">Enter a valid email address.</p>
+                    )}
+
+                    <div className="space-y-2" data-testid="ticket-tier-steppers">
+                      {PURCHASABLE_TICKET_TIERS.map((tier) => {
+                        const qty = quantities[tier]
+                        const max = maxForTier(tier)
+                        const left = remaining[tier]
+                        const label = formatTicketTierLabel(tier)
+                        return (
+                          <div
+                            key={tier}
+                            data-testid={'ticket-tier-row-' + tier}
+                            className="rounded-xl border border-line bg-surface-2/60 p-3"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="min-w-0">
+                                <p className="text-xs font-extrabold text-fg">{label}</p>
+                                <p className="mt-0.5 text-sm font-black text-brand tabular-nums">{formatNaira(ticketPrices[tier])}</p>
+                                <p className="mt-0.5 text-[11px] leading-snug text-muted">{eventTicketBenefit(event, tier)}</p>
+                                <p className="mt-1 text-[10px] font-semibold text-muted tabular-nums" data-testid={'ticket-stock-' + tier}>
+                                  {left <= 0
+                                    ? 'Sold out'
+                                    : left <= 10
+                                      ? 'Only ' + left + ' left'
+                                      : 'Registration open'}
+                                  {qty >= max && max > 0 ? ' · Order limit reached (' + max + ')' : ''}
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  aria-label={'Decrease ' + label}
+                                  data-testid={'ticket-minus-' + tier}
+                                  disabled={busy || qty <= 0}
+                                  onClick={() => changeQty(tier, -1)}
+                                  className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-lg font-black text-fg disabled:opacity-40"
+                                >
+                                  −
+                                </button>
+                                <span data-testid={'ticket-qty-' + tier} className="w-7 text-center text-base font-black tabular-nums text-fg">
+                                  {qty}
+                                </span>
+                                <button
+                                  type="button"
+                                  aria-label={'Increase ' + label}
+                                  data-testid={'ticket-plus-' + tier}
+                                  disabled={busy || qty >= max}
+                                  onClick={() => changeQty(tier, 1)}
+                                  className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-lg font-black text-fg disabled:opacity-40"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          </div>
+                        )
+                      })}
+                    </div>
+
+                    <details className="rounded-xl border border-line bg-surface-2/40 px-3 py-2" data-testid="ticket-whats-included">
+                      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-extrabold text-fg">
+                        What&apos;s included
+                      </summary>
+                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-muted">
+                        <li>{formatTicketTierLabel('SPECTATOR_REG')}: {eventTicketBenefit(event, 'SPECTATOR_REG')}</li>
+                        <li>{formatTicketTierLabel('SPECTATOR_VIP')}: {eventTicketBenefit(event, 'SPECTATOR_VIP')}</li>
+                        <li>{formatTicketTierLabel('SNACK_PACK')}: {eventTicketBenefit(event, 'SNACK_PACK')}</li>
+                        <li>Each pass has its own QR code for single-use gate check-in.</li>
+                      </ul>
+                    </details>
+                  </>
+                )}
+              </div>
+
+              <div className="border-t border-line bg-surface px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3">
+                {ticketPrices && (
+                  <div data-testid="ticket-order-total" className="mb-2 flex items-center justify-between rounded-xl bg-[#131313] px-3.5 py-2.5 text-white">
+                    <span className="text-xs font-bold tabular-nums" data-testid="ticket-total-count">
+                      {totalItems} item{totalItems === 1 ? '' : 's'}
+                    </span>
+                    <span className="text-sm font-black tabular-nums text-[#FF6B68]" data-testid="ticket-total-price">
+                      {formatNaira(totalPrice)}
+                    </span>
+                  </div>
+                )}
+                {notice && (
+                  <p role="alert" className="mb-2 text-xs font-semibold text-danger">
+                    {notice}
+                  </p>
+                )}
+                <button
+                  type="submit"
+                  data-testid="buy-spectator-ticket-btn"
+                  disabled={busy || !ticketPrices || !emailValid || totalItems === 0}
+                  className="btn-strong min-h-12 w-full text-sm"
+                >
+                  {!ticketPrices
+                    ? 'Checkout unavailable'
+                    : busy
+                      ? 'Opening Paystack…'
+                      : totalItems === 0
+                        ? 'Choose tickets'
+                        : 'Pay ' + formatNaira(totalPrice) + ' with Paystack'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** Organizer-only pricing, pot, manual issue, scanner and staff controls (rendered in Payouts). */
+export function EventHostToolsSection({
+  event,
+  registrations,
+  tickets,
+  matches,
+  staff,
+  defaultAttendeeName,
+  userEmail,
+  actorUserId,
+  isHost,
+  canAccessScanner,
+  readOnly = false,
+}: TicketsProps) {
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  const [staffName, setStaffName] = useState('')
+  const [staffContact, setStaffContact] = useState('')
+  const [staffRole, setStaffRole] = useState<EventStaffRole>('staff')
+  const [staffErr, setStaffErr] = useState<string | null>(null)
+
+  const [pricingEditorOpen, setPricingEditorOpen] = useState(false)
+  const [priceDraftReg, setPriceDraftReg] = useState('')
+  const [priceDraftVip, setPriceDraftVip] = useState('')
+  const [priceDraftSnack, setPriceDraftSnack] = useState('')
+  const [capDraftReg, setCapDraftReg] = useState('')
+  const [capDraftVip, setCapDraftVip] = useState('')
+  const [capDraftSnack, setCapDraftSnack] = useState('')
+  const [benefitDraftReg, setBenefitDraftReg] = useState('')
+  const [benefitDraftVip, setBenefitDraftVip] = useState('')
+  const [benefitDraftSnack, setBenefitDraftSnack] = useState('')
+  const [maxPerOrderDraft, setMaxPerOrderDraft] = useState('')
+  const [pricingSaving, setPricingSaving] = useState(false)
+  const [pricingNotice, setPricingNotice] = useState<string | null>(null)
+  const [pricingError, setPricingError] = useState<string | null>(null)
+
+  if (!isHost && !canAccessScanner) return null
+
+  const progress = computeTournamentProgress(event, registrations)
+  const ticketPrices = eventTicketTierPrices(event)
+  const stockCaps = eventTicketStockCaps(event)
+  const maxPerOrder = eventTicketMaxPerOrder(event)
+  const effectiveName = defaultAttendeeName || 'Guest'
+
+  async function handleHostManualIssue(ticketType: 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK') {
+    if (!isHost || !effectiveName.trim()) return
+    if (!ticketPrices) {
+      setNotice('Set ticket prices before issuing passes.')
+      return
+    }
+    setBusy(true)
+    setNotice(null)
+    try {
       const created = await issueEventTicketLocal({
         event_id: event.id,
         user_id: actorUserId || null,
-        registration_id: ticketType === 'SNACK_PACK' ? ownRegistrationId : null,
+        registration_id: ticketType === 'SNACK_PACK' ? null : null,
         attendee_name: effectiveName,
         attendee_email: userEmail,
         ticket_type: ticketType,
         has_snack_pack: ticketType === 'SNACK_PACK',
-        amount_ngn: amount,
+        amount_ngn: ticketPrices[ticketType],
         payment_method: 'manual',
         payment_reference: 'HOST-' + Date.now().toString(36).toUpperCase(),
         issuance_source: 'host_manual_override',
@@ -231,12 +681,7 @@ export function EventTicketsSection({
   }
 
   function handleExportCsv() {
-    const csv = buildTournamentBackupCsv({
-      event,
-      registrations,
-      tickets,
-      matches,
-    })
+    const csv = buildTournamentBackupCsv({ event, registrations, tickets, matches })
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -248,23 +693,17 @@ export function EventTicketsSection({
     URL.revokeObjectURL(url)
   }
 
-  async function copyPayload(t: EventTicket) {
-    try {
-      await navigator.clipboard?.writeText(t.payload)
-      setCopiedId(t.id)
-      window.setTimeout(() => setCopiedId((prev) => (prev === t.id ? null : prev)), 1500)
-    } catch {
-      /* clipboard unavailable */
-    }
-  }
-
   function openPricingEditor() {
-    setPriceDraftReg(String(ticketPrices.SPECTATOR_REG))
-    setPriceDraftVip(String(ticketPrices.SPECTATOR_VIP))
-    setPriceDraftSnack(String(ticketPrices.SNACK_PACK))
+    setPriceDraftReg(event.ticket_price_reg_ngn != null ? String(event.ticket_price_reg_ngn) : '')
+    setPriceDraftVip(event.ticket_price_vip_ngn != null ? String(event.ticket_price_vip_ngn) : '')
+    setPriceDraftSnack(event.ticket_price_snack_ngn != null ? String(event.ticket_price_snack_ngn) : '')
     setCapDraftReg(String(stockCaps.SPECTATOR_REG))
     setCapDraftVip(String(stockCaps.SPECTATOR_VIP))
     setCapDraftSnack(String(stockCaps.SNACK_PACK))
+    setBenefitDraftReg(eventTicketBenefit(event, 'SPECTATOR_REG'))
+    setBenefitDraftVip(eventTicketBenefit(event, 'SPECTATOR_VIP'))
+    setBenefitDraftSnack(eventTicketBenefit(event, 'SNACK_PACK'))
+    setMaxPerOrderDraft(String(maxPerOrder))
     setPricingNotice(null)
     setPricingError(null)
     setPricingEditorOpen((v) => !v)
@@ -282,6 +721,11 @@ export function EventTicketsSection({
       setPricingError('Ticket caps must be whole numbers of 0 or more.')
       return
     }
+    const maxPer = Number(maxPerOrderDraft || '0')
+    if (!Number.isFinite(maxPer) || !Number.isInteger(maxPer) || maxPer < 1 || maxPer > 50) {
+      setPricingError('Max per order must be a whole number between 1 and 50.')
+      return
+    }
     setPricingSaving(true)
     setPricingError(null)
     setPricingNotice(null)
@@ -293,8 +737,12 @@ export function EventTicketsSection({
         ticket_cap_reg: caps[0],
         ticket_cap_vip: caps[1],
         ticket_cap_snack: caps[2],
+        ticket_benefit_reg: benefitDraftReg.trim(),
+        ticket_benefit_vip: benefitDraftVip.trim(),
+        ticket_benefit_snack: benefitDraftSnack.trim(),
+        max_tickets_per_order: maxPer,
       })
-      setPricingNotice('Ticket prices and caps updated.')
+      setPricingNotice('Ticket prices, caps and benefits updated.')
       setPricingEditorOpen(false)
     } catch (ex) {
       setPricingError(ex instanceof Error ? ex.message : 'Could not update ticket pricing.')
@@ -305,13 +753,11 @@ export function EventTicketsSection({
 
   return (
     <div className="space-y-4">
-      {isHost ? (
-        <>
-        {/* Live 16-Team Paid Progress & Dynamic Prize Pot */}
+      {isHost && (
         <div className="card space-y-2.5" data-testid="tournament-pot-card">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <span className="overline">Tournament Pot · {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of Team Fees</span>
+              <span className="overline">Tournament Pot · {progress.prizePercent}% of Team Fees</span>
               <p className="type-title mt-0.5 tabular-nums text-fg" data-testid="dynamic-prize-pot">
                 {formatNaira(progress.dynamicPrizePotNgn)}
               </p>
@@ -326,189 +772,113 @@ export function EventTicketsSection({
             </div>
           </div>
           <div className="h-2.5 w-full overflow-hidden rounded-full bg-surface-2">
-            <div
-              className="h-full rounded-full bg-brand-fill transition-all"
-              style={{ width: progress.pct + '%' }}
-            />
+            <div className="h-full rounded-full bg-brand-fill transition-all" style={{ width: progress.pct + '%' }} />
           </div>
-          <p className="text-[11px] text-muted">
-            Spectator tickets ({paidSpectatorCount}) and Fuel Packs ({paidSnackCount}) are tracked separately and never take team roster slots.
-          </p>
         </div>
+      )}
 
-        {!readOnly && (
-          <div className="card space-y-2.5" data-testid="host-ticket-pricing">
-            <div className="flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <span className="overline">Ticket Prices &amp; Stock Caps</span>
-                <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
-                  {formatNaira(ticketPrices.SPECTATOR_REG)} · {formatNaira(ticketPrices.SPECTATOR_VIP)} · {formatNaira(ticketPrices.SNACK_PACK)}
-                  {' · caps '}{stockCaps.SPECTATOR_REG}/{stockCaps.SPECTATOR_VIP}/{stockCaps.SNACK_PACK}
-                </p>
-              </div>
-              <button
-                type="button"
-                data-testid="edit-ticket-pricing-btn"
-                onClick={openPricingEditor}
-                className="btn-secondary min-h-10 shrink-0 px-3 text-xs"
-              >
-                {pricingEditorOpen ? 'Close' : 'Edit prices'}
-              </button>
+      {isHost && !readOnly && (
+        <div className="card space-y-2.5" data-testid="host-ticket-pricing">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <span className="overline">Ticket Prices &amp; Stock Caps</span>
+              <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
+                {ticketPrices
+                  ? formatNaira(ticketPrices.SPECTATOR_REG) + ' · ' + formatNaira(ticketPrices.SPECTATOR_VIP) + ' · ' + formatNaira(ticketPrices.SNACK_PACK)
+                  : 'Not set yet'}
+                {' · caps '}{stockCaps.SPECTATOR_REG}/{stockCaps.SPECTATOR_VIP}/{stockCaps.SNACK_PACK}
+              </p>
             </div>
-            {pricingEditorOpen && (
-              <form onSubmit={handleSavePricing} className="space-y-2.5" data-testid="ticket-pricing-form">
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block text-[11px] font-semibold text-muted">
-                    Regular (₦)
-                    <input type="number" min={1} step={100} value={priceDraftReg}
-                      onChange={(e) => setPriceDraftReg(e.target.value)}
-                      data-testid="edit-ticket-price-reg"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-muted">
-                    VIP (₦)
-                    <input type="number" min={1} step={100} value={priceDraftVip}
-                      onChange={(e) => setPriceDraftVip(e.target.value)}
-                      data-testid="edit-ticket-price-vip"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-muted">
-                    Fuel pack (₦)
-                    <input type="number" min={1} step={100} value={priceDraftSnack}
-                      onChange={(e) => setPriceDraftSnack(e.target.value)}
-                      data-testid="edit-ticket-price-snack"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  <label className="block text-[11px] font-semibold text-muted">
-                    Regular cap
-                    <input type="number" min={0} step={1} value={capDraftReg}
-                      onChange={(e) => setCapDraftReg(e.target.value)}
-                      data-testid="edit-ticket-cap-reg"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-muted">
-                    VIP cap
-                    <input type="number" min={0} step={1} value={capDraftVip}
-                      onChange={(e) => setCapDraftVip(e.target.value)}
-                      data-testid="edit-ticket-cap-vip"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                  <label className="block text-[11px] font-semibold text-muted">
-                    Fuel pack cap
-                    <input type="number" min={0} step={1} value={capDraftSnack}
-                      onChange={(e) => setCapDraftSnack(e.target.value)}
-                      data-testid="edit-ticket-cap-snack"
-                      className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
-                  </label>
-                </div>
-                {pricingError && <p className="text-xs font-semibold text-danger" role="alert">{pricingError}</p>}
-                <button type="submit" disabled={pricingSaving} data-testid="save-ticket-pricing-btn" className="btn-brand min-h-10 w-full text-xs">
-                  {pricingSaving ? 'Saving…' : 'Save ticket prices & caps'}
-                </button>
-              </form>
-            )}
-            {pricingNotice && <p className="text-xs font-semibold text-ok" role="status">{pricingNotice}</p>}
+            <button
+              type="button"
+              data-testid="edit-ticket-pricing-btn"
+              onClick={openPricingEditor}
+              className="btn-secondary min-h-10 shrink-0 px-3 text-xs"
+            >
+              {pricingEditorOpen ? 'Close' : 'Edit prices'}
+            </button>
           </div>
-        )}
-
-        </>
-      ) : (
-        <div className="card space-y-2.5" data-testid="tournament-pot-card">
-          <span className="overline">Tournament Pot · {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of Team Fees</span>
-          <p className="text-sm font-bold text-fg" data-testid="tournament-pot-terms">
-            Prize pool: {Math.round(TOURNAMENT_PRIZE_POT_SHARE * 100)}% of collected team entry fees
-          </p>
-          <p className="text-[11px] text-muted">
-            Spectator tickets and Fuel Packs are tracked separately and never take team roster slots.
-          </p>
-        </div>
-        )}
-
-      {/* User's Active QR Ticket Passes — grouped by order so buyers can swipe/share each unit */}
-      {ownTickets.length > 0 && (
-        <div className="space-y-3" data-testid="user-qr-passes">
-          <h3 className="type-section text-fg">Your Event Passes</h3>
-          {ticketGroups.map((group) => {
-            const multi = group.tickets.length > 1
-            return (
-              <div key={group.key} className="space-y-2" data-testid="ticket-order-group">
-                {multi && (
-                  <div className="flex items-center justify-between px-1 text-[11px] font-bold text-muted">
-                    <span data-testid="ticket-order-summary">
-                      Order {group.orderId ? group.orderId.slice(-6).toUpperCase() : ''} · {group.tickets.length} passes
-                    </span>
-                    <span aria-hidden>Swipe passes →</span>
-                  </div>
-                )}
-                <div
-                  data-testid={multi ? 'ticket-pass-carousel' : undefined}
-                  className={multi ? 'flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1' : ''}
-                >
-                  {group.tickets.map((t) => (
-                    <div
-                      key={t.id}
-                      data-testid="ticket-pass-card"
-                      className={'overflow-hidden rounded-2xl border border-line bg-surface ' + (multi ? 'w-[88%] shrink-0 snap-center' : 'w-full')}
-                    >
-                      <div className="flex items-center justify-between bg-[#131313] px-4 py-2 text-white">
-                        <span className="text-[11px] font-extrabold uppercase tracking-wider">
-                          {TICKET_TIER_FULL_NAMES[t.ticket_type]}
-                        </span>
-                        <span className="rounded-full bg-[#C62A27] px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
-                          {TICKET_TIER_LABELS[t.ticket_type]}
-                        </span>
-                      </div>
-                      <div className="space-y-2.5 p-4">
-                        <div className="flex items-center justify-between gap-2 text-xs">
-                          <span className="font-extrabold text-fg">{t.attendee_name}</span>
-                          <span className="font-semibold text-muted tabular-nums">{formatNaira(t.amount_ngn)}</span>
-                        </div>
-                        <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted">QR Pass Code</p>
-                          <p className="mt-0.5 break-all font-mono text-xs font-bold text-fg" data-testid="ticket-qr-payload">
-                            {t.payload}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
-                            {t.ticket_type !== 'SNACK_PACK' && (
-                              <span className={'rounded-full px-2.5 py-0.5 ' + (t.gate_checked_in ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')}>
-                                Gate: {t.gate_checked_in ? 'Checked In ✓' : 'Unused'}
-                              </span>
-                            )}
-                            {(t.has_snack_pack || t.ticket_type === 'SNACK_PACK') && (
-                              <span className={'rounded-full px-2.5 py-0.5 ' + (t.snack_redeemed ? 'bg-ok/15 text-ok' : 'bg-surface-2 text-muted')}>
-                                Fuel Pack: {t.snack_redeemed ? 'Redeemed ✓' : 'Ready'}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex gap-2">
-                            <button
-                              type="button"
-                              onClick={() => copyPayload(t)}
-                              className="btn-secondary min-h-11 px-3 text-xs"
-                            >
-                              {copiedId === t.id ? 'Copied ✓' : 'Copy Code'}
-                            </button>
-                            <button
-                              type="button"
-                              data-testid="share-ticket-pass"
-                              onClick={() => void shareTicket(t)}
-                              className="btn-secondary min-h-11 px-3 text-xs"
-                            >
-                              Share Pass
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+          {pricingEditorOpen && (
+            <form onSubmit={handleSavePricing} className="space-y-2.5" data-testid="ticket-pricing-form">
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block text-[11px] font-semibold text-muted">
+                  Regular (₦)
+                  <input type="number" min={1} step={100} value={priceDraftReg}
+                    onChange={(e) => setPriceDraftReg(e.target.value)}
+                    data-testid="edit-ticket-price-reg"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  VIP (₦)
+                  <input type="number" min={1} step={100} value={priceDraftVip}
+                    onChange={(e) => setPriceDraftVip(e.target.value)}
+                    data-testid="edit-ticket-price-vip"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  Fuel pack (₦)
+                  <input type="number" min={1} step={100} value={priceDraftSnack}
+                    onChange={(e) => setPriceDraftSnack(e.target.value)}
+                    data-testid="edit-ticket-price-snack"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
               </div>
-            )
-          })}
+              <div className="grid grid-cols-3 gap-2">
+                <label className="block text-[11px] font-semibold text-muted">
+                  Regular cap
+                  <input type="number" min={0} step={1} value={capDraftReg}
+                    onChange={(e) => setCapDraftReg(e.target.value)}
+                    data-testid="edit-ticket-cap-reg"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  VIP cap
+                  <input type="number" min={0} step={1} value={capDraftVip}
+                    onChange={(e) => setCapDraftVip(e.target.value)}
+                    data-testid="edit-ticket-cap-vip"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  Fuel pack cap
+                  <input type="number" min={0} step={1} value={capDraftSnack}
+                    onChange={(e) => setCapDraftSnack(e.target.value)}
+                    data-testid="edit-ticket-cap-snack"
+                    className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+                </label>
+              </div>
+              <label className="block text-[11px] font-semibold text-muted">
+                Max tickets per tier per order
+                <input type="number" min={1} max={50} step={1} value={maxPerOrderDraft}
+                  onChange={(e) => setMaxPerOrderDraft(e.target.value)}
+                  className="input mt-1 min-h-10 text-sm font-normal tabular-nums" required />
+              </label>
+              <div className="grid grid-cols-1 gap-2">
+                <label className="block text-[11px] font-semibold text-muted">
+                  Regular benefit
+                  <input type="text" maxLength={140} value={benefitDraftReg}
+                    onChange={(e) => setBenefitDraftReg(e.target.value)}
+                    className="input mt-1 min-h-10 text-sm font-normal" />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  VIP benefit
+                  <input type="text" maxLength={140} value={benefitDraftVip}
+                    onChange={(e) => setBenefitDraftVip(e.target.value)}
+                    className="input mt-1 min-h-10 text-sm font-normal" />
+                </label>
+                <label className="block text-[11px] font-semibold text-muted">
+                  Fuel pack contents
+                  <input type="text" maxLength={140} value={benefitDraftSnack}
+                    onChange={(e) => setBenefitDraftSnack(e.target.value)}
+                    className="input mt-1 min-h-10 text-sm font-normal" />
+                </label>
+              </div>
+              {pricingError && <p className="text-xs font-semibold text-danger" role="alert">{pricingError}</p>}
+              <button type="submit" disabled={pricingSaving} data-testid="save-ticket-pricing-btn" className="btn-brand min-h-10 w-full text-xs">
+                {pricingSaving ? 'Saving…' : 'Save ticket prices & caps'}
+              </button>
+            </form>
+          )}
+          {pricingNotice && <p className="text-xs font-semibold text-ok" role="status">{pricingNotice}</p>}
         </div>
       )}
 
@@ -516,253 +886,107 @@ export function EventTicketsSection({
         <div className="card space-y-2" data-testid="host-manual-issue">
           <span className="overline">Host Manual Pass Issue</span>
           <p className="text-xs text-muted">
-            Use only after verifying cash/transfer. Creates an audited HMAC QR pass (never self-minted by buyers).
+            Use only after verifying cash/transfer. Issues an audited QR pass.
           </p>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
-              Issue REG ₦{ticketPrices.SPECTATOR_REG.toLocaleString('en-NG')}
-            </button>
-            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
-              Issue VIP ₦{ticketPrices.SPECTATOR_VIP.toLocaleString('en-NG')}
-            </button>
-            <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
-              Issue Fuel Pack ₦{ticketPrices.SNACK_PACK.toLocaleString('en-NG')}
-            </button>
-          </div>
+          {ticketPrices ? (
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
+                Issue Regular {formatNaira(ticketPrices.SPECTATOR_REG)}
+              </button>
+              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
+                Issue VIP {formatNaira(ticketPrices.SPECTATOR_VIP)}
+              </button>
+              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
+                Issue Fuel Pack {formatNaira(ticketPrices.SNACK_PACK)}
+              </button>
+            </div>
+          ) : (
+            <p className="text-xs font-semibold text-danger">Set ticket prices first to enable manual pass issue.</p>
+          )}
+          {notice && <p className="break-all text-xs font-semibold text-ok" role="status">{notice}</p>}
         </div>
       )}
 
-      {/* Spectator Tickets & Fuel Pack — per-tier steppers, live total, progressive attendee names */}
-      {!readOnly && (
-      <form id="spectator-ticket-section" onSubmit={handleBuySpectatorTicket} data-testid="spectator-ticket-form" className="card scroll-mt-20 space-y-3.5">
-        <div>
-          <h3 className="type-section text-fg">Spectator Tickets &amp; Fuel Pack</h3>
-          <p className="mt-0.5 text-xs text-muted">
-            Separate from the 16 team slots — instant QR passes for gate check-in and court snacks. Max {MAX_TICKETS_PER_TIER_PER_ORDER} per tier per order.
-          </p>
-        </div>
-
-        <label className="block text-xs font-semibold text-muted">
-          Your name (buyer)
-          <input
-            className="input mt-1 min-h-11 text-sm"
-            placeholder="Full name for gate pass"
-            value={effectiveName}
-            onChange={(e) => { setBuyerTouched(true); setBuyerName(e.target.value) }}
-            required
-          />
-        </label>
-
-        <div className="space-y-2" data-testid="ticket-tier-steppers">
-          {PURCHASABLE_TICKET_TIERS.map((tier) => {
-            const qty = quantities[tier]
-            const max = maxForTier(tier)
-            const left = remaining[tier]
-            const label = ticketGroupLabel(tier)
-            return (
-              <div
-                key={tier}
-                data-testid={'ticket-tier-row-' + tier}
-                className="flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2/60 p-3"
-              >
-                <div className="min-w-0">
-                  <p className="text-xs font-extrabold text-fg">{label}</p>
-                  <p className="mt-0.5 text-sm font-black text-brand tabular-nums">{formatNaira(ticketPrices[tier])}</p>
-                  <p className="text-[10px] font-semibold text-muted tabular-nums" data-testid={'ticket-stock-' + tier}>
-                    {left <= 0 ? 'Sold out' : left + ' left · max ' + Math.min(left, MAX_TICKETS_PER_TIER_PER_ORDER) + ' per order'}
-                  </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    aria-label={'Decrease ' + label}
-                    data-testid={'ticket-minus-' + tier}
-                    disabled={busy || qty <= 0}
-                    onClick={() => changeQty(tier, -1)}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-lg font-black text-fg disabled:opacity-40"
-                  >
-                    −
-                  </button>
-                  <span data-testid={'ticket-qty-' + tier} className="w-7 text-center text-base font-black tabular-nums text-fg">
-                    {qty}
-                  </span>
-                  <button
-                    type="button"
-                    aria-label={'Increase ' + label}
-                    data-testid={'ticket-plus-' + tier}
-                    disabled={busy || qty >= max}
-                    onClick={() => changeQty(tier, 1)}
-                    className="flex h-11 w-11 items-center justify-center rounded-full border border-line bg-surface text-lg font-black text-fg disabled:opacity-40"
-                  >
-                    +
-                  </button>
-                </div>
-              </div>
-            )
-          })}
-        </div>
-
-        {totalItems > 0 && (
-          <div data-testid="ticket-order-total" className="flex items-center justify-between rounded-xl bg-[#131313] px-3.5 py-2.5 text-white">
-            <span className="text-xs font-bold tabular-nums" data-testid="ticket-total-count">
-              {totalItems} item{totalItems === 1 ? '' : 's'}
-            </span>
-            <span className="text-sm font-black tabular-nums text-[#FF6B68]" data-testid="ticket-total-price">
-              {formatNaira(totalPrice)}
-            </span>
-          </div>
-        )}
-
-        {totalItems > 0 && (
-          <div className="space-y-2" data-testid="attendee-names-section">
+      <div className="card space-y-3" data-testid="organizer-tournament-tools">
+        <h3 className="type-section text-fg">Tournament Day Controls</h3>
+        <div className="flex flex-wrap gap-2">
+          {canAccessScanner && !readOnly && (
+            <Link
+              to={'/events/' + event.id + '/scan'}
+              data-testid="open-qr-scanner-link"
+              className="btn-strong inline-flex min-h-11 flex-1 items-center justify-center px-4 text-xs"
+            >
+              Open QR Gate &amp; Snack Scanner
+            </Link>
+          )}
+          {isHost && (
             <button
               type="button"
-              data-testid="toggle-customize-attendee-names"
-              aria-expanded={customizeNames}
-              onClick={() => setCustomizeNames((v) => !v)}
-              className="flex min-h-11 w-full items-center justify-between rounded-xl border border-line bg-surface-2/60 px-3 text-left text-xs font-extrabold text-fg"
+              data-testid="export-tournament-csv-btn"
+              onClick={handleExportCsv}
+              className="btn-secondary min-h-11 flex-1 px-4 text-xs"
             >
-              <span>Attendee names</span>
-              <span className="text-[11px] font-bold text-brand">
-                {customizeNames ? 'Hide' : 'Customize attendee names'}
-              </span>
+              Export Paid List &amp; Bracket (CSV)
             </button>
-            {!customizeNames ? (
-              <ul className="space-y-1 px-1" data-testid="attendee-names-summary">
-                {expandedTiers.map((tier, i) => (
-                  <li key={i} className="flex items-center justify-between gap-2 text-[11px] font-semibold text-muted">
-                    <span className="truncate text-fg">{effectiveName} — {i + 1} of {totalItems}</span>
-                    <span className="shrink-0 tabular-nums">{ticketGroupLabel(tier)}</span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <div className="space-y-2" data-testid="attendee-names-inputs">
-                {expandedTiers.map((tier, i) => (
-                  <label key={i} className="block text-[11px] font-semibold text-muted">
-                    Ticket {i + 1} · {ticketGroupLabel(tier)}
-                    <input
-                      className="input mt-1 min-h-11 text-sm"
-                      data-testid={'attendee-name-input-' + i}
-                      placeholder={effectiveName + ' — ' + (i + 1) + ' of ' + totalItems}
-                      value={attendeeNames[i] ?? ''}
-                      onChange={(e) => setAttendeeNames((prev) => {
-                        const next = [...prev]
-                        next[i] = e.target.value
-                        return next
-                      })}
-                    />
-                  </label>
+          )}
+        </div>
+
+        {isHost && !readOnly && (
+          <div className="space-y-2.5 border-t border-line pt-3">
+            <p className="text-xs font-extrabold text-fg">Gate &amp; Table Staff</p>
+            <form onSubmit={handleAddStaff} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <input
+                className="input min-h-11 text-xs"
+                placeholder="Staff name"
+                value={staffName}
+                onChange={(e) => setStaffName(e.target.value)}
+                required
+              />
+              <input
+                className="input min-h-11 text-xs"
+                placeholder="Email or @handle"
+                value={staffContact}
+                onChange={(e) => setStaffContact(e.target.value)}
+                required
+              />
+              <div className="flex gap-2">
+                <select
+                  aria-label="Staff role"
+                  className="input min-h-11 flex-1 text-xs"
+                  value={staffRole}
+                  onChange={(e) => setStaffRole(e.target.value as EventStaffRole)}
+                >
+                  <option value="staff">Gate Staff</option>
+                  <option value="table_official">Table Official</option>
+                </select>
+                <button type="submit" className="btn-secondary min-h-11 px-3 text-xs">Add</button>
+              </div>
+            </form>
+            {staffErr && <p className="text-xs text-danger">{staffErr}</p>}
+            {staff.filter((s) => !s.deleted_at).length > 0 && (
+              <div className="divide-y divide-line">
+                {staff.filter((s) => !s.deleted_at).map((s) => (
+                  <div key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
+                    <div className="min-w-0">
+                      <p className="truncate font-bold text-fg">{s.staff_name}</p>
+                      <p className="truncate text-[11px] text-muted">
+                        {s.staff_contact} · {s.role === 'table_official' ? 'Table Official' : 'Gate Staff'}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeEventStaffLocal(s.id)}
+                      className="min-h-11 px-2 text-xs font-bold text-danger"
+                    >
+                      Remove
+                    </button>
+                  </div>
                 ))}
               </div>
             )}
           </div>
         )}
-
-        <button
-          type="submit"
-          data-testid="buy-spectator-ticket-btn"
-          disabled={busy || !effectiveName.trim() || totalItems === 0}
-          className="btn-strong min-h-11 w-full text-xs"
-        >
-          {totalItems === 0
-            ? 'Choose tickets'
-            : busy
-              ? 'Opening Paystack…'
-              : 'Get ' + totalItems + ' Ticket' + (totalItems === 1 ? '' : 's') + ' · ' + formatNaira(totalPrice)}
-        </button>
-
-        {notice && <p className="text-xs font-semibold text-ok">{notice}</p>}
-      </form>
-      )}
-
-      {/* Staff Scanner Access & Organizer Offline CSV Backup */}
-      {(canAccessScanner || isHost) && (
-        <div className="card space-y-3" data-testid="organizer-tournament-tools">
-          <h3 className="type-section text-fg">Tournament Day Controls</h3>
-
-          <div className="flex flex-wrap gap-2">
-            {canAccessScanner && !readOnly && (
-              <Link
-                to={'/events/' + event.id + '/scan'}
-                data-testid="open-qr-scanner-link"
-                className="btn-strong inline-flex min-h-11 flex-1 items-center justify-center px-4 text-xs"
-              >
-                Open QR Gate &amp; Snack Scanner
-              </Link>
-            )}
-            {isHost && (
-              <button
-                type="button"
-                data-testid="export-tournament-csv-btn"
-                onClick={handleExportCsv}
-                className="btn-secondary min-h-11 flex-1 px-4 text-xs"
-              >
-                Export Paid List &amp; Bracket (CSV)
-              </button>
-            )}
-          </div>
-
-          {isHost && !readOnly && (
-            <div className="space-y-2.5 border-t border-line pt-3">
-              <p className="text-xs font-extrabold text-fg">Gate &amp; Table Staff</p>
-              <form onSubmit={handleAddStaff} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                <input
-                  className="input min-h-11 text-xs"
-                  placeholder="Staff name"
-                  value={staffName}
-                  onChange={(e) => setStaffName(e.target.value)}
-                  required
-                />
-                <input
-                  className="input min-h-11 text-xs"
-                  placeholder="Email or @handle"
-                  value={staffContact}
-                  onChange={(e) => setStaffContact(e.target.value)}
-                  required
-                />
-                <div className="flex gap-2">
-                  <select
-                    aria-label="Staff role"
-                    className="input min-h-11 flex-1 text-xs"
-                    value={staffRole}
-                    onChange={(e) => setStaffRole(e.target.value as EventStaffRole)}
-                  >
-                    <option value="staff">Gate Staff</option>
-                    <option value="table_official">Table Official</option>
-                  </select>
-                  <button type="submit" className="btn-secondary min-h-11 px-3 text-xs">
-                    Add
-                  </button>
-                </div>
-              </form>
-              {staffErr && <p className="text-xs text-danger">{staffErr}</p>}
-
-              {staff.filter((s) => !s.deleted_at).length > 0 && (
-                <div className="divide-y divide-line">
-                  {staff.filter((s) => !s.deleted_at).map((s) => (
-                    <div key={s.id} className="flex items-center justify-between gap-2 py-2 text-xs">
-                      <div className="min-w-0">
-                        <p className="truncate font-bold text-fg">{s.staff_name}</p>
-                        <p className="truncate text-[11px] text-muted">
-                          {s.staff_contact} · {s.role === 'table_official' ? 'Table Official' : 'Gate Staff'}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeEventStaffLocal(s.id)}
-                        className="min-h-11 px-2 text-xs font-bold text-danger"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      )}
+      </div>
     </div>
   )
 }

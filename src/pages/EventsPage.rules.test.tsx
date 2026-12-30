@@ -21,7 +21,7 @@ async function openCreateForm() {
   render(<App />)
   await userEvent.click(await screen.findByTestId('toggle-create-event'))
   await screen.findByTestId('create-event-form')
-  await userEvent.type(screen.getByPlaceholderText('e.g. goodStat Lagos Launch Cup'), 'Rules Cup')
+  await userEvent.type(screen.getByPlaceholderText('e.g. goodStat Launch Cup'), 'Rules Cup')
   await userEvent.click(screen.getByTestId('mock-court'))
 }
 

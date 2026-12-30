@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { createEventLocal, db, getLocalUserId } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
@@ -18,6 +18,7 @@ import {
   SPECTATOR_REG_PRICE_NGN,
   SPECTATOR_VIP_PRICE_NGN,
   SNACK_PACK_PRICE_NGN,
+  eventTeamSlots,
 } from '../lib/tickets'
 import { EventBannerField } from '../components/EventBannerField'
 import { usePagedList, type PageCursor } from '../lib/listPaging'
@@ -37,6 +38,7 @@ function defaultEventDateInput(): string {
 export function EventsPage() {
   const { user } = useAuth()
   const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { let alive = true; void getLocalUserId(user?.id ?? null).then((id) => { if (alive) setUid(id) }); return () => { alive = false } }, [user?.id])
 
@@ -57,7 +59,7 @@ export function EventsPage() {
 
   const [scope, setScope] = useState<EventScope>('upcoming')
   const [filter, setFilter] = useState<EventFilter>('all')
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(() => searchParams.get('create') === '1')
   const [showOptional, setShowOptional] = useState(false)
 
   // Create form state
@@ -149,7 +151,7 @@ export function EventsPage() {
         title: d.title,
         court_name: d.court_name,
         event_date: isoDate,
-        registration_fee_ngn: TEAM_ENTRY_FEE_NGN,
+        registration_fee_ngn: Math.max(0, Math.round(d.team_fee_ngn ?? TEAM_ENTRY_FEE_NGN)),
         max_players: deriveEventMaxPlayers(rulesCheck.rules),
         jersey_notes: d.jersey_notes,
         bank_account_info: d.bank_account_info,
@@ -271,7 +273,7 @@ export function EventsPage() {
           <div>
             <h2 className="section-title">Launch a Competition Event</h2>
             <p className="mt-0.5 text-xs text-muted">
-              Collect team registrations (₦30,000 flat per team), issue reg numbers, and sell spectator tickets.
+              Set the team entry fee, issue registration numbers once paid, and sell spectator tickets.
             </p>
           </div>
 
@@ -288,7 +290,7 @@ export function EventsPage() {
             Event title
             <input
               className="input mt-1 min-h-10 text-sm font-normal"
-              placeholder="e.g. goodStat Lagos Launch Cup"
+              placeholder="e.g. goodStat Launch Cup"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
@@ -578,7 +580,7 @@ export function EventsPage() {
                       {isHost && (
                         <>
                         <p className="mt-0.5 text-[11px] font-semibold text-muted tabular-nums">
-                          {pool.totalRegistered}/{ev.max_players} spots
+                          {pool.totalRegistered}/{eventTeamSlots(ev)} teams
                         </p>
                         </>
                       )}
@@ -604,9 +606,7 @@ export function EventsPage() {
                         />
                       </div>
                     </div>
-                  ) : (
-                    <p className="text-[11px] font-semibold text-muted tabular-nums">{pool.checklistCompletedCount}/{pool.checklistTotalCount} prep</p>
-                  )}
+                  ) : null}
                 </Link>
               </li>
             )

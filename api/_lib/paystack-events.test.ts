@@ -27,7 +27,7 @@ function sign(raw: string, secret = SECRET): string {
 
 function makeLookups(overrides: Partial<EventCheckoutLookups> = {}): EventCheckoutLookups {
   return {
-    getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null }),
+    getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null, ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000, max_tickets_per_order: 10 }),
     getEventRegistration: async () => null,
     getTeamRegistration: async () => null,
     checkTeamCheckoutEligibility: async () => ({ eligible: true, block_reason: null, amount_ngn: 50_000 }),
@@ -45,6 +45,7 @@ function makeStore(overrides: Partial<WebhookStore> = {}): WebhookStore {
     getProfile: async () => null,
     updateProfile: async () => null,
     logActivationEvent: async () => {},
+    getEventTicketPrices: async () => ({ ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000 }),
     ...overrides,
   }
 }
@@ -248,6 +249,18 @@ describe('initialize: event_ticket', () => {
     expect(closed.result).toMatchObject({ status: 409, body: { code: 'EVENT_CLOSED' } })
   })
 
+  it('rejects spectator checkout when the event has no published ticket prices', async () => {
+    const noPrices = await runInitialize({ product: 'event_ticket', ticket_type: 'SPECTATOR_REG', event_id: 'ev-1', attendee_name: 'Ada' }, {
+      lookups: makeLookups({ getEvent: async (id) => ({ id, status: 'open', event_date: future, deleted_at: null }) }),
+    })
+    expect(noPrices.result).toMatchObject({ status: 409, body: { code: 'EVENT_PRICING_UNAVAILABLE' } })
+  })
+
+  it('rejects spectator checkout with an invalid buyer email', async () => {
+    const badEmail = await runInitialize({ product: 'event_ticket', ticket_type: 'SPECTATOR_REG', event_id: 'ev-1', attendee_name: 'Ada', buyer_email: 'not-an-email' }, { lookups: makeLookups() })
+    expect(badEmail.result).toMatchObject({ status: 400, body: { code: 'INVALID_EMAIL' } })
+  })
+
   it('prices TEAM registration passes from the DB row and enforces ownership/state', async () => {
     const reg = { id: 'reg-1', event_id: 'ev-1', user_id: 'user-1', amount_ngn: 30000, payment_status: 'pending' }
     const { result, sent } = await runInitialize({
@@ -291,8 +304,9 @@ describe('initialize: event_team_registration', () => {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
           id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: '08031234567',
         }),
-        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null, ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000, max_tickets_per_order: 10 }),
       }),
     })
     expect(result.status).toBe(200)
@@ -308,9 +322,32 @@ describe('initialize: event_team_registration', () => {
     })
   })
 
+  it('blocks team checkout until a valid captain email and Nigerian phone are provided', async () => {
+    const noContact = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+      }),
+    })
+    expect(noContact.result).toMatchObject({ status: 409, body: { code: 'CAPTAIN_CONTACT_REQUIRED' } })
+
+    const badPhone = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1', captain_email: 'captain@example.com', captain_phone: 'not-a-phone' }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: 'not-a-phone',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+      }),
+    })
+    expect(badPhone.result).toMatchObject({ status: 409, body: { code: 'CAPTAIN_CONTACT_REQUIRED' } })
+  })
+
   it('blocks checkout when the division is full, not the delegate, or already paid', async () => {
     const base = { product: 'event_team_registration', registration_id: 'team-reg-1' }
-    const teamReg = { id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending' }
+    const teamReg = { id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending', captain_email: 'captain@example.com', captain_phone: '08031234567' }
 
     const full = await runInitialize(base, {
       lookups: makeLookups({

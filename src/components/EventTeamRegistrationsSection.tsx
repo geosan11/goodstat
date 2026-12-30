@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import {
   buildTeamInviteUrl,
   changeEventTeamDivision,
@@ -24,10 +24,26 @@ import { isSupabaseConfigured } from '../lib/supabase'
 import { formatNaira, startTeamRegistrationCheckout } from '../lib/events'
 import { useAuth } from '../auth/AuthProvider'
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+const NG_PHONE_RE = /^(?:\+?234|0)[789][01]\d{8}$/
+
+function normalizePhone(raw: string): string {
+  return raw.replace(/[\s()-]/g, '')
+}
+
+function validEmail(value: string): boolean {
+  return EMAIL_RE.test(value.trim())
+}
+
+function validPhone(value: string): boolean {
+  return NG_PHONE_RE.test(normalizePhone(value))
+}
+
 interface Props {
   eventId: string
   eventDate: string
   eventStatus: string
+  /** Event-level fee fallback (from public.events.registration_fee_ngn). Division rows take precedence. */
   defaultEntryFeeNgn: number
   currentUserId: string | null
   canManageEvent: boolean
@@ -44,7 +60,7 @@ export function EventTeamRegistrationsSection({
   canManageEvent,
   readOnly = false,
 }: Props) {
-  const { session } = useAuth()
+  const { session, user } = useAuth()
   const [divisions, setDivisions] = useState<EventDivisionConfig[]>([])
   const [myTeams, setMyTeams] = useState<EventTeamRegistrationView[]>([])
   const [orgTeams, setOrgTeams] = useState<OrganizerTeamRegistrationView[]>([])
@@ -56,7 +72,12 @@ export function EventTeamRegistrationsSection({
   // Captain create team form
   const [newDivision, setNewDivision] = useState('')
   const [newTeamName, setNewTeamName] = useState('')
+  const [captainEmail, setCaptainEmail] = useState(user?.email ?? '')
+  const [captainPhone, setCaptainPhone] = useState('')
   const [busyId, setBusyId] = useState<string | null>(null)
+
+  // Per-registration contact drafts (prefills from stored contact when available)
+  const [contactDrafts, setContactDrafts] = useState<Record<string, { email: string; phone: string }>>({})
 
   // Rename / division draft maps per registration id
   const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({})
@@ -75,6 +96,10 @@ export function EventTeamRegistrationsSection({
   const [notes, setNotes] = useState<Record<string, string>>({})
 
   const eventLocked = eventStatus !== 'open' || new Date(eventDate).getTime() <= Date.now()
+
+  useEffect(() => {
+    if (user?.email && !captainEmail) setCaptainEmail(user.email)
+  }, [captainEmail, user?.email])
 
   const loadData = useCallback(async () => {
     if (!isSupabaseConfigured || !currentUserId) return
@@ -112,6 +137,11 @@ export function EventTeamRegistrationsSection({
     void loadData()
   }, [loadData])
 
+  const selectedDivision = useMemo(
+    () => divisions.find((d) => d.division === newDivision) ?? divisions[0] ?? null,
+    [divisions, newDivision],
+  )
+
   if (!isSupabaseConfigured) return null
   if (unavailable) return null
 
@@ -119,11 +149,29 @@ export function EventTeamRegistrationsSection({
     e.preventDefault()
     setErrMsg(null)
     setStatusMsg(null)
+    if (!newDivision) {
+      setErrMsg('This event does not have a division open yet.')
+      return
+    }
+    if (!validEmail(captainEmail)) {
+      setErrMsg('Enter a valid captain email address.')
+      return
+    }
+    if (!validPhone(captainPhone)) {
+      setErrMsg('Enter a valid Nigerian phone number (e.g. 0803 123 4567).')
+      return
+    }
     setBusyId('create')
     try {
-      await createEventTeamRegistration({ eventId, division: newDivision, teamName: newTeamName })
+      await createEventTeamRegistration({
+        eventId,
+        division: newDivision,
+        teamName: newTeamName,
+        captainEmail: captainEmail.trim(),
+        captainPhone: normalizePhone(captainPhone),
+      })
       setNewTeamName('')
-      setStatusMsg('Team registered. Payment confirms your bracket spot automatically when room is available.')
+      setStatusMsg('Team registered. Pay the entry fee to confirm your spot and unlock the team invite link.')
       await loadData()
     } catch (err) {
       setErrMsg(formatTeamRegError(err))
@@ -133,6 +181,18 @@ export function EventTeamRegistrationsSection({
   }
 
   async function handleCheckCheckout(regId: string) {
+    const team = myTeams.find((t) => t.id === regId)
+    const draft = contactDrafts[regId] ?? { email: '', phone: '' }
+    const email = (draft.email || team?.captain_email || captainEmail || user?.email || '').trim()
+    const phone = normalizePhone(draft.phone || team?.captain_phone || captainPhone || '')
+    if (!validEmail(email)) {
+      setErrMsg('Add a valid captain email address before paying.')
+      return
+    }
+    if (!validPhone(phone)) {
+      setErrMsg('Add a valid Nigerian phone number before paying.')
+      return
+    }
     setErrMsg(null)
     setStatusMsg(null)
     setBusyId('checkout-' + regId)
@@ -142,13 +202,19 @@ export function EventTeamRegistrationsSection({
       const res = await startTeamRegistrationCheckout(session?.access_token ?? null, {
         registrationId: regId,
         eventId,
+        captainEmail: email,
+        captainPhone: phone,
         callbackUrl: window.location.origin + '/events/' + eventId + '?payment=callback',
       })
       if (res.ok && res.authorizationUrl) {
         window.location.assign(res.authorizationUrl)
         return
       }
-      setErrMsg(res.error ?? 'Could not start Paystack checkout.')
+      if (res.notConfigured) {
+        setErrMsg('Card payment is not configured for this build yet.')
+      } else {
+        setErrMsg(res.error ?? 'Could not start Paystack checkout. Please try again.')
+      }
     } catch (err) {
       setErrMsg(formatTeamRegError(err))
     } finally {
@@ -160,7 +226,7 @@ export function EventTeamRegistrationsSection({
     const url = buildTeamInviteUrl(token)
     try {
       await navigator.clipboard.writeText(url)
-      setStatusMsg('Invite link copied.')
+      setStatusMsg('Invite link copied. Share it with your teammates.')
     } catch {
       setStatusMsg(url)
     }
@@ -343,12 +409,16 @@ export function EventTeamRegistrationsSection({
     )
   }
 
+  const displayFee = selectedDivision?.entry_fee_ngn ?? defaultEntryFeeNgn ?? 0
+  const displayMin = selectedDivision?.min_players
+  const displayMax = selectedDivision?.max_players
+
   return (
     <div className="space-y-4" data-testid="event-team-registrations-section">
       <div className="space-y-1">
         <h2 className="type-section">Team Registrations</h2>
         <p className="type-meta text-muted">
-          Captains manage their team registration separately from the roster (each division sets its own min/max players + 1 coach max).
+          One payment per team. Each division sets its own fee and roster size.
         </p>
       </div>
 
@@ -360,7 +430,16 @@ export function EventTeamRegistrationsSection({
 
       {errMsg && (
         <div className="card border border-bad/40 bg-bad/5 py-2.5" role="alert">
-          <p className="type-body text-bad">{errMsg}</p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="type-body text-bad">{errMsg}</p>
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              className="btn-quiet min-h-9 shrink-0 px-2 text-xs"
+            >
+              Retry
+            </button>
+          </div>
         </div>
       )}
 
@@ -370,20 +449,26 @@ export function EventTeamRegistrationsSection({
 
       <details className="card space-y-1.5 !p-3" data-testid="team-entry-instructions">
         <summary className="cursor-pointer text-xs font-extrabold text-fg">
-          How team entry works · {formatNaira(defaultEntryFeeNgn || 0)} flat per team · 7–10 players
+          How team entry works · {formatNaira(displayFee)} flat per team
+          {displayMin != null && displayMax != null ? ' · ' + displayMin + '–' + displayMax + ' players' : ''}
         </summary>
         <ol className="mt-2 list-decimal space-y-1 pl-5 text-[11px] leading-relaxed text-muted">
-          <li>Captain creates the team in a division and pays the flat team fee via Paystack (one payment per team).</li>
-          <li>After payment is confirmed, share the team invite link (<code>/events/team-join/:token</code>) with teammates.</li>
-          <li>Teammates sign in to goodStat and accept the invite into the roster — minimum {7} players, maximum {10} including the coach.</li>
+          <li>Create your team and pay the flat team fee via Paystack (one payment per team).</li>
+          <li>After payment is confirmed, copy your team invite link and share it with teammates.</li>
+          <li>Teammates sign in and accept the invite into the roster
+            {displayMin != null && displayMax != null
+              ? ' — minimum ' + displayMin + ' players, maximum ' + displayMax + ' including the coach.'
+              : '.'}
+          </li>
         </ol>
       </details>
 
       {!eventLocked && divisions.length > 0 && (
-        <form onSubmit={handleCreateTeam} className="card space-y-3">
+        <form onSubmit={handleCreateTeam} className="card space-y-3" data-testid="team-register-form">
           <h3 className="type-section">Register a Team</h3>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             <select
+              aria-label="Division"
               value={newDivision}
               onChange={(e) => setNewDivision(e.target.value)}
               className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
@@ -391,7 +476,7 @@ export function EventTeamRegistrationsSection({
             >
               {divisions.map((d) => (
                 <option key={d.id} value={d.division}>
-                  {d.division.toUpperCase()} ({formatNaira(d.entry_fee_ngn)})
+                  {d.division.toUpperCase()} · {formatNaira(d.entry_fee_ngn)} · {d.min_players}–{d.max_players} players
                 </option>
               ))}
             </select>
@@ -402,22 +487,68 @@ export function EventTeamRegistrationsSection({
               placeholder="Team name"
               maxLength={80}
               required
+              aria-label="Team name"
               className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
             />
           </div>
-          <button type="submit" disabled={busyId === 'create'} className="btn-strong min-h-11 w-full">
-            {busyId === 'create' ? 'Creating…' : 'Create team registration'}
-          </button>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <label className="block text-[11px] font-semibold text-muted">
+              Captain email
+              <input
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                value={captainEmail}
+                onChange={(e) => setCaptainEmail(e.target.value)}
+                placeholder="captain@example.com"
+                required
+                data-testid="team-captain-email"
+                className="input mt-1 min-h-11 text-sm"
+              />
+            </label>
+            <label className="block text-[11px] font-semibold text-muted">
+              Captain phone
+              <input
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                value={captainPhone}
+                onChange={(e) => setCaptainPhone(e.target.value)}
+                placeholder="0803 123 4567"
+                required
+                data-testid="team-captain-phone"
+                className="input mt-1 min-h-11 text-sm"
+              />
+            </label>
+          </div>
           <p className="type-meta text-muted">
-            You are not automatically added as a player or coach. Use your invite link after payment to join a slot.
+            Team fee: <span className="font-bold text-fg tabular-nums">{formatNaira(displayFee)}</span>
+            {displayMin != null && displayMax != null && <> · Roster {displayMin}–{displayMax} players (coach counts toward cap)</>}.
+            You are not added as a player automatically — join from the invite link after payment.
           </p>
+          <button type="submit" disabled={busyId === 'create'} className="btn-strong min-h-11 w-full">
+            {busyId === 'create' ? 'Creating…' : 'Register Team · Pay ' + formatNaira(displayFee)}
+          </button>
         </form>
+      )}
+
+      {!eventLocked && divisions.length === 0 && !loading && (
+        <p className="type-meta text-muted">
+          Team registration is not open yet — the organizer has not published a division.
+        </p>
       )}
 
       {myTeams.map((team) => {
         const players = team.members.filter((m) => m.role === 'player')
         const coach = team.members.find((m) => m.role === 'coach') ?? null
         const selfOnRoster = team.members.some((m) => m.user_id === currentUserId)
+        const storedEmail = team.captain_email ?? ''
+        const storedPhone = team.captain_phone ?? ''
+        const draft = contactDrafts[team.id] ?? {
+          email: storedEmail || captainEmail || user?.email || '',
+          phone: storedPhone || captainPhone || '',
+        }
+        const needsContact = !validEmail(draft.email) || !validPhone(draft.phone)
         return (
           <div key={team.id} className="card space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -448,13 +579,43 @@ export function EventTeamRegistrationsSection({
             {team.is_delegate && team.payment_status === 'pending' && (
               <div className="space-y-2 rounded-xl border border-line p-3">
                 <p className="type-meta text-muted">
-                  Awaiting payment confirmation ({formatNaira(team.amount_ngn)}). Teams are confirmed automatically when paid and the division has room.
+                  Awaiting payment ({formatNaira(team.amount_ngn)}). Your spot is confirmed automatically when payment succeeds and the division has room.
                 </p>
+                {team.amount_ngn > 0 && needsContact && (
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                    <label className="block text-[11px] font-semibold text-muted">
+                      Captain email
+                      <input
+                        type="email"
+                        inputMode="email"
+                        autoComplete="email"
+                        value={draft.email}
+                        onChange={(e) => setContactDrafts((prev) => ({ ...prev, [team.id]: { ...draft, email: e.target.value } }))}
+                        placeholder="captain@example.com"
+                        data-testid="team-pay-email"
+                        className="input mt-1 min-h-11 text-sm"
+                      />
+                    </label>
+                    <label className="block text-[11px] font-semibold text-muted">
+                      Captain phone
+                      <input
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        value={draft.phone}
+                        onChange={(e) => setContactDrafts((prev) => ({ ...prev, [team.id]: { ...draft, phone: e.target.value } }))}
+                        placeholder="0803 123 4567"
+                        data-testid="team-pay-phone"
+                        className="input mt-1 min-h-11 text-sm"
+                      />
+                    </label>
+                  </div>
+                )}
                 <button
                   type="button"
                   disabled={busyId === 'checkout-' + team.id || team.amount_ngn <= 0}
                   onClick={() => handleCheckCheckout(team.id)}
-                  className="btn-secondary min-h-11 w-full"
+                  className="btn-strong min-h-11 w-full"
                 >
                   {busyId === 'checkout-' + team.id
                     ? 'Opening Paystack…'
@@ -462,9 +623,13 @@ export function EventTeamRegistrationsSection({
                       ? 'Pay ' + formatNaira(team.amount_ngn) + ' with Paystack'
                       : 'Awaiting host confirmation'}
                 </button>
+                {team.amount_ngn <= 0 && (
+                  <p className="type-meta text-muted">This is a free entry — the organizer confirms your spot.</p>
+                )}
                 {divisions.length > 1 && !eventLocked && (
                   <div className="flex gap-2">
                     <select
+                      aria-label="Change division"
                       value={divisionDrafts[team.id] ?? team.division}
                       onChange={(e) => setDivisionDrafts((prev) => ({ ...prev, [team.id]: e.target.value }))}
                       className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
@@ -486,7 +651,8 @@ export function EventTeamRegistrationsSection({
               </div>
             )}
 
-            {team.is_delegate && team.invite_token && (
+            {/* Invite link unlocks only after payment is confirmed. */}
+            {team.is_delegate && team.payment_status === 'paid' && team.invite_token && (
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button"
@@ -565,8 +731,8 @@ export function EventTeamRegistrationsSection({
       })}
 
       {canManageEvent && (
-        <div className="card space-y-4">
-          <h3 className="type-section">Organizer: Divisions & Exceptions</h3>
+        <details className="card space-y-4" data-testid="organizer-team-tools">
+          <summary className="cursor-pointer type-section text-fg">Organizer: Divisions &amp; Exceptions</summary>
 
           <form onSubmit={handleUpsertDivision} className="space-y-2">
             <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
@@ -640,6 +806,7 @@ export function EventTeamRegistrationsSection({
 
           <div className="grid grid-cols-2 gap-2">
             <select
+              aria-label="Filter by division"
               value={filterDivision}
               onChange={(e) => setFilterDivision(e.target.value)}
               className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
@@ -650,6 +817,7 @@ export function EventTeamRegistrationsSection({
               ))}
             </select>
             <select
+              aria-label="Filter by payment state"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as TeamPaymentStatus | '')}
               className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
@@ -723,7 +891,7 @@ export function EventTeamRegistrationsSection({
               ))}
             </ul>
           )}
-        </div>
+        </details>
       )}
     </div>
   )

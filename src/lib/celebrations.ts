@@ -139,7 +139,7 @@ export function enqueueCelebrationBatch(inputs: CelebrationInput[]): Celebration
   if (rankUps.length > 0) parts.push(`${rankUps.length} rank-${rankUps.length === 1 ? 'up' : 'ups'}`)
   if (achievements.length > 0) parts.push(`${achievements.length} ${achievements.length === 1 ? 'badge' : 'badges'}`)
 
-  const actionTo = achievements.length > 0 ? '/players?pane=stats#achievements' : '/standings'
+  const actionTo = achievements.length > 0 ? '/profile' : '/standings'
   const actionLabel = achievements.length > 0 ? 'View Badges' : 'View Standings'
 
   return enqueueCelebration({

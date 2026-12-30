@@ -41,13 +41,39 @@ function eventTicketPriceKobo(value: unknown, fallbackKobo: number): number {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : fallbackKobo
 }
 
-/** Per-event editable ticket prices in kobo, falling back to the shipped defaults. */
+/** Per-event ticket prices in kobo. Null when the event row is missing valid prices. */
+export function eventTicketPricesKoboStrict(ev?: EventTicketPriceFields | null): Record<EventTicketPriceType, number> | null {
+  const reg = typeof ev?.ticket_price_reg_ngn === 'number' && Number.isFinite(ev.ticket_price_reg_ngn) && ev.ticket_price_reg_ngn > 0
+    ? Math.round(ev.ticket_price_reg_ngn * 100) : null
+  const vip = typeof ev?.ticket_price_vip_ngn === 'number' && Number.isFinite(ev.ticket_price_vip_ngn) && ev.ticket_price_vip_ngn > 0
+    ? Math.round(ev.ticket_price_vip_ngn * 100) : null
+  const snack = typeof ev?.ticket_price_snack_ngn === 'number' && Number.isFinite(ev.ticket_price_snack_ngn) && ev.ticket_price_snack_ngn > 0
+    ? Math.round(ev.ticket_price_snack_ngn * 100) : null
+  if (reg === null || vip === null || snack === null) return null
+  return { SPECTATOR_REG: reg, SPECTATOR_VIP: vip, SNACK_PACK: snack }
+}
+
+/** @deprecated Legacy helper retained for old fixtures; payment paths use eventTicketPricesKoboStrict. */
 export function eventTicketPricesKobo(ev?: EventTicketPriceFields | null): Record<EventTicketPriceType, number> {
+  const strict = eventTicketPricesKoboStrict(ev)
+  if (strict) return strict
   return {
     SPECTATOR_REG: eventTicketPriceKobo(ev?.ticket_price_reg_ngn, EVENT_TICKET_PRICES_KOBO.SPECTATOR_REG),
     SPECTATOR_VIP: eventTicketPriceKobo(ev?.ticket_price_vip_ngn, EVENT_TICKET_PRICES_KOBO.SPECTATOR_VIP),
     SNACK_PACK: eventTicketPriceKobo(ev?.ticket_price_snack_ngn, EVENT_TICKET_PRICES_KOBO.SNACK_PACK),
   }
+}
+
+export function isValidCheckoutEmail(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const trimmed = value.trim()
+  return trimmed.length >= 5 && trimmed.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)
+}
+
+export function isValidNigerianPhone(value: unknown): boolean {
+  if (typeof value !== 'string') return false
+  const digits = value.trim().replace(/[\s()-]/g, '')
+  return /^(?:\+234|234|0)[789][01]\d{8}$/.test(digits)
 }
 
 /**
@@ -78,9 +104,13 @@ export function isPurchasableTicketTier(value: unknown): value is EventTicketPri
   return value === 'SPECTATOR_REG' || value === 'SPECTATOR_VIP' || value === 'SNACK_PACK'
 }
 
-export function normalizeTicketOrderItems(raw: unknown): { ok: true; items: TicketOrderItem[] } | { ok: false; error: string } {
+export function normalizeTicketOrderItems(
+  raw: unknown,
+  maxPerTier: number = MAX_TICKETS_PER_TIER_PER_ORDER,
+): { ok: true; items: TicketOrderItem[] } | { ok: false; error: string } {
   if (!Array.isArray(raw) || raw.length === 0) return { ok: false, error: 'Add at least one ticket to your order.' }
   if (raw.length > 3) return { ok: false, error: 'Too many ticket types in one order.' }
+  const limit = Number.isFinite(maxPerTier) ? Math.max(1, Math.min(50, Math.floor(maxPerTier))) : MAX_TICKETS_PER_TIER_PER_ORDER
   const seen = new Set<string>()
   const items: TicketOrderItem[] = []
   for (const entry of raw) {
@@ -88,8 +118,8 @@ export function normalizeTicketOrderItems(raw: unknown): { ok: true; items: Tick
     const rec = entry as Record<string, unknown>
     if (!isPurchasableTicketTier(rec.tier)) return { ok: false, error: 'Unknown ticket tier.' }
     if (seen.has(rec.tier)) return { ok: false, error: 'Duplicate ticket tier in order.' }
-    if (typeof rec.qty !== 'number' || !Number.isInteger(rec.qty) || rec.qty < 1 || rec.qty > MAX_TICKETS_PER_TIER_PER_ORDER) {
-      return { ok: false, error: 'Each ticket tier must be between 1 and ' + MAX_TICKETS_PER_TIER_PER_ORDER + '.' }
+    if (typeof rec.qty !== 'number' || !Number.isInteger(rec.qty) || rec.qty < 1 || rec.qty > limit) {
+      return { ok: false, error: 'Each ticket tier must be between 1 and ' + limit + '.' }
     }
     seen.add(rec.tier)
     items.push({ tier: rec.tier, qty: rec.qty })
@@ -824,6 +854,7 @@ export interface EventTicketLookupEvent extends EventTicketPriceFields {
   ticket_cap_reg?: number | null
   ticket_cap_vip?: number | null
   ticket_cap_snack?: number | null
+  max_tickets_per_order?: number | null
 }
 
 export interface EventRegistrationLookupRow {
@@ -840,6 +871,8 @@ export interface TeamRegistrationLookupRow {
   delegate_user_id: string | null
   amount_ngn: number
   payment_status: string
+  captain_email?: string | null
+  captain_phone?: string | null
 }
 
 export interface TeamCheckoutEligibility {
@@ -854,6 +887,8 @@ export interface EventCheckoutLookups {
   getEventRegistration(registrationId: string): Promise<EventRegistrationLookupRow | null>
   getTeamRegistration(registrationId: string): Promise<TeamRegistrationLookupRow | null>
   checkTeamCheckoutEligibility(registrationId: string): Promise<TeamCheckoutEligibility | null>
+  /** Persist required captain contact for a pending team registration. */
+  updateTeamRegistrationContact?(registrationId: string, email: string, phone: string): Promise<void>
   /** Atomically reserve stock for a multi-ticket order (row-locked RPC). */
   reserveTicketOrder?(input: {
     reference: string
@@ -884,7 +919,7 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
     async getEvent(eventId) {
       const { data, error } = await sb
         .from('events')
-        .select('id, status, event_date, deleted_at, archived_at, ticket_cap_reg, ticket_cap_vip, ticket_cap_snack, ticket_price_reg_ngn, ticket_price_vip_ngn, ticket_price_snack_ngn')
+        .select('id, status, event_date, deleted_at, archived_at, ticket_cap_reg, ticket_cap_vip, ticket_cap_snack, ticket_price_reg_ngn, ticket_price_vip_ngn, ticket_price_snack_ngn, max_tickets_per_order')
         .eq('id', eventId)
         .maybeSingle()
       if (error || !data) return null
@@ -902,11 +937,21 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
     async getTeamRegistration(registrationId) {
       const { data, error } = await sb
         .from('event_team_registrations')
-        .select('id, event_id, delegate_user_id, amount_ngn, payment_status')
+        .select('*')
         .eq('id', registrationId)
         .maybeSingle()
       if (error || !data) return null
       return data as TeamRegistrationLookupRow
+    },
+    async updateTeamRegistrationContact(registrationId, email, phone) {
+      try {
+        await sb
+          .from('event_team_registrations')
+          .update({ captain_email: email, captain_phone: phone })
+          .eq('id', registrationId)
+      } catch {
+        /* stored on create; best-effort refresh for legacy pending rows */
+      }
     },
     async checkTeamCheckoutEligibility(registrationId) {
       const { data, error } = await sb.rpc('check_event_team_checkout_eligibility', {
@@ -1154,6 +1199,13 @@ async function initializeEventTicketCheckout(args: {
   const attendeeNameRaw = typeof body.attendee_name === 'string' ? body.attendee_name.trim() : ''
   const buyerName = attendeeNameRaw.slice(0, 80) || verifiedUser.email.split('@')[0] || 'Player'
   const eventIdInput = typeof body.event_id === 'string' ? body.event_id.trim() : ''
+  const buyerEmailRaw = typeof body.buyer_email === 'string'
+    ? body.buyer_email.trim()
+    : typeof body.attendee_email === 'string' ? body.attendee_email.trim() : ''
+  const buyerEmail = buyerEmailRaw || verifiedUser.email
+  if (!isValidCheckoutEmail(buyerEmail)) {
+    return { status: 400, body: { code: 'INVALID_EMAIL', error: 'Enter a valid email address for your receipt and passes.' } }
+  }
 
   if (ticketType === 'TEAM') {
     const registrationId = typeof body.registration_id === 'string' ? body.registration_id.trim() : ''
@@ -1191,7 +1243,7 @@ async function initializeEventTicketCheckout(args: {
       event_id: eventId,
       ticket_type: 'TEAM',
       attendee_name: buyerName,
-      attendee_email: verifiedUser.email,
+      attendee_email: buyerEmail,
       amount_ngn: amountNgn,
       has_snack_pack: false,
       registration_id: registrationId,
@@ -1238,7 +1290,9 @@ async function initializeEventTicketCheckout(args: {
     }
     rawItems = legacy
   }
-  const normalized = normalizeTicketOrderItems(rawItems)
+  // Validate the structural shape first; the per-event order limit is enforced below
+  // once the event row (the source of truth) has been fetched.
+  const normalized = normalizeTicketOrderItems(rawItems, 50)
   if (!normalized.ok) {
     return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: normalized.error } }
   }
@@ -1253,8 +1307,17 @@ async function initializeEventTicketCheckout(args: {
   if (!eventIsOpen(ev)) {
     return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
   }
+  const maxPerOrder = typeof ev.max_tickets_per_order === 'number' && Number.isFinite(ev.max_tickets_per_order) && ev.max_tickets_per_order >= 1
+    ? Math.min(50, Math.floor(ev.max_tickets_per_order))
+    : MAX_TICKETS_PER_TIER_PER_ORDER
+  if (items.some((item) => item.qty > maxPerOrder)) {
+    return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: 'Each ticket tier must be between 1 and ' + maxPerOrder + '.' } }
+  }
   const eventId = ev.id
-  const ticketPrices = eventTicketPricesKobo(ev)
+  const ticketPrices = eventTicketPricesKoboStrict(ev)
+  if (!ticketPrices) {
+    return { status: 409, body: { code: 'EVENT_PRICING_UNAVAILABLE', error: 'Ticket prices are not configured for this event yet. Contact the organizer.' } }
+  }
   const totalKobo = computeTicketOrderTotalKobo(items, ticketPrices)
   const totalItems = items.reduce((n, item) => n + item.qty, 0)
 
@@ -1317,7 +1380,8 @@ async function initializeEventTicketCheckout(args: {
     event_id: eventId,
     order_id: orderId,
     buyer_name: buyerName,
-    attendee_email: verifiedUser.email,
+    attendee_email: buyerEmail,
+    buyer_email: buyerEmail,
     items: orderItems,
     attendee_names: attendeeNames,
     total_items: totalItems,
@@ -1326,7 +1390,7 @@ async function initializeEventTicketCheckout(args: {
   }
   const callbackUrl = sanitizeCallbackUrl(body.callback_url, input.env, '/events/' + eventId + '?payment=callback')
   const payload: Record<string, unknown> = {
-    email: verifiedUser.email,
+    email: buyerEmail,
     amount: totalKobo,
     currency: PAYSTACK_CURRENCY,
     reference,
@@ -1379,6 +1443,25 @@ async function initializeTeamRegistrationCheckout(args: {
   if (typeof reg.amount_ngn !== 'number' || !Number.isFinite(reg.amount_ngn) || reg.amount_ngn <= 0) {
     return { status: 400, body: { code: 'NOTHING_TO_PAY', error: 'This team registration has no entry fee due.' } }
   }
+  const bodyEmail = typeof input.body.captain_email === 'string' ? input.body.captain_email.trim() : ''
+  const bodyPhone = typeof input.body.captain_phone === 'string' ? input.body.captain_phone.trim() : ''
+  const storedEmail = typeof reg.captain_email === 'string' ? reg.captain_email.trim() : ''
+  const storedPhone = typeof reg.captain_phone === 'string' ? reg.captain_phone.trim() : ''
+  const captainEmail = bodyEmail || storedEmail
+  const captainPhone = bodyPhone || storedPhone
+  if (!isValidCheckoutEmail(captainEmail) || !isValidNigerianPhone(captainPhone)) {
+    return {
+      status: 409,
+      body: { code: 'CAPTAIN_CONTACT_REQUIRED', error: 'Add a valid captain email and Nigerian phone number before paying.' },
+    }
+  }
+  if (lookups.updateTeamRegistrationContact && (bodyEmail !== storedEmail || bodyPhone !== storedPhone)) {
+    try {
+      await lookups.updateTeamRegistrationContact(registrationId, captainEmail, captainPhone)
+    } catch {
+      /* best-effort; checkout can still proceed with validated contact */
+    }
+  }
   const ev = await lookups.getEvent(reg.event_id)
   if (!ev) {
     return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
@@ -1404,9 +1487,11 @@ async function initializeTeamRegistrationCheckout(args: {
     registration_id: registrationId,
     event_id: reg.event_id,
     user_id: verifiedUser.id,
+    captain_email: captainEmail,
+    captain_phone: captainPhone,
   }
   const payload: Record<string, unknown> = {
-    email: verifiedUser.email,
+    email: captainEmail,
     amount: amountNgn * 100,
     currency: PAYSTACK_CURRENCY,
     reference,
@@ -2220,7 +2305,9 @@ async function processEventTicketOrderWebhook(args: {
   const buyerName = typeof meta.buyer_name === 'string' && meta.buyer_name.trim()
     ? meta.buyer_name.trim()
     : (typeof meta.attendee_name === 'string' && meta.attendee_name.trim() ? meta.attendee_name.trim() : 'Guest')
-  const normalized = normalizeTicketOrderItems(Array.isArray(meta.items) ? meta.items : null)
+  // Webhook trusts stored order metadata (already verified by signature); allow up to the
+  // platform ceiling of 50 per tier per order while amount verification stays authoritative.
+  const normalized = normalizeTicketOrderItems(Array.isArray(meta.items) ? meta.items : null, 50)
   if (!eventId || !normalized.ok) {
     return { status: 200, body: { received: true, updated: false, reason: 'invalid_ticket_metadata' } }
   }
@@ -2235,17 +2322,27 @@ async function processEventTicketOrderWebhook(args: {
       if (unit !== null) storedUnitByTier.set(rec.tier, unit)
     }
   }
-  let eventPrices = EVENT_TICKET_PRICES_KOBO
-  if (storedUnitByTier.size < 3 && store.getEventTicketPrices) {
+  let eventPrices: Record<EventTicketPriceType, number> | null = null
+  if (store.getEventTicketPrices) {
     try {
       const fields = await store.getEventTicketPrices(eventId)
-      eventPrices = eventTicketPricesKobo(fields)
+      eventPrices = eventTicketPricesKoboStrict(fields)
     } catch {
-      /* fall back to defaults if lookup fails */
+      eventPrices = null
+    }
+    if (!eventPrices) {
+      return { status: 200, body: { received: true, updated: false, reason: 'event_pricing_unavailable' } }
     }
   }
-  const unitKoboFor = (tier: EventTicketPriceType) => storedUnitByTier.get(tier) ?? eventPrices[tier]
-  const expectedKobo = items.reduce((sum, item) => sum + unitKoboFor(item.tier) * item.qty, 0)
+  const unitKoboFor = (tier: EventTicketPriceType): number | null => eventPrices ? eventPrices[tier] : (storedUnitByTier.get(tier) ?? null)
+  let expectedKobo = 0
+  for (const item of items) {
+    const unit = unitKoboFor(item.tier)
+    if (unit === null) {
+      return { status: 200, body: { received: true, updated: false, reason: 'event_pricing_unavailable' } }
+    }
+    expectedKobo += unit * item.qty
+  }
   if (amountKobo < expectedKobo) {
     await logPaymentAnomalySafely(store, {
       reference, product: 'event_ticket', reason: 'amount_mismatch',
@@ -2307,7 +2404,7 @@ async function processEventTicketOrderWebhook(args: {
         ticket_type: tier,
         attendee_name: attendeeNames[i],
         attendee_email: attendeeEmail,
-        amount_ngn: unitKoboFor(tier) / 100,
+        amount_ngn: (unitKoboFor(tier) ?? 0) / 100,
         has_snack_pack: tier === 'SNACK_PACK',
         registration_id: null,
         user_id: metaUserId,
@@ -2585,14 +2682,20 @@ async function processEventProductWebhook(args: {
       return { status: 200, body: { received: true, updated: false, reason: 'amount_unverifiable' } }
     }
   } else {
-    let eventPrices = EVENT_TICKET_PRICES_KOBO
+    let eventPrices: Record<EventTicketPriceType, number> | null = null
     if (store.getEventTicketPrices) {
       try {
         const fields = await store.getEventTicketPrices(eventId)
-        if (fields) eventPrices = eventTicketPricesKobo(fields)
+        eventPrices = eventTicketPricesKoboStrict(fields)
       } catch {
-        /* fall back to defaults if lookup fails */
+        eventPrices = null
       }
+      if (!eventPrices) {
+        return { status: 200, body: { received: true, updated: false, reason: 'event_pricing_unavailable' } }
+      }
+    } else {
+      // No event price lookup available: fail closed rather than applying stale hardcoded prices.
+      return { status: 200, body: { received: true, updated: false, reason: 'event_pricing_unavailable' } }
     }
     expectedKobo = resolveEventTicketAmountKobo(ticketType, hasSnackPack, eventPrices)
     if (expectedKobo === null) {

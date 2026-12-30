@@ -366,7 +366,12 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
     const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code: 'CHECKOUT_BLOCKED', error: 'division_full' }), { status: 409 }))
     vi.stubGlobal('fetch', fetchMock)
     try {
-      const res = await startTeamRegistrationCheckout('jwt-token', { registrationId: 'reg-1', eventId: 'ev-1' })
+      const res = await startTeamRegistrationCheckout('jwt-token', {
+        registrationId: 'reg-1',
+        eventId: 'ev-1',
+        captainEmail: 'captain@example.com',
+        captainPhone: '08031234567',
+      })
       expect(res).toEqual({ ok: false, notConfigured: false, error: 'division_full' })
       const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as Record<string, unknown>
       expect(body).toMatchObject({ product: 'event_team_registration', registration_id: 'reg-1' })

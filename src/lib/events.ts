@@ -284,6 +284,8 @@ export function startEventTicketCheckout(
     eventId: string
     ticketType?: EventCheckoutTicketType
     attendeeName: string
+    /** Required for spectator checkout: receipt email and pass delivery contact. */
+    buyerEmail?: string
     hasSnackPack?: boolean
     registrationId?: string
     items?: EventCheckoutTicketItem[]
@@ -298,6 +300,7 @@ export function startEventTicketCheckout(
       event_id: input.eventId,
       items: input.items.map((it) => ({ tier: it.tier, qty: it.qty })),
       attendee_name: input.attendeeName,
+      buyer_email: input.buyerEmail ?? '',
       attendee_names: input.attendeeNames ?? [],
       callback_url: callbackUrl,
     })
@@ -307,6 +310,7 @@ export function startEventTicketCheckout(
     event_id: input.eventId,
     ticket_type: input.ticketType ?? 'TEAM',
     attendee_name: input.attendeeName,
+    buyer_email: input.buyerEmail ?? '',
     has_snack_pack: Boolean(input.hasSnackPack),
     registration_id: input.registrationId ?? null,
     callback_url: callbackUrl,
@@ -319,12 +323,20 @@ export function startEventTicketCheckout(
  */
 export function startTeamRegistrationCheckout(
   accessToken: string | null,
-  input: { registrationId: string; eventId: string; callbackUrl?: string },
+  input: {
+    registrationId: string
+    eventId: string
+    captainEmail: string
+    captainPhone: string
+    callbackUrl?: string
+  },
 ): Promise<PaystackCheckoutResult> {
   const callbackUrl = input.callbackUrl ?? window.location.origin + '/events/' + input.eventId + '?payment=callback'
   return postPaystackInitialize(accessToken, {
     product: 'event_team_registration',
     registration_id: input.registrationId,
+    captain_email: input.captainEmail.trim(),
+    captain_phone: input.captainPhone.trim(),
     callback_url: callbackUrl,
   })
 }

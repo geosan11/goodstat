@@ -402,6 +402,16 @@ export interface GoodstatEvent {
   ticket_price_reg_ngn?: number | null
   ticket_price_vip_ngn?: number | null
   ticket_price_snack_ngn?: number | null
+  /** Per-tier benefit copy and per-order limit (migration 0033). */
+  ticket_benefit_reg?: string | null
+  ticket_benefit_vip?: string | null
+  ticket_benefit_snack?: string | null
+  max_tickets_per_order?: number | null
+  /** Prize share of collected team fees (50 or 70) synced from organizer rules (migration 0033). */
+  prize_percent?: number | null
+  /** Per-team roster bounds synced from organizer rules (migration 0033). */
+  roster_min_players?: number | null
+  roster_max_players?: number | null
   /** Set when a paid/completed event is archived to read-only Event History (migration 0029). */
   archived_at?: string | null
 }

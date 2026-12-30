@@ -7,7 +7,7 @@ import { formatSyncStatus } from '../lib/syncStatus'
 
 const TONE_CLASS = { muted: 'bg-muted', warn: 'bg-warn', ok: 'bg-ok', live: 'bg-danger' }
 
-export function SyncStatus({ signedIn }: { signedIn: boolean }) {
+export function SyncStatus({ signedIn, onlyProblems = false }: { signedIn: boolean; onlyProblems?: boolean }) {
   const pending = useLiveQuery(() => db.sync_queue.count(), [], 0)
   const syncState = useLiveQuery(async () => (await db.sync_meta.get(SYNC_STATE_KEY))?.value ?? null, [], null)
   const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine)
@@ -30,6 +30,9 @@ export function SyncStatus({ signedIn }: { signedIn: boolean }) {
     paused: syncState === 'paused',
   })
   const canSync = isSupabaseConfigured && signedIn && online && !busy
+
+  // Keep the top bar clean: show sync status only when offline or sync has failed/paused.
+  if (onlyProblems && online && view.tone !== 'warn' && view.tone !== 'live') return null
 
   // Instagram-clean header: a compact cloud icon + status dot. The full status
   // text stays in the DOM (screen readers) and in the tooltip.

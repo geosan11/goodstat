@@ -20,7 +20,6 @@ import {
   SPECTATOR_REG_PRICE_NGN,
   SPECTATOR_VIP_PRICE_NGN,
   SNACK_PACK_PRICE_NGN,
-  TOURNAMENT_PRIZE_POT_SHARE,
   validatePassOffline,
   verifyTicketPayloadHmac,
 } from './tickets'
@@ -369,7 +368,7 @@ describe('tournament security must-fixes', () => {
     const regs = await db.event_registrations.where('event_id').equals(ev.id).toArray()
     const before = computeTournamentProgress(ev, regs)
     expect(before.paidTeams).toBe(4)
-    expect(before.dynamicPrizePotNgn).toBe(Math.round(4 * 20000 * TOURNAMENT_PRIZE_POT_SHARE))
+    expect(before.dynamicPrizePotNgn).toBe(Math.round(4 * 20000 * 0.5))
 
     // Add ₦50,000 of spectator / snack tickets
     const tickets: EventTicket[] = []

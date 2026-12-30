@@ -27,7 +27,7 @@ vi.mock('../components/GameSetupModal', async (importOriginal) => {
 })
 
 import { AuthProvider } from '../auth/AuthProvider'
-import { HomePage } from './HomePage'
+import { GamesPage } from './GamesPage'
 import { createGameLocal, db } from '../db/dexie'
 
 beforeEach(async () => {
@@ -38,7 +38,7 @@ beforeEach(async () => {
 })
 
 async function openStartForm() {
-  render(<AuthProvider><MemoryRouter><HomePage /></MemoryRouter></AuthProvider>)
+  render(<AuthProvider><MemoryRouter initialEntries={['/games']}><GamesPage /></MemoryRouter></AuthProvider>)
   await userEvent.click(await screen.findByTestId('start-game-toggle'))
   return screen.findByRole('button', { name: 'Create game & open Quick-Log' })
 }

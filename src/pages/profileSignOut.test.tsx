@@ -98,15 +98,15 @@ describe('visible profile sign out', () => {
     })
   }
 
-  it('shows Sign out in the Edit Profile header and keeps the bottom Sign out with the email', async () => {
+  it('shows a separated Sign out at the bottom of Profile, next to the email', async () => {
     const spy = open('/profile')
     const header = await screen.findByTestId('profile-header-actions')
-    const top = within(header).getByRole('button', { name: 'Sign out' })
-    expect(top).toHaveClass('min-h-9')
+    expect(within(header).queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
     const email = screen.getByText('player@example.com')
-    expect(within(email.parentElement!).getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
-    expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(2)
-    await userEvent.click(top)
+    const button = within(email.parentElement!).getByRole('button', { name: 'Sign out' })
+    expect(button).toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Sign out' })).toHaveLength(1)
+    await userEvent.click(button)
     expect(await screen.findByText('Signed out home')).toBeInTheDocument()
     expect(spy).toHaveBeenCalledTimes(1)
   })
