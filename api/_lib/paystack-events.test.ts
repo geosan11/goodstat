@@ -304,7 +304,7 @@ describe('initialize: event_team_registration', () => {
     }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
-          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
           captain_email: 'captain@example.com', captain_phone: '08031234567',
         }),
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null, ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000, max_tickets_per_order: 10 }),
@@ -327,7 +327,7 @@ describe('initialize: event_team_registration', () => {
     const noContact = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
-          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
         }),
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
       }),
@@ -337,7 +337,7 @@ describe('initialize: event_team_registration', () => {
     const badPhone = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1', captain_email: 'captain@example.com', captain_phone: 'not-a-phone' }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
-          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending',
           captain_email: 'captain@example.com', captain_phone: 'not-a-phone',
         }),
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
@@ -348,7 +348,7 @@ describe('initialize: event_team_registration', () => {
 
   it('blocks checkout when the division is full, not the delegate, or already paid', async () => {
     const base = { product: 'event_team_registration', registration_id: 'team-reg-1' }
-    const teamReg = { id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending', captain_email: 'captain@example.com', captain_phone: '08031234567' }
+    const teamReg = { id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 50_000, payment_status: 'pending', captain_email: 'captain@example.com', captain_phone: '08031234567' }
 
     const full = await runInitialize(base, {
       lookups: makeLookups({
@@ -374,7 +374,7 @@ describe('initialize: event_team_registration', () => {
     const noFee = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
-          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: null, payment_status: 'pending',
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: null, payment_status: 'pending',
           captain_email: 'captain@example.com', captain_phone: '08031234567',
         }),
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
@@ -388,7 +388,7 @@ describe('initialize: event_team_registration', () => {
     const free = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
-          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 0, payment_status: 'pending',
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 0, payment_status: 'pending',
           captain_email: 'captain@example.com', captain_phone: '08031234567',
         }),
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
@@ -396,6 +396,46 @@ describe('initialize: event_team_registration', () => {
     })
     expect(free.result.status).toBe(200)
     expect(free.result.body).toMatchObject({ ok: true, free: true, amount_kobo: 0 })
+  })
+
+  it('charges the current division fee when the registration snapshot is null (null → priced)', async () => {
+    const { result, sent } = await runInitialize({
+      product: 'event_team_registration',
+      registration_id: 'team-reg-1',
+      callback_url: 'https://goodstat.vercel.app/events/ev-9?payment=callback',
+    }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: null, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: '08031234567',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+        getDivisionEntryFee: async () => 50_000,
+        checkTeamCheckoutEligibility: async () => ({ eligible: true, block_reason: null, amount_ngn: 50_000 }),
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(sent).toMatchObject({ amount: 5_000_000 }) // ₦50,000 current division fee
+  })
+
+  it('charges the snapshotted fee even when the division fee changed (priced snapshot preserved)', async () => {
+    const { result, sent } = await runInitialize({
+      product: 'event_team_registration',
+      registration_id: 'team-reg-1',
+      callback_url: 'https://goodstat.vercel.app/events/ev-9?payment=callback',
+    }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', division: 'male', delegate_user_id: 'user-1', amount_ngn: 30_000, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: '08031234567',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+        getDivisionEntryFee: async () => 50_000, // division fee changed after registration; must NOT override snapshot
+        checkTeamCheckoutEligibility: async () => ({ eligible: true, block_reason: null, amount_ngn: 30_000 }),
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(sent).toMatchObject({ amount: 3_000_000 }) // ₦30,000 snapshot, not ₦50,000 current division fee
   })
 
   it('defaults the per-order ticket max to 100 when the event has no max_tickets_per_order', async () => {

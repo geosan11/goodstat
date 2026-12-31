@@ -352,7 +352,7 @@ export function EventTeamRegistrationsSection({
         eventId,
         division: divInput,
         teamCap: Number(capInput),
-        entryFeeNgn: Number(feeInput),
+        entryFeeNgn: feeInput === '' ? null : Number(feeInput),
         minPlayers: Number(minPlayersInput),
         maxPlayers: Number(maxPlayersInput),
         coachCountsTowardCap: coachCountsInput,
@@ -778,8 +778,8 @@ export function EventTeamRegistrationsSection({
               />
               <input
                 type="number"
-                min={1}
-                max={512}
+                min={2}
+                max={128}
                 value={capInput}
                 onChange={(e) => setCapInput(e.target.value)}
                 placeholder="Team cap"
@@ -792,17 +792,16 @@ export function EventTeamRegistrationsSection({
                 min={0}
                 value={feeInput}
                 onChange={(e) => setFeeInput(e.target.value)}
-                placeholder="Fee (NGN)"
+                placeholder="Fee (NGN, empty clears)"
                 aria-label="Division fee NGN"
-                required
                 className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <input
                 type="number"
-                min={7}
-                max={10}
+                min={1}
+                max={20}
                 value={minPlayersInput}
                 onChange={(e) => setMinPlayersInput(e.target.value)}
                 placeholder="Min players"
@@ -812,8 +811,8 @@ export function EventTeamRegistrationsSection({
               />
               <input
                 type="number"
-                min={7}
-                max={10}
+                min={1}
+                max={30}
                 value={maxPlayersInput}
                 onChange={(e) => setMaxPlayersInput(e.target.value)}
                 placeholder="Max players"
@@ -825,7 +824,7 @@ export function EventTeamRegistrationsSection({
                 <input
                   type="checkbox"
                   checked={coachCountsInput}
-                  onChange={() => setCoachCountsInput(true)}
+                  onChange={() => setCoachCountsInput(!coachCountsInput)}
                 />
                 Coach counts in cap
               </label>

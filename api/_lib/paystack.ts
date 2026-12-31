@@ -840,6 +840,8 @@ export interface EventTicketLookupEvent extends EventTicketPriceFields {
   ticket_cap_vip?: number | null
   ticket_cap_snack?: number | null
   max_tickets_per_order?: number | null
+  registration_closes_at?: string | null
+  roster_locks_at?: string | null
 }
 
 export interface EventRegistrationLookupRow {
@@ -853,6 +855,7 @@ export interface EventRegistrationLookupRow {
 export interface TeamRegistrationLookupRow {
   id: string
   event_id: string
+  division: string
   delegate_user_id: string | null
   amount_ngn: number | null
   payment_status: string
@@ -871,6 +874,9 @@ export interface EventCheckoutLookups {
   getEvent(eventId: string): Promise<EventTicketLookupEvent | null>
   getEventRegistration(registrationId: string): Promise<EventRegistrationLookupRow | null>
   getTeamRegistration(registrationId: string): Promise<TeamRegistrationLookupRow | null>
+  /** Current entry fee for a division (null = not configured). Used when a registration's
+   *  snapshotted amount_ngn is null but the division fee has since been set. */
+  getDivisionEntryFee?(eventId: string, division: string): Promise<number | null | undefined>
   checkTeamCheckoutEligibility(registrationId: string): Promise<TeamCheckoutEligibility | null>
   /** Persist required captain contact for a pending team registration. */
   updateTeamRegistrationContact?(registrationId: string, email: string, phone: string): Promise<void>
@@ -927,6 +933,16 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
         .maybeSingle()
       if (error || !data) return null
       return data as TeamRegistrationLookupRow
+    },
+    async getDivisionEntryFee(eventId, division) {
+      const { data, error } = await sb
+        .from('event_divisions')
+        .select('entry_fee_ngn')
+        .eq('event_id', eventId)
+        .eq('division', division)
+        .maybeSingle()
+      if (error || !data) return null
+      return data.entry_fee_ngn ?? null
     },
     async updateTeamRegistrationContact(registrationId, email, phone) {
       try {
@@ -1033,6 +1049,15 @@ function eventIsOpen(event: EventTicketLookupEvent): boolean {
   if (event.event_date) {
     const ms = Date.parse(event.event_date)
     if (!Number.isNaN(ms) && ms <= Date.now()) return false
+  }
+  const now = Date.now()
+  if (event.registration_closes_at) {
+    const ms = Date.parse(event.registration_closes_at)
+    if (!Number.isNaN(ms) && ms <= now) return false
+  }
+  if (event.roster_locks_at) {
+    const ms = Date.parse(event.roster_locks_at)
+    if (!Number.isNaN(ms) && ms <= now) return false
   }
   return true
 }
@@ -1469,7 +1494,27 @@ async function initializeTeamRegistrationCheckout(args: {
   if (reg.payment_status === 'refunded') {
     return { status: 409, body: { code: 'REGISTRATION_REFUNDED', error: 'This team registration was refunded.' } }
   }
-  if (typeof reg.amount_ngn !== 'number' || !Number.isFinite(reg.amount_ngn)) {
+  // Resolve the amount to charge: the registration's snapshotted fee takes precedence.
+  // When the snapshot is null (registered before the division fee was set, or the fee
+  // was later cleared), fall back to the current division entry fee so the captain can
+  // pay the configured amount. A null snapshot + null division fee = not configured.
+  const bodyEmail = typeof input.body.captain_email === 'string' ? input.body.captain_email.trim() : ''
+  const bodyPhone = typeof input.body.captain_phone === 'string' ? input.body.captain_phone.trim() : ''
+  const storedEmail = typeof reg.captain_email === 'string' ? reg.captain_email.trim() : ''
+  const storedPhone = typeof reg.captain_phone === 'string' ? reg.captain_phone.trim() : ''
+  const captainEmail = bodyEmail || storedEmail
+  const captainPhone = bodyPhone || storedPhone
+
+  let amountNgn: number | null = null
+  if (typeof reg.amount_ngn === 'number' && Number.isFinite(reg.amount_ngn)) {
+    amountNgn = Math.max(0, Math.round(reg.amount_ngn))
+  } else if (lookups.getDivisionEntryFee && reg.division) {
+    const divisionFee = await lookups.getDivisionEntryFee(reg.event_id, reg.division)
+    if (typeof divisionFee === 'number' && Number.isFinite(divisionFee)) {
+      amountNgn = Math.max(0, Math.round(divisionFee))
+    }
+  }
+  if (amountNgn === null) {
     return {
       status: 400,
       body: {
@@ -1478,13 +1523,7 @@ async function initializeTeamRegistrationCheckout(args: {
       },
     }
   }
-  const bodyEmail = typeof input.body.captain_email === 'string' ? input.body.captain_email.trim() : ''
-  const bodyPhone = typeof input.body.captain_phone === 'string' ? input.body.captain_phone.trim() : ''
-  const storedEmail = typeof reg.captain_email === 'string' ? reg.captain_email.trim() : ''
-  const storedPhone = typeof reg.captain_phone === 'string' ? reg.captain_phone.trim() : ''
-  const captainEmail = bodyEmail || storedEmail
-  const captainPhone = bodyPhone || storedPhone
-  if (reg.amount_ngn === 0) {
+  if (amountNgn === 0) {
     // Free entry (0 NGN): no Paystack charge. Record a free checkout so the delegate
     // can confirm the team as paid without a card payment.
     const reference = generatePaystackReference()
@@ -1549,7 +1588,7 @@ async function initializeTeamRegistrationCheckout(args: {
     }
   }
 
-  const amountNgn = Math.round(reg.amount_ngn)
+  const amountKobo = amountNgn * 100
   const reference = generatePaystackReference()
   const metadata: Record<string, unknown> = {
     product: 'event_team_registration',
@@ -1558,10 +1597,11 @@ async function initializeTeamRegistrationCheckout(args: {
     user_id: verifiedUser.id,
     captain_email: captainEmail,
     captain_phone: captainPhone,
+    amount_ngn: amountNgn,
   }
   const payload: Record<string, unknown> = {
     email: captainEmail,
-    amount: amountNgn * 100,
+    amount: amountKobo,
     currency: PAYSTACK_CURRENCY,
     reference,
     callback_url: sanitizeCallbackUrl(input.body.callback_url, input.env, '/events/' + reg.event_id + '?payment=callback'),
@@ -1580,7 +1620,7 @@ async function initializeTeamRegistrationCheckout(args: {
         user_id: verifiedUser.id,
         product: 'event_team_registration',
         product_ref: registrationId,
-        amount_kobo: amountNgn * 100,
+        amount_kobo: amountKobo,
         metadata,
       },
     },

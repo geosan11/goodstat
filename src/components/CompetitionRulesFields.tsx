@@ -1,5 +1,6 @@
 import {
-  CUSTOM_RULES_MAX, GENDER_DIVISIONS, PRIZE_PERCENT_OPTIONS, TEAM_MAX_PLAYERS, TEAM_MIN_PLAYERS,
+  CUSTOM_RULES_MAX, GENDER_DIVISIONS, PRIZE_PERCENT_OPTIONS,
+  ROSTER_MIN_ABSOLUTE, ROSTER_MIN_MAX, ROSTER_MAX_MAX,
   hasFemaleDivision, hasMaleDivision, resolvePrizePercent,
   type CompetitionRulesDraft, type CompetitionRulesErrors,
 } from '../lib/competitionRules'
@@ -100,9 +101,9 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
           <div className="grid grid-cols-3 gap-2">
             <NumberField id="male-team-count" label="Male teams" min={1} placeholder="e.g. 10"
               value={value.male_team_count} error={errors.male_team_count} onChange={(v) => set('male_team_count', v)} />
-            <NumberField id="male-min-players" label="Male min players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MIN_PLAYERS}
+            <NumberField id="male-min-players" label="Male min players" min={ROSTER_MIN_ABSOLUTE} max={ROSTER_MIN_MAX} placeholder={'e.g. 7'}
               value={value.male_min_players} error={errors.male_min_players} onChange={(v) => set('male_min_players', v)} />
-            <NumberField id="male-max-players" label="Male max players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MAX_PLAYERS}
+            <NumberField id="male-max-players" label="Male max players" min={ROSTER_MIN_ABSOLUTE} max={ROSTER_MAX_MAX} placeholder={'e.g. 10'}
               value={value.male_max_players} error={errors.male_max_players} onChange={(v) => set('male_max_players', v)} />
           </div>
         </div>
@@ -114,9 +115,9 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
           <div className="grid grid-cols-3 gap-2">
             <NumberField id="female-team-count" label="Female teams" min={1} placeholder="e.g. 6"
               value={value.female_team_count} error={errors.female_team_count} onChange={(v) => set('female_team_count', v)} />
-            <NumberField id="female-min-players" label="Female min players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MIN_PLAYERS}
+            <NumberField id="female-min-players" label="Female min players" min={ROSTER_MIN_ABSOLUTE} max={ROSTER_MIN_MAX} placeholder={'e.g. 7'}
               value={value.female_min_players} error={errors.female_min_players} onChange={(v) => set('female_min_players', v)} />
-            <NumberField id="female-max-players" label="Female max players" min={TEAM_MIN_PLAYERS} max={TEAM_MAX_PLAYERS} placeholder={'e.g. ' + TEAM_MAX_PLAYERS}
+            <NumberField id="female-max-players" label="Female max players" min={ROSTER_MIN_ABSOLUTE} max={ROSTER_MAX_MAX} placeholder={'e.g. 10'}
               value={value.female_max_players} error={errors.female_max_players} onChange={(v) => set('female_max_players', v)} />
           </div>
         </div>
@@ -125,7 +126,7 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
       <div className="flex min-h-11 items-center justify-between gap-3" data-testid="coach-cap-locked">
         <span className="text-xs font-semibold text-fg">
           Coach counts toward roster cap
-          <span className="block font-normal text-muted">Coach is always included in the {TEAM_MIN_PLAYERS}–{TEAM_MAX_PLAYERS} player cap.</span>
+          <span className="block font-normal text-muted">Coach is always included in the {ROSTER_MIN_ABSOLUTE}–{ROSTER_MAX_MAX} player cap.</span>
         </span>
         <span className="shrink-0 rounded-full bg-brand-soft px-2.5 py-1 text-[10px] font-extrabold uppercase text-brand">Locked</span>
       </div>
@@ -153,6 +154,21 @@ export function CompetitionRulesFields({ value, errors, onChange }: Props) {
             )
           })}
         </div>
+        <label className="block text-xs font-semibold text-muted mt-2">Custom prize share (0–100)</label>
+        <input
+          id="custom-prize-percent"
+          type="number"
+          min={0}
+          max={100}
+          step={1}
+          value={String(resolvePrizePercent(value.prize_percent))}
+          onChange={(e) => {
+            const n = Number(e.target.value)
+            if (Number.isFinite(n) && n >= 0 && n <= 100) set('prize_percent', Math.round(n))
+          }}
+          className="input mt-1 min-h-[36px] text-sm font-normal tabular-nums"
+          placeholder="Enter 0–100"
+        />
         <p className="mt-1 text-xs text-muted">
           {resolvePrizePercent(value.prize_percent)}% of total collected entry fees, split across the divisions above. Each division pays 70% to the winner and 30% to the runner-up.
         </p>

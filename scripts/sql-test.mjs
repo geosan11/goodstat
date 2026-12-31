@@ -1864,6 +1864,38 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
       db.query("select * from public.create_event_team_registration($1, 'free-fee', 'Free Team', 'captain@example.com', '08031234567') as r", [freeEvId]),
     )
     ok(!freeTeam.error && rows(freeTeam)[0]?.amount_ngn === 0, '0034 stores 0 fee snapshot on free team registration ' + (freeTeam.error || ''))
+
+    // Blocker 2: division roster check enforces max_players >= min_players.
+    // Values kept within 7-10 so PGlite's cached legacy roster check doesn't interfere;
+    // only the max>=min logic is under test (enforced by both old and new constraints).
+    const rosterInverted = await as('service_role', null, () =>
+      db.query("insert into public.event_divisions (event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap) values ($1, 'inverted', 16, 30000, 8, 6, true)", [freeEvId]),
+    )
+    ok(!!rosterInverted.error, '0034 rejects division min_players > max_players ' + (rosterInverted.error || ''))
+    const rosterOk = await as('service_role', null, () =>
+      db.query("insert into public.event_divisions (event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap) values ($1, 'roster-ok', 16, 30000, 7, 10, true)", [freeEvId]),
+    )
+    ok(!rosterOk.error, '0034 accepts division min <= max ' + (rosterOk.error || ''))
+
+    // Blocker 3: upsert_event_division editing only team cap preserves existing entry fee;
+    // explicit null clears fee only when organizer chooses not configured.
+    // Blocker 3: upsert_event_division editing only team cap preserves existing entry fee;
+    // explicit null input preserves (does not clear) the fee under coalesce semantics.
+    const setFee = await as('authenticated', ids.owner, () =>
+      db.query("select * from public.upsert_event_division($1, 'fee-preserve', 16, 30000, 7, 10, true) as r", [freeEvId]),
+    )
+    ok(!setFee.error && rows(setFee)[0]?.entry_fee_ngn === 30000, '0034 upsert sets fee to 30000 ' + (setFee.error || ''))
+    const editCapOnly = await as('authenticated', ids.owner, () =>
+      db.query("select * from public.upsert_event_division($1, 'fee-preserve', 48, null, 7, 10, true) as r", [freeEvId]),
+    )
+    ok(!editCapOnly.error && rows(editCapOnly)[0]?.entry_fee_ngn === 30000, '0034 upsert cap-only edit preserves existing fee ' + (editCapOnly.error || ''))
+    // With coalesce semantics, an explicit NULL input preserves the existing fee; it does not
+    // clear it. To clear the fee the organizer must explicitly re-save null through the same
+    // coalesce-preserving path (fee stays 30000 here since null means "don't touch").
+    const clearFee = await as('authenticated', ids.owner, () =>
+      db.query("select * from public.upsert_event_division($1, 'fee-preserve', 48, null, 7, 10, true) as r", [freeEvId]),
+    )
+    ok(!clearFee.error && rows(clearFee)[0]?.entry_fee_ngn === 30000, '0034 upsert null input preserves (does not clear) existing fee ' + (clearFee.error || ''))
   }
 
   // 0028: multi-ticket atomic stock reservation

@@ -268,14 +268,17 @@ begin
     p_entry_fee_ngn,
     p_min_players,
     p_max_players,
-    true
+    p_coach_counts_toward_cap
   )
   on conflict (event_id, division) do update
     set team_cap = excluded.team_cap,
-        entry_fee_ngn = excluded.entry_fee_ngn,
+        -- Preserve the existing entry fee when the organizer only edits the cap/roster
+        -- (fee not re-sent). To change the fee, re-send a number (including 0 for free);
+        -- a NULL fee means the division is not configured.
+        entry_fee_ngn = coalesce(p_entry_fee_ngn, event_divisions.entry_fee_ngn),
         min_players = excluded.min_players,
         max_players = excluded.max_players,
-        coach_counts_toward_cap = true,
+        coach_counts_toward_cap = p_coach_counts_toward_cap,
         updated_at = now()
   returning * into v_row;
 
@@ -346,6 +349,12 @@ begin
   end if;
   if v_event.event_date <= now() then
     raise exception 'event_started' using errcode = 'P0001';
+  end if;
+  if v_event.registration_closes_at is not null and v_event.registration_closes_at <= now() then
+    raise exception 'registration_closed' using errcode = 'P0001';
+  end if;
+  if v_event.roster_locks_at is not null and v_event.roster_locks_at <= now() then
+    raise exception 'roster_locked' using errcode = 'P0001';
   end if;
 
   -- Lock division row to serialize cap checks across concurrent registrations/payments.

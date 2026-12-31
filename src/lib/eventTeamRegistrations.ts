@@ -210,7 +210,7 @@ export async function upsertEventDivision(input: {
     p_entry_fee_ngn: input.entryFeeNgn === undefined || input.entryFeeNgn === null ? null : Math.max(0, Math.round(input.entryFeeNgn)),
     p_min_players: Math.round(input.minPlayers),
     p_max_players: Math.round(input.maxPlayers),
-    p_coach_counts_toward_cap: true,
+    p_coach_counts_toward_cap: Boolean(input.coachCountsTowardCap),
   })
   if (error) throw new Error(formatTeamRegError(error))
   return data as EventDivisionConfig
