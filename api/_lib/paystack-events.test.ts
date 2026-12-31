@@ -88,13 +88,14 @@ async function runWebhook(payload: Record<string, unknown>, store: WebhookStore,
 
 describe('server-side event ticket pricing', () => {
   it('prices spectator, VIP, snack pack and snack add-on in kobo', () => {
-    expect(resolveEventTicketAmountKobo('SPECTATOR_REG', false)).toBe(100_000)
-    expect(resolveEventTicketAmountKobo('SPECTATOR_REG', true)).toBe(100_000 + EVENT_SNACK_PACK_ADDON_KOBO)
-    expect(resolveEventTicketAmountKobo('SPECTATOR_VIP', true)).toBe(250_000 + EVENT_SNACK_PACK_ADDON_KOBO)
-    expect(resolveEventTicketAmountKobo('SNACK_PACK', false)).toBe(200_000)
-    expect(resolveEventTicketAmountKobo('SNACK_PACK', true)).toBe(200_000)
-    expect(resolveEventTicketAmountKobo('TEAM', false)).toBeNull()
-    expect(resolveEventTicketAmountKobo('FREE', false)).toBeNull()
+    const prices = EVENT_TICKET_PRICES_KOBO
+    expect(resolveEventTicketAmountKobo('SPECTATOR_REG', false, prices)).toBe(100_000)
+    expect(resolveEventTicketAmountKobo('SPECTATOR_REG', true, prices)).toBe(100_000 + EVENT_SNACK_PACK_ADDON_KOBO)
+    expect(resolveEventTicketAmountKobo('SPECTATOR_VIP', true, prices)).toBe(250_000 + EVENT_SNACK_PACK_ADDON_KOBO)
+    expect(resolveEventTicketAmountKobo('SNACK_PACK', false, prices)).toBe(200_000)
+    expect(resolveEventTicketAmountKobo('SNACK_PACK', true, prices)).toBe(200_000)
+    expect(resolveEventTicketAmountKobo('TEAM', false, prices)).toBeNull()
+    expect(resolveEventTicketAmountKobo('FREE', false, prices)).toBeNull()
     expect(EVENT_TICKET_PRICES_KOBO.SPECTATOR_REG).toBe(100_000)
   })
 })
@@ -322,7 +323,7 @@ describe('initialize: event_team_registration', () => {
     })
   })
 
-  it('blocks team checkout until a valid captain email and Nigerian phone are provided', async () => {
+  it('allows team checkout without captain contact (optional) and validates contact only when provided', async () => {
     const noContact = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
       lookups: makeLookups({
         getTeamRegistration: async () => ({
@@ -331,7 +332,7 @@ describe('initialize: event_team_registration', () => {
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
       }),
     })
-    expect(noContact.result).toMatchObject({ status: 409, body: { code: 'CAPTAIN_CONTACT_REQUIRED' } })
+    expect(noContact.result.status).toBe(200)
 
     const badPhone = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1', captain_email: 'captain@example.com', captain_phone: 'not-a-phone' }, {
       lookups: makeLookups({
@@ -342,7 +343,7 @@ describe('initialize: event_team_registration', () => {
         getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
       }),
     })
-    expect(badPhone.result).toMatchObject({ status: 409, body: { code: 'CAPTAIN_CONTACT_REQUIRED' } })
+    expect(badPhone.result).toMatchObject({ status: 409, body: { code: 'CAPTAIN_PHONE_INVALID' } })
   })
 
   it('blocks checkout when the division is full, not the delegate, or already paid', async () => {
@@ -369,6 +370,57 @@ describe('initialize: event_team_registration', () => {
     expect(paid.result).toMatchObject({ status: 409, body: { code: 'ALREADY_PAID' } })
   })
 
+  it('blocks team checkout with a clear message when the division fee is not configured (null)', async () => {
+    const noFee = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: null, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: '08031234567',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+      }),
+    })
+    expect(noFee.result).toMatchObject({ status: 400, body: { code: 'FEE_NOT_CONFIGURED' } })
+    expect(String((noFee.result.body as { error?: string }).error)).toMatch(/entry fee/i)
+  })
+
+  it('accepts free team checkout when the division fee is 0', async () => {
+    const free = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1' }, {
+      lookups: makeLookups({
+        getTeamRegistration: async () => ({
+          id: 'team-reg-1', event_id: 'ev-9', delegate_user_id: 'user-1', amount_ngn: 0, payment_status: 'pending',
+          captain_email: 'captain@example.com', captain_phone: '08031234567',
+        }),
+        getEvent: async () => ({ id: 'ev-9', status: 'open', event_date: future, deleted_at: null }),
+      }),
+    })
+    expect(free.result.status).toBe(200)
+    expect(free.result.body).toMatchObject({ ok: true, free: true, amount_kobo: 0 })
+  })
+
+  it('defaults the per-order ticket max to 100 when the event has no max_tickets_per_order', async () => {
+    const { result, sent } = await runInitialize({
+      product: 'event_ticket',
+      event_id: 'ev-1',
+      attendee_name: 'Tunde',
+      items: [
+        { tier: 'SPECTATOR_REG', qty: 50 },
+        { tier: 'SPECTATOR_VIP', qty: 50 },
+      ],
+    }, {
+      lookups: makeLookups({
+        getEvent: async () => ({
+          id: 'ev-1', status: 'open', event_date: future, deleted_at: null,
+          ticket_price_reg_ngn: 1000, ticket_price_vip_ngn: 2500, ticket_price_snack_ngn: 2000,
+          // no max_tickets_per_order → falls back to MAX_TICKETS_PER_TIER_PER_ORDER = 100
+        }),
+        reserveTicketOrder: async () => ({ ok: true }),
+      }),
+    })
+    expect(result.status).toBe(200)
+    expect(sent).toMatchObject({ amount: (1000 * 50 + 2500 * 50) * 100 })
+  })
+
   it('requires a valid Bearer session and configured Paystack secret', async () => {
     const noAuth = await runInitialize({ product: 'event_team_registration', registration_id: 'x' }, { authHeader: '', lookups: makeLookups() })
     expect(noAuth.result).toMatchObject({ status: 401, body: { code: 'UNAUTHORIZED' } })
@@ -391,31 +443,38 @@ describe('webhook: event_ticket', () => {
     user_id: 'user-1',
   }
 
+  const snapshotMeta = {
+    ...baseTicketMeta,
+    // Locked checkout snapshot: unit prices recorded at checkout time.
+    items: [
+      { tier: 'SPECTATOR_VIP', qty: 1, unit_kobo: 250_000, amount_kobo: 250_000 },
+      { tier: 'SNACK_PACK', qty: 1, unit_kobo: 200_000, amount_kobo: 200_000 },
+    ],
+    total_items: 2,
+    amount_ngn: 4500,
+  }
+
   it('issues a verified ticket at the charged amount with claim idempotency', async () => {
     const claimWebhookEvent = vi.fn(async () => true)
-    const issueVerifiedEventTicket = vi.fn(async () => ({ ticket_id: 'tkt-1' }))
+    const issueVerifiedEventTicket = vi.fn(async (input: { ticket_id?: string }) => ({ ticket_id: input.ticket_id! }))
     const res = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-TKT-1', amount: 450_000, currency: 'NGN', metadata: baseTicketMeta },
+      data: { reference: 'PS-TKT-1', amount: 450_000, currency: 'NGN', metadata: snapshotMeta },
     }, makeStore({ claimWebhookEvent, issueVerifiedEventTicket }))
 
     expect(res.status).toBe(200)
-    expect(res.body).toEqual({ received: true, updated: true, ticket_id: 'tkt-1' })
+    expect(res.body).toMatchObject({ received: true, updated: true, order_id: 'PS-TKT-1', total_items: 2 })
     expect(claimWebhookEvent).toHaveBeenCalledWith({
       event_key: 'charge.success:PS-TKT-1:event_ticket',
       reference: 'PS-TKT-1',
       event: 'charge.success',
       user_id: 'user-1',
     })
-    expect(issueVerifiedEventTicket).toHaveBeenCalledWith(expect.objectContaining({
-      event_id: 'ev-1',
-      ticket_type: 'SPECTATOR_VIP',
-      attendee_name: 'Tunde',
-      amount_ngn: 4500,
-      has_snack_pack: true,
-      user_id: 'user-1',
-      paystack_reference: 'PS-TKT-1',
-    }))
+    const calls = issueVerifiedEventTicket.mock.calls.map((c) => c[0] as Record<string, unknown>)
+    expect(calls.map((c) => [c.ticket_type, c.amount_ngn])).toEqual([
+      ['SPECTATOR_VIP', 2500],
+      ['SNACK_PACK', 2000],
+    ])
   })
 
   it('rejects wrong currency, underpayment, and invalid metadata', async () => {
@@ -424,19 +483,19 @@ describe('webhook: event_ticket', () => {
 
     const usd = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-USD', amount: 450_000, currency: 'USD', metadata: baseTicketMeta },
+      data: { reference: 'PS-USD', amount: 450_000, currency: 'USD', metadata: snapshotMeta },
     }, store)
     expect(usd.body).toMatchObject({ received: true, updated: false, reason: 'unsupported_currency' })
 
     const underpaid = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-UNDER', amount: 250_000, currency: 'NGN', metadata: baseTicketMeta },
+      data: { reference: 'PS-UNDER', amount: 250_000, currency: 'NGN', metadata: snapshotMeta },
     }, store)
     expect(underpaid.body).toMatchObject({ received: true, updated: false, reason: 'amount_mismatch' })
 
     const badType = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-BAD', amount: 450_000, currency: 'NGN', metadata: { ...baseTicketMeta, ticket_type: 'FREE' } },
+      data: { reference: 'PS-BAD', amount: 450_000, currency: 'NGN', metadata: { ...snapshotMeta, items: [{ tier: 'FREE', qty: 1, unit_kobo: 100_000, amount_kobo: 100_000 }] } },
     }, store)
     expect(badType.body).toMatchObject({ received: true, updated: false, reason: 'invalid_ticket_metadata' })
 
@@ -444,10 +503,10 @@ describe('webhook: event_ticket', () => {
   })
 
   it('deduplicates replayed event ticket deliveries', async () => {
-    const issueVerifiedEventTicket = vi.fn(async () => ({ ticket_id: 'tkt-1' }))
+    const issueVerifiedEventTicket = vi.fn(async (input: { ticket_id?: string }) => ({ ticket_id: input.ticket_id! }))
     const res = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-DUP', amount: 450_000, currency: 'NGN', metadata: baseTicketMeta },
+      data: { reference: 'PS-DUP', amount: 450_000, currency: 'NGN', metadata: snapshotMeta },
     }, makeStore({ claimWebhookEvent: async () => false, issueVerifiedEventTicket }))
     expect(res.body).toEqual({ received: true, updated: false, duplicate: true })
     expect(issueVerifiedEventTicket).not.toHaveBeenCalled()
@@ -458,7 +517,7 @@ describe('webhook: event_ticket', () => {
     const issueVerifiedEventTicket = vi.fn(async () => null)
     const res = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'PS-TKT-FAIL', amount: 450_000, currency: 'NGN', metadata: baseTicketMeta },
+      data: { reference: 'PS-TKT-FAIL', amount: 450_000, currency: 'NGN', metadata: snapshotMeta },
     }, makeStore({ claimWebhookEvent: async () => true, releaseWebhookEvent, issueVerifiedEventTicket }))
     expect(res.status).toBe(500)
     expect(res.body).toMatchObject({ received: false, error: 'ticket_issuance_failed' })
@@ -733,8 +792,36 @@ describe('webhook: multi-ticket order (event_ticket kind=order)', () => {
     expect(markCheckoutCompleted).toHaveBeenCalledWith('gs_order_abc123')
   })
 
-  it('issues custom-priced tickets from the event row when metadata has no unit prices', async () => {
+  it('verifies at locked snapshot unit prices, not current event prices (edited after checkout)', async () => {
     const issueVerifiedEventTicket = vi.fn(async (input: { ticket_id?: string }) => ({ ticket_id: input.ticket_id! }))
+    const store = makeStore({
+      claimWebhookEvent: async () => true,
+      completeTicketOrder: async () => ({ ok: true }),
+      issueVerifiedEventTicket,
+      // Current event prices have been EDITED since checkout; they must NOT be used.
+      getEventTicketPrices: async () => ({
+        ticket_price_reg_ngn: 1500,
+        ticket_price_vip_ngn: 4000,
+        ticket_price_snack_ngn: 2500,
+      }),
+    })
+    // orderMeta is snapshot-locked at REG 1000 / VIP 2500.
+    const meta = { ...orderMeta, order_id: 'gs_order_custom' }
+    const res = await runWebhook({
+      event: 'charge.success',
+      data: { reference: 'gs_order_custom', amount: 450_000, currency: 'NGN', metadata: meta },
+    }, store)
+    expect(res.body).toMatchObject({ received: true, updated: true, total_items: 3 })
+    const calls = issueVerifiedEventTicket.mock.calls.map((c) => c[0] as Record<string, unknown>)
+    expect(calls.map((c) => [c.ticket_type, c.amount_ngn])).toEqual([
+      ['SPECTATOR_REG', 1000],
+      ['SPECTATOR_REG', 1000],
+      ['SPECTATOR_VIP', 2500],
+    ])
+  })
+
+  it('reports snapshot missing when metadata has no locked unit prices', async () => {
+    const issueVerifiedEventTicket = vi.fn(async () => ({ ticket_id: 'x' }))
     const store = makeStore({
       claimWebhookEvent: async () => true,
       completeTicketOrder: async () => ({ ok: true }),
@@ -745,25 +832,13 @@ describe('webhook: multi-ticket order (event_ticket kind=order)', () => {
         ticket_price_snack_ngn: 2500,
       }),
     })
-    const meta = {
-      ...orderMeta,
-      items: [
-        { tier: 'SPECTATOR_REG', qty: 2 },
-        { tier: 'SPECTATOR_VIP', qty: 1 },
-      ],
-      amount_ngn: 7000,
-    }
+    const meta = { ...orderMeta, items: [{ tier: 'SPECTATOR_REG', qty: 2 }], order_id: 'gs_order_nosnap' }
     const res = await runWebhook({
       event: 'charge.success',
-      data: { reference: 'gs_order_custom', amount: 700_000, currency: 'NGN', metadata: meta },
+      data: { reference: 'gs_order_nosnap', amount: 200_000, currency: 'NGN', metadata: meta },
     }, store)
-    expect(res.body).toMatchObject({ received: true, updated: true, total_items: 3 })
-    const calls = issueVerifiedEventTicket.mock.calls.map((c) => c[0] as Record<string, unknown>)
-    expect(calls.map((c) => [c.ticket_type, c.amount_ngn])).toEqual([
-      ['SPECTATOR_REG', 1500],
-      ['SPECTATOR_REG', 1500],
-      ['SPECTATOR_VIP', 4000],
-    ])
+    expect(res.body).toMatchObject({ received: true, updated: false, reason: 'ticket_snapshot_missing' })
+    expect(issueVerifiedEventTicket).not.toHaveBeenCalled()
   })
 
   it('rejects underpaid multi-ticket orders without reserving/issuing passes', async () => {

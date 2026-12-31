@@ -5,14 +5,13 @@ import {
   validateCompetitionRulesDraft,
   deriveEventMaxPlayers,
   type CompetitionRulesDraft,
-  TEAM_ENTRY_FEE_NGN,
-  ENTRY_FEE_TARGET_NGN,
+  CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN,
   MIN_TEAM_THRESHOLD,
   MIN_TEAM_WARNING,
   PRIZE_PERCENT,
   PRIZE_PERCENT_OPTIONS,
-  TARGET_PLAYERS_PER_TEAM,
   TARGET_TEAM_COUNT,
+  CREATION_DEFAULT_TEAM_MAX_PLAYERS,
   competitionRulesToDraft,
   computeLivePrizePool,
 } from './competitionRules'
@@ -129,22 +128,26 @@ describe('validateCompetitionRulesDraft', () => {
     })
   }
 
-  it('enforces roster min 7 / max 10 and max_players >= min_players per division', () => {
+  it('enforces roster min 1–20 / max 1–30 with max_players >= min_players per division', () => {
     expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '0' }).errors.male_min_players).toBeTruthy()
-    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '6' }).errors.male_min_players).toMatch(/between 7 and 10/i)
-    expect(validateCompetitionRulesDraft({ ...mixed, male_max_players: '11' }).errors.male_max_players).toMatch(/between 7 and 10/i)
+    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '6' }).errors.male_min_players).toBeFalsy()
+    expect(validateCompetitionRulesDraft({ ...mixed, male_max_players: '21' }).errors.male_max_players).toBeFalsy()
+    expect(validateCompetitionRulesDraft({ ...mixed, male_max_players: '31' }).errors.male_max_players).toBeTruthy()
     expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '8', male_max_players: '7' }).errors.male_max_players).toMatch(/at least/i)
-    expect(validateCompetitionRulesDraft({ ...mixed, female_min_players: '6' }).errors.female_min_players).toMatch(/between 7 and 10/i)
-    expect(validateCompetitionRulesDraft({ ...mixed, female_max_players: '11' }).errors.female_max_players).toMatch(/between 7 and 10/i)
+    expect(validateCompetitionRulesDraft({ ...mixed, female_min_players: '5' }).errors.female_min_players).toBeFalsy()
+    expect(validateCompetitionRulesDraft({ ...mixed, female_max_players: '12' }).errors.female_max_players).toBeFalsy()
     expect(validateCompetitionRulesDraft({ ...mixed, female_min_players: '9', female_max_players: '8' }).errors.female_max_players).toMatch(/at least/i)
-    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '7', male_max_players: '7' }).ok).toBe(true)
+    expect(validateCompetitionRulesDraft({ ...mixed, male_min_players: '5', male_max_players: '12' }).ok).toBe(true)
   })
 
-  it('defaults the prize share to 50% and keeps 70% when selected', () => {
+  it('defaults the prize share to 50% and accepts any integer 0–100', () => {
     expect(EMPTY_COMPETITION_RULES_DRAFT.prize_percent).toBe(50)
     expect(validateCompetitionRulesDraft(mixed).rules?.prize_percent).toBe(50)
     expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 70 }).rules?.prize_percent).toBe(70)
-    expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 60 as never }).rules?.prize_percent).toBe(50)
+    expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 60 as never }).rules?.prize_percent).toBe(60)
+    expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 0 as never }).rules?.prize_percent).toBe(0)
+    expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 100 as never }).rules?.prize_percent).toBe(100)
+    expect(validateCompetitionRulesDraft({ ...mixed, prize_percent: 101 as never }).rules?.prize_percent).toBe(50)
   })
 
   it('validateCompetitionRules defaults legacy roster_size and missing prize_percent to 50%', () => {
@@ -163,9 +166,9 @@ describe('validateCompetitionRulesDraft', () => {
 describe('prize percentage model', () => {
   const mixedRules = { gender_division: 'mixed' as const, male_team_count: 10, female_team_count: 6, prize_percent: 50 as const }
 
-  it('exports PRIZE_PERCENT = 50 and the 50/70 options', () => {
+  it('exports PRIZE_PERCENT = 50 and the prize-share options', () => {
     expect(PRIZE_PERCENT).toBe(50)
-    expect([...PRIZE_PERCENT_OPTIONS]).toEqual([50, 70])
+    expect([...PRIZE_PERCENT_OPTIONS]).toEqual([0, 25, 50, 75, 100])
   })
 
   it('all_male gives the whole pool to the male division, 70/30 winner and runner-up', () => {
@@ -219,11 +222,11 @@ describe('prize percentage model', () => {
 
 describe('minimum team threshold constants', () => {
   it('targets ₦480,000 = ₦30,000 flat per team × 16 teams with an 8-team minimum', () => {
-    expect(TEAM_ENTRY_FEE_NGN).toBe(30_000)
+    expect(CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN).toBe(30_000)
     expect(TARGET_TEAM_COUNT).toBe(16)
-    expect(TARGET_PLAYERS_PER_TEAM).toBe(10)
-    expect(ENTRY_FEE_TARGET_NGN).toBe(480_000)
-    expect(ENTRY_FEE_TARGET_NGN).toBe(30_000 * 16)
+    expect(CREATION_DEFAULT_TEAM_MAX_PLAYERS).toBe(10)
+    expect(CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN * TARGET_TEAM_COUNT).toBe(480_000)
+    expect(CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN * TARGET_TEAM_COUNT).toBe(30_000 * 16)
     expect(MIN_TEAM_THRESHOLD).toBe(8)
     expect(MIN_TEAM_WARNING).toBe('Below 8-team minimum — review rules or cancel manually.')
   })

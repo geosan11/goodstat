@@ -160,7 +160,9 @@ export function HomePage() {
               {' · ' + nextEvent.court_name}
             </p>
             <p className="text-xs font-bold text-fg tabular-nums">
-              {nextEvent.registration_fee_ngn > 0 ? formatNaira(nextEvent.registration_fee_ngn) + ' per team' : 'Free team entry'}
+              {nextEvent.registration_fee_ngn != null && nextEvent.registration_fee_ngn > 0
+                ? formatNaira(nextEvent.registration_fee_ngn) + ' per team'
+                : 'Free team entry'}
             </p>
           </>
         ) : (

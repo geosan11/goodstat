@@ -11,24 +11,24 @@ import type {
 import { normalizeContact, type UserIdentity } from './events'
 import { formatBracketStatusLabel, ROUND_SHORT_LABELS, sortBracketMatches } from './bracket'
 import { hmacSha256Hex, randomHexSecret, timingSafeEqualString } from './hmac'
-import { resolvePrizePercent, rosterBoundsFromRules, TEAM_MAX_PLAYERS, TEAM_MIN_PLAYERS } from './competitionRules'
+import { resolvePrizePercent, rosterBoundsFromRules, ROSTER_MIN_ABSOLUTE, ROSTER_MAX_MAX } from './competitionRules'
 
 /** Creation defaults only. Display and payment must read prices/caps from the fetched event. */
-export const SPECTATOR_REG_PRICE_NGN = 1000
-export const SPECTATOR_VIP_PRICE_NGN = 2500
-export const SNACK_PACK_PRICE_NGN = 2000
+export const CREATION_DEFAULT_TICKET_PRICE_REG_NGN = 1000
+export const CREATION_DEFAULT_TICKET_PRICE_VIP_NGN = 2500
+export const CREATION_DEFAULT_TICKET_PRICE_SNACK_NGN = 2000
 
 export type PurchasableTicketTier = 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
 export const PURCHASABLE_TICKET_TIERS: readonly PurchasableTicketTier[] = ['SPECTATOR_REG', 'SPECTATOR_VIP', 'SNACK_PACK']
-export const TICKET_TIER_PRICES_NGN: Record<PurchasableTicketTier, number> = {
-  SPECTATOR_REG: SPECTATOR_REG_PRICE_NGN,
-  SPECTATOR_VIP: SPECTATOR_VIP_PRICE_NGN,
-  SNACK_PACK: SNACK_PACK_PRICE_NGN,
+export const CREATION_DEFAULT_TICKET_TIER_PRICES_NGN: Record<PurchasableTicketTier, number> = {
+  SPECTATOR_REG: CREATION_DEFAULT_TICKET_PRICE_REG_NGN,
+  SPECTATOR_VIP: CREATION_DEFAULT_TICKET_PRICE_VIP_NGN,
+  SNACK_PACK: CREATION_DEFAULT_TICKET_PRICE_SNACK_NGN,
 }
-/** Per-order limit per tier (server + UI enforce the same value). */
-export const MAX_TICKETS_PER_TIER_PER_ORDER = 10
+/** Per-order limit per tier (server + UI enforce the same value). 1–100. */
+export const MAX_TICKETS_PER_TIER_PER_ORDER = 100
 /** Creation defaults for new events only; never used as a display/payment fallback. */
-export const DEFAULT_TICKET_STOCK_CAPS: Record<PurchasableTicketTier, number> = {
+export const CREATION_DEFAULT_TICKET_STOCK_CAPS: Record<PurchasableTicketTier, number> = {
   SPECTATOR_REG: 100,
   SPECTATOR_VIP: 50,
   SNACK_PACK: 100,
@@ -45,7 +45,8 @@ export interface TicketPriceEventCaps {
 }
 
 function resolveTicketPriceNgn(value: number | null | undefined): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value) : null
+  // 0 is a valid (free) price; null means "not configured".
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null
 }
 
 /**
@@ -223,10 +224,10 @@ export function eventPrizePercent(
   return resolvePrizePercent(event?.competition_rules?.prize_percent ?? event?.prize_percent)
 }
 
-/** Per-order ticket limit configured on the event (1–50, creation default 10). */
+/** Per-order ticket limit configured on the event (1–100, creation default 100). */
 export function eventTicketMaxPerOrder(event: Pick<GoodstatEvent, 'max_tickets_per_order'> | null | undefined): number {
   const n = event?.max_tickets_per_order
-  return typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.min(50, Math.floor(n)) : MAX_TICKETS_PER_TIER_PER_ORDER
+  return typeof n === 'number' && Number.isFinite(n) && n >= 1 ? Math.min(100, Math.floor(n)) : MAX_TICKETS_PER_TIER_PER_ORDER
 }
 
 /** Tier benefit copy stored on the event row, with neutral copy when the row is missing. */
@@ -264,7 +265,7 @@ export function eventRosterRange(
   const fromRules = rosterBoundsFromRules(event?.competition_rules)
   const rawMin = event?.roster_min_players
   const rawMax = event?.roster_max_players
-  const clamp = (n: number) => Math.min(TEAM_MAX_PLAYERS, Math.max(TEAM_MIN_PLAYERS, Math.round(n)))
+  const clamp = (n: number) => Math.min(ROSTER_MAX_MAX, Math.max(ROSTER_MIN_ABSOLUTE, Math.round(n)))
   const min = clamp(typeof rawMin === 'number' && Number.isFinite(rawMin) ? rawMin : fromRules.min)
   const max = Math.max(min, clamp(typeof rawMax === 'number' && Number.isFinite(rawMax) ? rawMax : fromRules.max))
   return { min, max }
@@ -298,7 +299,12 @@ export function computeTournamentProgress(
   const pct = Math.min(100, Math.round((paidTeams / maxTeams) * 100))
   const share = prizePercent / 100
   const dynamicPrizePotNgn = Math.round(collectedTeamFeesNgn * share)
-  const targetPrizePotNgn = Math.round(Math.max(0, event.registration_fee_ngn || 0) * maxTeams * share)
+  // Organizer target prize pot = entry fee × team slots × prize share.
+  // registration_fee_ngn is null when not configured (organizer setup needed) vs 0 when free;
+  // both yield a zero target here. The precise division fee × division team cap target
+  // requires division data, which the caller (EventDetailPage) supplies separately.
+  const feeNgn = typeof event.registration_fee_ngn === 'number' ? Math.max(0, event.registration_fee_ngn) : 0
+  const targetPrizePotNgn = Math.round(feeNgn * maxTeams * share)
 
   return {
     paidTeams,

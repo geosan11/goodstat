@@ -341,8 +341,8 @@ export type OrganizerPayoutMethod = 'manual' | 'paystack'
 
 export type GenderDivision = 'all_female' | 'all_male' | 'mixed'
 
-/** Share of collected entry fees paid out as prizes. */
-export type PrizePercent = 50 | 70
+/** Share of collected entry fees paid out as prizes: any integer 0–100. */
+export type PrizePercent = number
 
 /** Structured competition rules set by the organizer at event creation (stored locally on the event). */
 export interface CompetitionRules {
@@ -359,7 +359,7 @@ export interface CompetitionRules {
   min_female_players: number
   /** Whether the coach counts toward the division max player cap. Default false. */
   coach_counts_toward_cap: boolean
-  /** Share of collected entry fees paid out as prizes: 50 (default) or 70. Missing on legacy events = 50. */
+  /** Share of collected entry fees paid out as prizes: any integer 0–100. Missing on legacy events = 50. */
   prize_percent?: PrizePercent
   /** @deprecated Legacy fixed prizes from before the percentage model; no longer written or displayed. */
   male_prize_winner_ngn?: number | null
@@ -382,7 +382,7 @@ export interface GoodstatEvent {
   event_code: string
   court_name: string
   event_date: string
-  registration_fee_ngn: number
+  registration_fee_ngn: number | null
   max_players: number
   jersey_notes: string | null
   bank_account_info: string | null
@@ -398,7 +398,7 @@ export interface GoodstatEvent {
   ticket_cap_reg?: number | null
   ticket_cap_vip?: number | null
   ticket_cap_snack?: number | null
-  /** Per-tier ticket prices in NGN (migration 0032). Defaults: 1000 REG / 2500 VIP / 2000 SNACK. */
+  /** Per-tier ticket prices in NGN (migration 0032). null = not configured, 0 = free. */
   ticket_price_reg_ngn?: number | null
   ticket_price_vip_ngn?: number | null
   ticket_price_snack_ngn?: number | null
@@ -407,11 +407,17 @@ export interface GoodstatEvent {
   ticket_benefit_vip?: string | null
   ticket_benefit_snack?: string | null
   max_tickets_per_order?: number | null
-  /** Prize share of collected team fees (50 or 70) synced from organizer rules (migration 0033). */
+  /** Prize share of collected team fees (0–100) synced from organizer rules (migration 0033/0034). */
   prize_percent?: number | null
-  /** Per-team roster bounds synced from organizer rules (migration 0033). */
+  /** Per-team roster bounds synced from organizer rules (migration 0033/0034). */
   roster_min_players?: number | null
   roster_max_players?: number | null
+  /** Event rule text + version (migration 0034). */
+  rules_text?: string | null
+  rules_version?: number | null
+  /** Registration / roster lock timestamps (migration 0034). */
+  registration_closes_at?: string | null
+  roster_locks_at?: string | null
   /** Set when a paid/completed event is archived to read-only Event History (migration 0029). */
   archived_at?: string | null
 }

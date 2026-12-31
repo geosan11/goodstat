@@ -29,7 +29,7 @@ export interface EventAiFields {
   female_min_players: number
   female_max_players: number
   coach_counts_toward_cap: true
-  prize_percent: 50 | 70
+  prize_percent: number
   jersey_notes?: string | null
   bank_account_info?: string | null
   custom_rules?: string | null
@@ -50,8 +50,12 @@ export interface AiExtractResponse {
   error?: string
 }
 
+export const CREATION_DEFAULT_TEAM_FEE_NGN = 30_000
+/** @deprecated use CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN. */
 export const EVENT_TEAM_FEE_NGN = 30_000
+/** @deprecated use CREATION_DEFAULT_TEAM_MIN_PLAYERS. */
 export const EVENT_TEAM_MIN_PLAYERS = 7
+/** @deprecated use CREATION_DEFAULT_TEAM_MAX_PLAYERS. */
 export const EVENT_TEAM_MAX_PLAYERS = 10
 export const AI_TIMEOUT_MS = 20_000
 
@@ -84,8 +88,8 @@ function intOrNull(v: unknown, min: number, max: number): number | null | undefi
 function clampRoster(minV: unknown, maxV: unknown, fallbackMin: number, fallbackMax: number): { min: number; max: number } {
   let min = Number.isFinite(Number(minV)) ? Math.round(Number(minV)) : fallbackMin
   let max = Number.isFinite(Number(maxV)) ? Math.round(Number(maxV)) : fallbackMax
-  min = Math.min(EVENT_TEAM_MAX_PLAYERS, Math.max(EVENT_TEAM_MIN_PLAYERS, min))
-  max = Math.min(EVENT_TEAM_MAX_PLAYERS, Math.max(EVENT_TEAM_MIN_PLAYERS, max))
+  min = Math.min(20, Math.max(1, min))
+  max = Math.min(30, Math.max(1, max))
   if (max < min) max = min
   return { min, max }
 }
@@ -124,13 +128,13 @@ export function sanitizeEventAiFields(raw: unknown, current?: Partial<EventAiFie
   )
 
   const prizeNum = Number(rec.prize_percent ?? base.prize_percent ?? 50)
-  const prize: 50 | 70 = prizeNum === 70 ? 70 : 50
+  const prize = Number.isFinite(prizeNum) && prizeNum >= 0 && prizeNum <= 100 ? Math.round(prizeNum) : 50
 
   const rawTiers = (rec.ticket_tiers && typeof rec.ticket_tiers === 'object' ? rec.ticket_tiers : {}) as Record<string, unknown>
   const baseTiers = base.ticket_tiers ?? DEFAULT_TICKET_TIERS
   const tierPrice = (key: keyof typeof DEFAULT_TICKET_TIERS) => {
     const n = Number(rawTiers[key] ?? baseTiers[key] ?? DEFAULT_TICKET_TIERS[key])
-    return Number.isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_TICKET_TIERS[key]
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : DEFAULT_TICKET_TIERS[key]
   }
   const cap = (key: 'ticket_cap_reg' | 'ticket_cap_vip' | 'ticket_cap_snack', dflt: number) => {
     const n = Number(rec[key] ?? base[key] ?? dflt)
@@ -143,8 +147,11 @@ export function sanitizeEventAiFields(raw: unknown, current?: Partial<EventAiFie
     title: str(rec.title, 100) ?? base.title,
     court_name: str(rec.court_name, 100) ?? base.court_name,
     event_date: validEventDate(rec.event_date) ?? base.event_date,
-    // Flat ₦30,000 per team is always enforced — never a per-player amount.
-    team_fee_ngn: EVENT_TEAM_FEE_NGN,
+    // Flat per-team entry fee (creation default ₦30,000; 0 = free). Never per-player.
+    team_fee_ngn: (() => {
+      const v = Number(rec.team_fee_ngn ?? base.team_fee_ngn)
+      return Number.isFinite(v) && v >= 0 ? Math.round(v) : CREATION_DEFAULT_TEAM_FEE_NGN
+    })(),
     max_teams: maxTeams === undefined ? (base.max_teams ?? null) : maxTeams,
     gender_division: gender,
     male_team_count: intOrNull(rec.male_team_count ?? base.male_team_count, 1, 64) ?? null,
@@ -193,8 +200,8 @@ Return ONLY a JSON object with this shape:
     "gender_division": "all_male"|"all_female"|"mixed"|null,
     "male_team_count": number|null, "female_team_count": number|null,
     "max_teams": number|null,
-    "male_min_players": number (7-10), "male_max_players": number (7-10),
-    "female_min_players": number (7-10), "female_max_players": number (7-10),
+    "male_min_players": number (1-20), "male_max_players": number (1-30, >= min),
+    "female_min_players": number (1-20), "female_max_players": number (1-30, >= min),
     "jersey_notes": string|null, "bank_account_info": string|null, "custom_rules": string|null,
     "ticket_tiers": { "SPECTATOR_REG": number, "SPECTATOR_VIP": number, "SNACK_PACK": number },
     "ticket_cap_reg": number, "ticket_cap_vip": number, "ticket_cap_snack": number
@@ -203,8 +210,10 @@ Return ONLY a JSON object with this shape:
   "assistantReply": string
 }
 Rules:
-- Team entry is ALWAYS a flat ₦30,000 per team (never per player). Roster is 7-10 players and the coach counts toward the cap.
-- Spectator tickets are separate from team entry: Regular ₦1,000, VIP ₦2,500, Fuel Pack ₦2,000 unless the user explicitly overrides a ticket price.
+- Team entry is a flat fee per team (never per player). Default ₦30,000 per team; 0 means free.
+- Roster: min 1-20 players, max 1-30 players, max must be >= min. The coach counts toward the cap.
+- Prize share: any integer 0-100 (% of collected entry fees paid as prizes).
+- Spectator tickets are separate from team entry: Regular ₦1,000, VIP ₦2,500, Fuel Pack ₦2,000 unless the user explicitly overrides a ticket price (0 = free).
 - If the user gives a date without a time, use 09:00. Use 24h local time.
 - Put genuinely missing/ambiguous fields in missingQuestions (max 4, short).
 - assistantReply is a concise friendly summary of what you understood and what is still needed.`

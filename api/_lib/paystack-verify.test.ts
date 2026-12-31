@@ -190,6 +190,9 @@ describe('processPaystackVerify: event ticket settlement', () => {
           attendee_email: 'hooper@example.com',
           amount_ngn: 1000,
           user_id: 'user-1',
+          // Locked checkout snapshot: unit price recorded at checkout time.
+          items: [{ tier: 'SPECTATOR_REG', qty: 1, unit_kobo: 100_000, amount_kobo: 100_000 }],
+          total_items: 1,
         },
       }) as unknown as typeof fetch,
     })

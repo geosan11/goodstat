@@ -159,7 +159,7 @@ export function computeEventPool(
   const maxPlayers = Math.max(1, Math.round(event.max_players || 1))
   const spotsRemaining = Math.max(0, maxPlayers - totalRegistered)
   const isFull = spotsRemaining === 0
-  const fee = Math.max(0, Math.round(event.registration_fee_ngn || 0))
+  const fee = Math.max(0, Math.round(event.registration_fee_ngn ?? 0))
   const targetPoolNgn = fee * maxPlayers
   const collectionPct = targetPoolNgn > 0
     ? Math.min(100, Math.round((collectedNgn / targetPoolNgn) * 100))
@@ -235,6 +235,7 @@ export interface PaystackCheckoutResult {
   authorizationUrl?: string
   error?: string
   notConfigured?: boolean
+  free?: boolean
 }
 
 async function postPaystackInitialize(
@@ -250,7 +251,7 @@ async function postPaystackInitialize(
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
       body: JSON.stringify(body),
     })
-    const data = (await res.json().catch(() => ({}))) as { authorization_url?: string; error?: string; code?: string }
+    const data = (await res.json().catch(() => ({}))) as { authorization_url?: string; error?: string; code?: string; free?: boolean }
     if (!res.ok) {
       return {
         ok: false,
@@ -258,10 +259,10 @@ async function postPaystackInitialize(
         error: data.error ?? 'Could not start Paystack checkout.',
       }
     }
-    if (!data.authorization_url) {
+    if (!data.authorization_url && !data.free) {
       return { ok: false, error: 'Paystack did not return a checkout URL.' }
     }
-    return { ok: true, authorizationUrl: data.authorization_url }
+    return { ok: true, authorizationUrl: data.authorization_url, free: Boolean(data.free) }
   } catch {
     return { ok: false, error: 'Network error contacting checkout endpoint. Check your connection.' }
   }
@@ -326,8 +327,8 @@ export function startTeamRegistrationCheckout(
   input: {
     registrationId: string
     eventId: string
-    captainEmail: string
-    captainPhone: string
+    captainEmail?: string
+    captainPhone?: string
     callbackUrl?: string
   },
 ): Promise<PaystackCheckoutResult> {
@@ -335,8 +336,8 @@ export function startTeamRegistrationCheckout(
   return postPaystackInitialize(accessToken, {
     product: 'event_team_registration',
     registration_id: input.registrationId,
-    captain_email: input.captainEmail.trim(),
-    captain_phone: input.captainPhone.trim(),
+    captain_email: input.captainEmail?.trim() ?? '',
+    captain_phone: input.captainPhone?.trim() ?? '',
     callback_url: callbackUrl,
   })
 }

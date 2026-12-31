@@ -1,4 +1,4 @@
-import type { CompetitionRules, GenderDivision, PrizePercent } from './types'
+import type { CompetitionRules, GenderDivision } from './types'
 
 export const GENDER_DIVISIONS: { value: GenderDivision; label: string }[] = [
   { value: 'all_female', label: 'All Female' },
@@ -9,29 +9,43 @@ export const GENDER_DIVISIONS: { value: GenderDivision; label: string }[] = [
 export const CUSTOM_RULES_MAX = 2000
 
 /** Default share of collected entry fees paid out as prizes. */
-export const PRIZE_PERCENT = 50 as const
-export const PRIZE_PERCENT_OPTIONS = [50, 70] as const
+export const PRIZE_PERCENT = 50
+/** Preset prize-share options shown to organizers. Any integer 0–100 is valid. */
+export const PRIZE_PERCENT_OPTIONS = [0, 25, 50, 75, 100] as const
 
 /** Within each division the derived prize pool splits 70% winner / 30% runner-up. */
 export const DIVISION_WINNER_SHARE = 0.7
 
 /** Minimum-team threshold (manual review only — never auto-cancels or auto-changes rules). */
-/** Flat team entry fee (₦30,000 per team, never per player). */
-export const TEAM_ENTRY_FEE_NGN = 30_000
-/** @deprecated use TEAM_ENTRY_FEE_NGN — kept so older imports keep working. */
-export const ENTRY_FEE_PER_PLAYER_NGN = TEAM_ENTRY_FEE_NGN
+/** Flat team entry fee creation default (₦30,000 per team, never per player). */
+export const CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN = 30_000
+/** @deprecated use CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN — kept so older imports keep working. */
+export const TEAM_ENTRY_FEE_NGN = CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN
+export const ENTRY_FEE_PER_PLAYER_NGN = CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN
 export const TARGET_TEAM_COUNT = 16
 export const TARGET_PLAYERS_PER_TEAM = 10
-export const TEAM_MIN_PLAYERS = 7
-export const TEAM_MAX_PLAYERS = 10
+/** Creation defaults for new events only (relaxed DB range is 1–20 min / 1–30 max). */
+export const CREATION_DEFAULT_TEAM_MIN_PLAYERS = 7
+export const CREATION_DEFAULT_TEAM_MAX_PLAYERS = 10
+/** Legacy aliases kept so older imports keep working; prefer the CREATION_DEFAULT_* names. */
+export const TEAM_MIN_PLAYERS = CREATION_DEFAULT_TEAM_MIN_PLAYERS
+export const TEAM_MAX_PLAYERS = CREATION_DEFAULT_TEAM_MAX_PLAYERS
 export const COACH_COUNTS_TOWARD_CAP_DEFAULT = true
-export const ENTRY_FEE_TARGET_NGN = TEAM_ENTRY_FEE_NGN * TARGET_TEAM_COUNT
 export const MIN_TEAM_THRESHOLD = 8
 export const MIN_TEAM_WARNING = 'Below 8-team minimum — review rules or cancel manually.'
 
-/** Legacy events saved before the percentage model (or with a bad value) fall back to PRIZE_PERCENT. */
-export function resolvePrizePercent(value: unknown): PrizePercent {
-  return value === 70 ? 70 : PRIZE_PERCENT
+/** Server-enforced roster range (matches migration 0034): min 1–20, max 1–30, max >= min. */
+export const ROSTER_MIN_ABSOLUTE = 1
+export const ROSTER_MIN_MAX = 20
+export const ROSTER_MAX_ABSOLUTE = 1
+export const ROSTER_MAX_MAX = 30
+
+/** Legacy events saved before the percentage model (or with a bad value) fall back to PRIZE_PERCENT.
+ *  Any integer 0–100 is accepted; missing/invalid values become 50. */
+export function resolvePrizePercent(value: unknown): number {
+  const n = typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : Number(value)
+  if (!Number.isInteger(n) || n < 0 || n > 100) return PRIZE_PERCENT
+  return n
 }
 
 export function divisionLabel(d: GenderDivision): string {
@@ -51,8 +65,8 @@ export interface CompetitionRulesDraft {
   female_min_players: string
   female_max_players: string
   coach_counts_toward_cap: boolean
-  /** 50 or 70 (% of collected entry fees). */
-  prize_percent: PrizePercent
+  /** Share of collected entry fees paid as prizes: any integer 0–100. */
+  prize_percent: number
   custom_rules: string
 }
 
@@ -90,9 +104,9 @@ export interface CompetitionRulesValidation {
  * Validate the competition rules form with per-division male/female min & max players.
  * Locked goodStat tournament rules:
  * - A gender division is required.
- * - Each active division requires: team_count >= 1 and roster min/max within 7–10,
- *   with max_players >= min_players. The coach always counts toward the cap.
- * - prize_percent is 50 or 70; anything else (including legacy events without it) becomes 50.
+ * - Each active division requires: team_count >= 1 and roster min/max within 1–30 (min 1–20, max 1–30,
+ *   with max_players >= min_players). The coach always counts toward the cap.
+ * - prize_percent is 0–100; anything else (including legacy events without it) becomes 50.
  */
 export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): CompetitionRulesValidation {
   const errors: CompetitionRulesErrors = {}
@@ -112,8 +126,9 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
   const rosterInt = (raw: string, field: CompetitionRulesField, label: string): number | null => {
     const n = positiveInt(raw, field, label)
     if (n === null) return null
-    if (n < TEAM_MIN_PLAYERS || n > TEAM_MAX_PLAYERS) {
-      errors[field] = `${label} must be between ${TEAM_MIN_PLAYERS} and ${TEAM_MAX_PLAYERS}.`
+    // Min players: 1–20. Max players: 1–30 (enforced per-field below).
+    if (n < ROSTER_MIN_ABSOLUTE || n > ROSTER_MAX_MAX) {
+      errors[field] = `${label} must be between ${ROSTER_MIN_ABSOLUTE} and ${ROSTER_MAX_MAX}.`
       return null
     }
     return n
@@ -125,12 +140,24 @@ export function validateCompetitionRulesDraft(draft: CompetitionRulesDraft): Com
   if (male && maleMin !== null && maleMax !== null && maleMax < maleMin) {
     errors.male_max_players = 'Male max players must be at least Male min players.'
   }
+  if (male && maleMin !== null && maleMin > ROSTER_MIN_MAX) {
+    errors.male_min_players = `Male min players must be at most ${ROSTER_MIN_MAX}.`
+  }
+  if (male && maleMax !== null && maleMax > ROSTER_MAX_MAX) {
+    errors.male_max_players = `Male max players must be at most ${ROSTER_MAX_MAX}.`
+  }
 
   const femaleTeams = female ? positiveInt(draft.female_team_count, 'female_team_count', 'Female team count') : null
   const femaleMin = female ? rosterInt(draft.female_min_players, 'female_min_players', 'Female min players') : null
   const femaleMax = female ? rosterInt(draft.female_max_players, 'female_max_players', 'Female max players') : null
   if (female && femaleMin !== null && femaleMax !== null && femaleMax < femaleMin) {
     errors.female_max_players = 'Female max players must be at least Female min players.'
+  }
+  if (female && femaleMin !== null && femaleMin > ROSTER_MIN_MAX) {
+    errors.female_min_players = `Female min players must be at most ${ROSTER_MIN_MAX}.`
+  }
+  if (female && femaleMax !== null && femaleMax > ROSTER_MAX_MAX) {
+    errors.female_max_players = `Female max players must be at most ${ROSTER_MAX_MAX}.`
   }
 
   if (Object.keys(errors).length > 0 || !division) return { ok: false, errors, rules: null }
@@ -195,7 +222,7 @@ export function competitionRulesToDraft(rules: CompetitionRules | null | undefin
   }
 }
 
-/** Roster bounds configured on an event's rules, defaulting to the 7–10 DB constraints. */
+/** Roster bounds configured on an event's rules, defaulting to the 1–30 DB constraints. */
 export function rosterBoundsFromRules(rules: CompetitionRules | null | undefined): { min: number; max: number } {
   const mins: number[] = []
   const maxs: number[] = []
@@ -209,12 +236,12 @@ export function rosterBoundsFromRules(rules: CompetitionRules | null | undefined
     if (rules?.female_min_players != null) mins.push(rules.female_min_players)
     if (rules?.female_max_players != null) maxs.push(rules.female_max_players)
   }
-  const fallback = rules?.roster_size ?? TEAM_MIN_PLAYERS
+  const fallback = rules?.roster_size ?? CREATION_DEFAULT_TEAM_MIN_PLAYERS
   const min = mins.length > 0 ? Math.min(...mins) : fallback
-  const max = maxs.length > 0 ? Math.max(...maxs) : (rules?.roster_size ?? TEAM_MAX_PLAYERS)
+  const max = maxs.length > 0 ? Math.max(...maxs) : (rules?.roster_size ?? CREATION_DEFAULT_TEAM_MAX_PLAYERS)
   return {
-    min: Math.min(TEAM_MAX_PLAYERS, Math.max(TEAM_MIN_PLAYERS, Math.round(min || TEAM_MIN_PLAYERS))),
-    max: Math.min(TEAM_MAX_PLAYERS, Math.max(TEAM_MIN_PLAYERS, Math.round(max || TEAM_MAX_PLAYERS))),
+    min: Math.min(ROSTER_MIN_MAX, Math.max(ROSTER_MIN_ABSOLUTE, Math.round(min || ROSTER_MIN_ABSOLUTE))),
+    max: Math.min(ROSTER_MAX_MAX, Math.max(ROSTER_MIN_ABSOLUTE, Math.round(max || ROSTER_MAX_ABSOLUTE))),
   }
 }
 
@@ -238,7 +265,7 @@ export interface DivisionPrize {
 }
 
 export interface LivePrizePool {
-  prizePercent: PrizePercent
+  prizePercent: number
   collectedEntryFeesNgn: number
   totalPrizePoolNgn: number
   male: DivisionPrize | null

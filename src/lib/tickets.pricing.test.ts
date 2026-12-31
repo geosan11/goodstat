@@ -18,9 +18,14 @@ describe('eventTicketTierPrices', () => {
     })
   })
 
-  it('returns null when any tier is invalid or non-positive', () => {
+  it('returns null when any tier is missing/invalid (negative or null); 0 is a valid free price', () => {
     expect(eventTicketTierPrices({
       ticket_price_reg_ngn: 0,
+      ticket_price_vip_ngn: 2500,
+      ticket_price_snack_ngn: 2000,
+    })).toEqual({ SPECTATOR_REG: 0, SPECTATOR_VIP: 2500, SNACK_PACK: 2000 })
+    expect(eventTicketTierPrices({
+      ticket_price_reg_ngn: null,
       ticket_price_vip_ngn: 2500,
       ticket_price_snack_ngn: 2000,
     })).toBeNull()

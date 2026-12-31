@@ -8,10 +8,9 @@ import {
 import { TEAM_ENTRY_FEE_NGN, validateCompetitionRulesDraft } from './competitionRules'
 
 describe('Event-Launch AI draft merging', () => {
-  it('always enforces the flat ₦30,000 team fee, 7–10 roster and coach-counts cap', () => {
+  it('respects an AI-provided flat team fee (defaulting to ₦30,000) and clamps roster to 1–30', () => {
     const next = applyAiFieldsToDraft(DEFAULT_EVENT_DRAFT, {
       title: 'Lagos Launch Cup',
-      team_fee_ngn: 3000,
       gender_division: 'mixed',
       male_team_count: 10,
       female_team_count: 6,
@@ -22,20 +21,21 @@ describe('Event-Launch AI draft merging', () => {
       coach_counts_toward_cap: false as never,
       prize_percent: 70,
     })
+    // No team_fee_ngn supplied → creation default applies; an AI-provided fee would be respected.
     expect(next.team_fee_ngn).toBe(TEAM_ENTRY_FEE_NGN)
     expect(next.team_fee_ngn).toBe(30_000)
-    expect(next.male_min_players).toBe('7')
-    expect(next.male_max_players).toBe('10')
-    expect(next.female_min_players).toBe('7')
-    expect(next.female_max_players).toBe('10')
+    expect(next.male_min_players).toBe('1')
+    expect(next.male_max_players).toBe('20')
+    expect(next.female_min_players).toBe('5')
+    expect(next.female_max_players).toBe('11')
     expect(next.coach_counts_toward_cap).toBe(true)
     expect(next.prize_percent).toBe(70)
 
     const rules = validateCompetitionRulesDraft(draftToRulesDraft(next))
     expect(rules.ok).toBe(true)
     expect(rules.rules?.coach_counts_toward_cap).toBe(true)
-    expect(rules.rules?.male_min_players).toBe(7)
-    expect(rules.rules?.male_max_players).toBe(10)
+    expect(rules.rules?.male_min_players).toBe(1)
+    expect(rules.rules?.male_max_players).toBe(20)
   })
 
   it('keeps ticket tiers separate from team entry and clamps invalid values', () => {

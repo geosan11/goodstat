@@ -1512,7 +1512,7 @@ export async function updateEventLocal(
       ...(patch.title !== undefined ? { title: patch.title.trim().slice(0, EVENT_TITLE_MAX) || existing.title } : {}),
       ...(patch.court_name !== undefined ? { court_name: patch.court_name.trim().slice(0, EVENT_COURT_MAX) || existing.court_name } : {}),
       ...(patch.event_date !== undefined ? { event_date: patch.event_date } : {}),
-      ...(patch.registration_fee_ngn !== undefined ? { registration_fee_ngn: Math.max(0, Math.round(patch.registration_fee_ngn)) } : {}),
+      ...(patch.registration_fee_ngn !== undefined ? { registration_fee_ngn: patch.registration_fee_ngn == null ? null : Math.max(0, Math.round(patch.registration_fee_ngn)) } : {}),
       ...(patch.max_players !== undefined ? { max_players: Math.max(2, Math.min(500, Math.round(patch.max_players))) } : {}),
       ...(patch.jersey_notes !== undefined ? { jersey_notes: patch.jersey_notes?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
       ...(patch.bank_account_info !== undefined ? { bank_account_info: patch.bank_account_info?.trim().slice(0, EVENT_NOTES_MAX) || null } : {}),
@@ -1665,7 +1665,7 @@ export async function registerForEventLocal(input: {
       allRegs.map((r) => r.registration_number),
       id,
     )
-    const isFree = ev.registration_fee_ngn <= 0
+    const isFree = ev.registration_fee_ngn === 0
     const row: LocalEventRegistration = {
       id,
       event_id: ev.id,
@@ -1676,7 +1676,7 @@ export async function registerForEventLocal(input: {
       preferred_position: input.preferred_position,
       registration_number: regNumber,
       payment_status: isFree ? 'paid' : 'pending',
-      amount_ngn: Math.max(0, Math.round(ev.registration_fee_ngn)),
+      amount_ngn: Math.max(0, Math.round(ev.registration_fee_ngn ?? 0)),
       payment_method: isFree ? 'free' : 'manual',
       payment_reference: null,
       paid_at: isFree ? ts : null,

@@ -12,12 +12,12 @@ import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventLaunchChatbot } from '../components/EventLaunchChatbot'
 import { DEFAULT_EVENT_DRAFT, draftToRulesDraft, type EventDraft } from '../lib/eventDraft'
 import { customCourtChoice } from '../components/CourtPickerSheet'
-import { TEAM_ENTRY_FEE_NGN } from '../lib/competitionRules'
+import { CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN } from '../lib/competitionRules'
 import {
-  DEFAULT_TICKET_STOCK_CAPS,
-  SPECTATOR_REG_PRICE_NGN,
-  SPECTATOR_VIP_PRICE_NGN,
-  SNACK_PACK_PRICE_NGN,
+  CREATION_DEFAULT_TICKET_STOCK_CAPS,
+  CREATION_DEFAULT_TICKET_PRICE_REG_NGN,
+  CREATION_DEFAULT_TICKET_PRICE_VIP_NGN,
+  CREATION_DEFAULT_TICKET_PRICE_SNACK_NGN,
   eventTeamSlots,
 } from '../lib/tickets'
 import { EventBannerField } from '../components/EventBannerField'
@@ -77,12 +77,12 @@ export function EventsPage() {
   const [bannerUrl, setBannerUrl] = useState<string | null>(null)
   const [aiDraft, setAiDraft] = useState<EventDraft>(DEFAULT_EVENT_DRAFT)
   // Editable spectator / VIP / fuel-pack ticket prices (₦) and stock caps.
-  const [ticketPriceReg, setTicketPriceReg] = useState(String(SPECTATOR_REG_PRICE_NGN))
-  const [ticketPriceVip, setTicketPriceVip] = useState(String(SPECTATOR_VIP_PRICE_NGN))
-  const [ticketPriceSnack, setTicketPriceSnack] = useState(String(SNACK_PACK_PRICE_NGN))
-  const [ticketCapReg, setTicketCapReg] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
-  const [ticketCapVip, setTicketCapVip] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
-  const [ticketCapSnack, setTicketCapSnack] = useState(String(DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
+  const [ticketPriceReg, setTicketPriceReg] = useState(String(CREATION_DEFAULT_TICKET_PRICE_REG_NGN))
+  const [ticketPriceVip, setTicketPriceVip] = useState(String(CREATION_DEFAULT_TICKET_PRICE_VIP_NGN))
+  const [ticketPriceSnack, setTicketPriceSnack] = useState(String(CREATION_DEFAULT_TICKET_PRICE_SNACK_NGN))
+  const [ticketCapReg, setTicketCapReg] = useState(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
+  const [ticketCapVip, setTicketCapVip] = useState(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
+  const [ticketCapSnack, setTicketCapSnack] = useState(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
 
   const identity = useMemo(() => ({
     userId: uid,
@@ -119,7 +119,7 @@ export function EventsPage() {
     setTitle(d.title)
     setCourtChoice(d.court_name.trim() ? customCourtChoice(d.court_name) : null)
     if (d.event_date) setEventDate(d.event_date)
-    setFee(String(d.team_fee_ngn || TEAM_ENTRY_FEE_NGN))
+    setFee(String(d.team_fee_ngn || CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN))
     setJerseyNotes(d.jersey_notes)
     setBankInfo(d.bank_account_info)
     setRulesDraft(draftToRulesDraft(d))
@@ -151,7 +151,7 @@ export function EventsPage() {
         title: d.title,
         court_name: d.court_name,
         event_date: isoDate,
-        registration_fee_ngn: Math.max(0, Math.round(d.team_fee_ngn ?? TEAM_ENTRY_FEE_NGN)),
+        registration_fee_ngn: Math.max(0, Math.round(d.team_fee_ngn ?? CREATION_DEFAULT_TEAM_ENTRY_FEE_NGN)),
         max_players: deriveEventMaxPlayers(rulesCheck.rules),
         jersey_notes: d.jersey_notes,
         bank_account_info: d.bank_account_info,
@@ -231,12 +231,12 @@ export function EventsPage() {
       setRulesErrors({})
       setBannerUrl(null)
       setAiDraft(DEFAULT_EVENT_DRAFT)
-      setTicketPriceReg(String(SPECTATOR_REG_PRICE_NGN))
-      setTicketPriceVip(String(SPECTATOR_VIP_PRICE_NGN))
-      setTicketPriceSnack(String(SNACK_PACK_PRICE_NGN))
-      setTicketCapReg(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
-      setTicketCapVip(String(DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
-      setTicketCapSnack(String(DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
+      setTicketPriceReg(String(CREATION_DEFAULT_TICKET_PRICE_REG_NGN))
+      setTicketPriceVip(String(CREATION_DEFAULT_TICKET_PRICE_VIP_NGN))
+      setTicketPriceSnack(String(CREATION_DEFAULT_TICKET_PRICE_SNACK_NGN))
+      setTicketCapReg(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_REG))
+      setTicketCapVip(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SPECTATOR_VIP))
+      setTicketCapSnack(String(CREATION_DEFAULT_TICKET_STOCK_CAPS.SNACK_PACK))
       navigate('/events/' + created.id)
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not create event.')
@@ -575,7 +575,11 @@ export function EventsPage() {
                     </div>
                     <div className="shrink-0 text-right">
                       <p className="text-sm font-extrabold text-fg tabular-nums">
-                        {ev.registration_fee_ngn > 0 ? formatNaira(ev.registration_fee_ngn) : 'Free'}
+                        {ev.registration_fee_ngn != null && ev.registration_fee_ngn > 0
+                          ? formatNaira(ev.registration_fee_ngn)
+                          : ev.registration_fee_ngn === 0
+                            ? 'Free'
+                            : 'Fee not set'}
                       </p>
                       {isHost && (
                         <>
@@ -591,7 +595,7 @@ export function EventsPage() {
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[11px] font-semibold text-muted tabular-nums">
                         <span>
-                          {ev.registration_fee_ngn > 0
+                          {ev.registration_fee_ngn != null && ev.registration_fee_ngn > 0
                             ? formatNaira(pool.collectedNgn) + ' / ' + formatNaira(pool.targetPoolNgn) + ' pool'
                             : pool.totalRegistered + ' registered'}
                         </span>

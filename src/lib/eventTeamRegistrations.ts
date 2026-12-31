@@ -10,7 +10,7 @@ export interface EventDivisionConfig {
   event_id: string
   division: string
   team_cap: number
-  entry_fee_ngn: number
+  entry_fee_ngn: number | null
   min_players: number
   max_players: number
   coach_counts_toward_cap: boolean
@@ -34,7 +34,7 @@ export interface EventTeamRegistrationView {
   delegate_user_id: string
   is_delegate: boolean
   payment_status: TeamPaymentStatus
-  amount_ngn: number
+  amount_ngn: number | null
   payment_reference: string | null
   paid_at: string | null
   invite_token: string | null
@@ -60,7 +60,7 @@ export interface OrganizerTeamRegistrationView {
   delegate_user_id: string
   delegate_display_name: string
   payment_status: TeamPaymentStatus
-  amount_ngn: number
+  amount_ngn: number | null
   payment_reference: string | null
   paid_at: string | null
   invite_token: string
@@ -108,7 +108,7 @@ export interface CheckoutEligibility {
   block_reason: string | null
   event_id: string
   division: string
-  amount_ngn: number
+  amount_ngn: number | null
   paid_count: number
   team_cap: number
 }
@@ -123,17 +123,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   division_not_found: 'That division is not configured for this event yet.',
   division_full: 'This division is full. No more teams can be confirmed.',
   invalid_division: 'Enter a valid division name (1–40 characters).',
-  invalid_team_cap: 'Division team cap must be between 1 and 512.',
-  invalid_min_players: 'Minimum players must be between 7 and 10.',
-  invalid_max_players: 'Maximum players must be between the minimum and 10 (coach counts toward cap).',
+  invalid_team_cap: 'Division team cap must be between 2 and 128.',
+  invalid_min_players: 'Minimum players must be between 1 and 20.',
+  invalid_max_players: 'Maximum players must be between the minimum and 30 (coach counts toward cap).',
   invalid_team_name: 'Team name must be between 1 and 80 characters.',
   invalid_role: 'Choose either Player or Coach.',
   invalid_invite_token: 'This invite link is invalid or has been replaced by the team captain.',
   captain_email_invalid: 'Enter a valid captain email address.',
   captain_phone_invalid: 'Enter a valid Nigerian phone number (e.g. 0803 123 4567).',
-  captain_contact_required: 'Add a valid captain email and Nigerian phone number before paying.',
-  captain_email: 'Enter a valid captain email address.',
-  captain_phone: 'Enter a valid Nigerian phone number (e.g. 0803 123 4567).',
   invalid_payment_reference: 'Enter a payment reference to confirm payment.',
   duplicate_payment_reference: 'That payment reference has already been used for another team.',
   already_paid: 'This team registration is already paid.',
@@ -149,10 +146,13 @@ const ERROR_MESSAGES: Record<string, string> = {
   payment_confirmation_forbidden: 'Payment can only be confirmed by the server webhook or an event organizer.',
   exception_note_too_long: 'Exception note must be 500 characters or fewer.',
   registration_not_found: 'Team registration could not be found.',
+  migration_missing: 'Event team registration is not set up yet. The organizer needs to run the latest database migration.',
 }
 
 export function formatTeamRegError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err ?? '')
+  // Check migration_missing first so it takes priority over division_not_found
+  if (raw.includes('migration_missing')) return ERROR_MESSAGES.migration_missing
   for (const [code, msg] of Object.entries(ERROR_MESSAGES)) {
     if (raw.includes(code)) return msg
   }
@@ -220,16 +220,16 @@ export async function createEventTeamRegistration(input: {
   eventId: string
   division: string
   teamName: string
-  captainEmail: string
-  captainPhone: string
+  captainEmail?: string
+  captainPhone?: string
 }): Promise<EventTeamRegistrationView> {
   const sb = requireClient()
   const { data, error } = await sb.rpc('create_event_team_registration', {
     p_event_id: input.eventId,
     p_division: input.division.trim().toLowerCase(),
     p_team_name: input.teamName.trim(),
-    p_captain_email: input.captainEmail.trim(),
-    p_captain_phone: input.captainPhone.trim(),
+    p_captain_email: input.captainEmail?.trim() ?? null,
+    p_captain_phone: input.captainPhone?.trim() ?? null,
   })
   if (error) throw new Error(formatTeamRegError(error))
   const created = data as { id?: string }
@@ -240,8 +240,8 @@ export async function createEventTeamRegistration(input: {
   return {
     ...(row as unknown as Omit<EventTeamRegistrationView, 'is_delegate' | 'members' | 'min_players' | 'max_players' | 'coach_counts_toward_cap' | 'player_count' | 'coach_filled' | 'meets_min_players'>),
     is_delegate: true,
-    captain_email: input.captainEmail.trim(),
-    captain_phone: input.captainPhone.trim(),
+    captain_email: input.captainEmail?.trim() ?? null,
+    captain_phone: input.captainPhone?.trim() ?? null,
     min_players: 0,
     max_players: 0,
     coach_counts_toward_cap: true,

@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
-  EVENT_TEAM_FEE_NGN,
   buildMissingQuestions,
   extractEventFormWithAi,
   resolveAiProvider,
@@ -27,7 +26,7 @@ describe('AI provider selection (DeepSeek primary, Gemini standby)', () => {
 })
 
 describe('sanitizeEventAiFields', () => {
-  it('always enforces flat ₦30,000 team fee, 7-10 roster and coach cap', () => {
+  it('respects an AI-provided flat team fee and clamps roster to 1–30 / prize to 0–100', () => {
     const fields = sanitizeEventAiFields({
       title: '  Lagos Cup  ',
       team_fee_ngn: 3000,
@@ -40,14 +39,14 @@ describe('sanitizeEventAiFields', () => {
       event_date: '2027-01-15 09:30',
     })
     expect(fields.title).toBe('Lagos Cup')
-    expect(fields.team_fee_ngn).toBe(EVENT_TEAM_FEE_NGN)
-    expect(fields.team_fee_ngn).toBe(30_000)
-    expect(fields.male_min_players).toBe(7)
-    expect(fields.male_max_players).toBe(10)
+    // AI-provided fee is respected; missing/invalid falls back to the creation default.
+    expect(fields.team_fee_ngn).toBe(3000)
+    expect(fields.male_min_players).toBe(2)
+    expect(fields.male_max_players).toBe(30)
     expect(fields.female_min_players).toBe(8)
     expect(fields.female_max_players).toBe(8)
     expect(fields.coach_counts_toward_cap).toBe(true)
-    expect(fields.prize_percent).toBe(50)
+    expect(fields.prize_percent).toBe(99)
     expect(fields.event_date).toBe('2027-01-15T09:30')
   })
 
@@ -103,9 +102,9 @@ describe('extractEventFormWithAi', () => {
         title: 'GoodStat Lagos Launch Cup',
         court_name: 'Rowe Park Sports Centre',
         event_date: '2027-01-15T09:00',
-        team_fee_ngn: 30000,
-        male_min_players: 7,
-        male_max_players: 10,
+        team_fee_ngn: 3000,
+        male_min_players: 5,
+        male_max_players: 12,
         coach_counts_toward_cap: true,
         gender_division: 'mixed',
         male_team_count: 10,
@@ -122,7 +121,7 @@ describe('extractEventFormWithAi', () => {
     const body = JSON.parse(String(init.body)) as { model: string; response_format: { type: string }; messages: { role: string; content: string }[] }
     expect(body.model).toBe('deepseek-chat')
     expect(body.response_format.type).toBe('json_object')
-    expect(body.messages[0].content).toMatch(/flat ₦30,000 per team/i)
+    expect(body.messages[0].content).toMatch(/30,000 per team/i)
     expect(body.messages[1].content).toContain('Lagos cup at Rowe Park')
   })
 
@@ -135,13 +134,13 @@ describe('extractEventFormWithAi', () => {
       env: { AI_PROVIDER: 'gemini', GEMINI_API_KEY: 'gm-secret', GEMINI_MODEL: 'gemini-2.0-flash' },
       fetchImpl: fetchImpl as unknown as typeof fetch,
     })
-    expect(res).toMatchObject({ ok: true, provider: 'gemini', fields: { team_fee_ngn: 30000 } })
+    expect(res).toMatchObject({ ok: true, provider: 'gemini', fields: { team_fee_ngn: 3000 } })
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit]
     expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent')
     expect(url).toContain('key=gm-secret')
     const body = JSON.parse(String(init.body)) as { systemInstruction: { parts: { text: string }[] }; generationConfig: { responseMimeType: string } }
     expect(body.generationConfig.responseMimeType).toBe('application/json')
-    expect(body.systemInstruction.parts[0].text).toMatch(/flat ₦30,000 per team/i)
+    expect(body.systemInstruction.parts[0].text).toMatch(/30,000 per team/i)
   })
 
   it('returns clean offline/unconfigured and provider-error responses', async () => {

@@ -520,7 +520,11 @@ export function EventDetailPage() {
                 )}
               </div>
               <p className="type-title text-fg tabular-nums">
-                {event.registration_fee_ngn > 0 ? formatNaira(event.registration_fee_ngn) : 'Free'}
+                {event.registration_fee_ngn != null && event.registration_fee_ngn > 0
+                  ? formatNaira(event.registration_fee_ngn)
+                  : event.registration_fee_ngn === 0
+                    ? 'Free'
+                    : 'Fee not set'}
                 <span className="ml-1 text-xs font-bold text-muted">/ team</span>
               </p>
               <p className="text-xs leading-relaxed text-muted">
@@ -546,7 +550,9 @@ export function EventDetailPage() {
                   }}
                   className="btn-primary min-h-12 w-full text-sm"
                 >
-                  {event.registration_fee_ngn > 0 ? 'Register Team · ' + formatNaira(event.registration_fee_ngn) : 'Register Team'}
+                  {event.registration_fee_ngn != null && event.registration_fee_ngn > 0
+                    ? 'Register Team · ' + formatNaira(event.registration_fee_ngn)
+                    : 'Register Team'}
                 </button>
                 {!isArchived && (
                   <button
@@ -986,11 +992,15 @@ export function EventDetailPage() {
               <div className="flex items-baseline justify-between gap-3 py-1">
                 <dt className="text-xs font-semibold text-muted">Entry-fee target</dt>
                 <dd data-testid="entry-fee-target" className="text-right text-sm font-bold text-fg tabular-nums">
-                  {formatNaira(Math.max(0, event.registration_fee_ngn) * eventTeamSlots(event))}
-                  <span className="block text-[11px] font-semibold text-muted">
-                    {formatNaira(event.registration_fee_ngn)} × {eventTeamSlots(event)} teams · flat per team
-                  </span>
+                  {event.registration_fee_ngn === null
+                    ? 'Fee not set'
+                    : formatNaira(Math.max(0, event.registration_fee_ngn) * eventTeamSlots(event))}
                 </dd>
+                <span className="block text-[11px] font-semibold text-muted">
+                  {event.registration_fee_ngn === null
+                    ? 'Set the division entry fee to compute the organizer target.'
+                    : formatNaira(event.registration_fee_ngn) + ' × ' + eventTeamSlots(event) + ' teams · flat per team'}
+                </span>
               </div>
               {isHost && (
                 <div className="flex items-baseline justify-between gap-3 py-1">

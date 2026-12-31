@@ -44,7 +44,7 @@ interface Props {
   eventDate: string
   eventStatus: string
   /** Event-level fee fallback (from public.events.registration_fee_ngn). Division rows take precedence. */
-  defaultEntryFeeNgn: number
+  defaultEntryFeeNgn: number | null
   currentUserId: string | null
   canManageEvent: boolean
   /** Archived/completed events show a read-only summary (no edits, payments or invites). */
@@ -143,7 +143,31 @@ export function EventTeamRegistrationsSection({
   )
 
   if (!isSupabaseConfigured) return null
-  if (unavailable) return null
+  if (unavailable) {
+    // Migration missing: distinguish organizer setup problem from player-facing
+    // "registration not open" so the organizer can act and players are not confused.
+    if (canManageEvent) {
+      return (
+        <div className="space-y-2" data-testid="event-team-registrations-section">
+          <h2 className="type-section">Team Registrations</h2>
+          <div className="card border border-bad/40 bg-bad/5 py-2.5" role="alert">
+            <p className="type-body text-bad">
+              Team registration is not set up yet. Run the latest database migration
+              (0034) so divisions, entry fees and team checkouts work.
+            </p>
+          </div>
+        </div>
+      )
+    }
+    return (
+      <div className="space-y-2" data-testid="event-team-registrations-section">
+        <h2 className="type-section">Team Registrations</h2>
+        <p className="type-meta text-muted">
+          Team registration is not open yet — the organizer has not completed setup.
+        </p>
+      </div>
+    )
+  }
 
   async function handleCreateTeam(e: FormEvent) {
     e.preventDefault()
@@ -153,11 +177,12 @@ export function EventTeamRegistrationsSection({
       setErrMsg('This event does not have a division open yet.')
       return
     }
-    if (!validEmail(captainEmail)) {
+    // Captain email/phone are optional snapshots from profile; validate only if provided
+    if (captainEmail && !validEmail(captainEmail)) {
       setErrMsg('Enter a valid captain email address.')
       return
     }
-    if (!validPhone(captainPhone)) {
+    if (captainPhone && !validPhone(captainPhone)) {
       setErrMsg('Enter a valid Nigerian phone number (e.g. 0803 123 4567).')
       return
     }
@@ -167,8 +192,8 @@ export function EventTeamRegistrationsSection({
         eventId,
         division: newDivision,
         teamName: newTeamName,
-        captainEmail: captainEmail.trim(),
-        captainPhone: normalizePhone(captainPhone),
+        captainEmail: captainEmail.trim() || undefined,
+        captainPhone: captainPhone ? normalizePhone(captainPhone) : undefined,
       })
       setNewTeamName('')
       setStatusMsg('Team registered. Pay the entry fee to confirm your spot and unlock the team invite link.')
@@ -185,12 +210,13 @@ export function EventTeamRegistrationsSection({
     const draft = contactDrafts[regId] ?? { email: '', phone: '' }
     const email = (draft.email || team?.captain_email || captainEmail || user?.email || '').trim()
     const phone = normalizePhone(draft.phone || team?.captain_phone || captainPhone || '')
-    if (!validEmail(email)) {
-      setErrMsg('Add a valid captain email address before paying.')
+    // Captain contact is optional; validate only if provided
+    if (email && !validEmail(email)) {
+      setErrMsg('Enter a valid captain email address.')
       return
     }
-    if (!validPhone(phone)) {
-      setErrMsg('Add a valid Nigerian phone number before paying.')
+    if (phone && !validPhone(phone)) {
+      setErrMsg('Enter a valid Nigerian phone number (e.g. 0803 123 4567).')
       return
     }
     setErrMsg(null)
@@ -206,6 +232,11 @@ export function EventTeamRegistrationsSection({
         captainPhone: phone,
         callbackUrl: window.location.origin + '/events/' + eventId + '?payment=callback',
       })
+      if (res.ok && res.free) {
+        setStatusMsg('Free entry confirmed — your spot is reserved.')
+        await loadData()
+        return
+      }
       if (res.ok && res.authorizationUrl) {
         window.location.assign(res.authorizationUrl)
         return
@@ -399,7 +430,7 @@ export function EventTeamRegistrationsSection({
                   }>
                     {team.payment_status}
                   </span>
-                  <p className="type-meta mt-0.5 tabular-nums text-muted">{formatNaira(team.amount_ngn)}</p>
+                  <p className="type-meta mt-0.5 tabular-nums text-muted">{formatNaira(team.amount_ngn ?? 0)}</p>
                 </div>
               </li>
             ))}
@@ -476,7 +507,7 @@ export function EventTeamRegistrationsSection({
             >
               {divisions.map((d) => (
                 <option key={d.id} value={d.division}>
-                  {d.division.toUpperCase()} · {formatNaira(d.entry_fee_ngn)} · {d.min_players}–{d.max_players} players
+                  {d.division.toUpperCase()} · {formatNaira(d.entry_fee_ngn ?? 0)} · {d.min_players}–{d.max_players} players
                 </option>
               ))}
             </select>
@@ -579,9 +610,9 @@ export function EventTeamRegistrationsSection({
             {team.is_delegate && team.payment_status === 'pending' && (
               <div className="space-y-2 rounded-xl border border-line p-3">
                 <p className="type-meta text-muted">
-                  Awaiting payment ({formatNaira(team.amount_ngn)}). Your spot is confirmed automatically when payment succeeds and the division has room.
+                  Awaiting payment ({formatNaira(team.amount_ngn ?? 0)}). Your spot is confirmed automatically when payment succeeds and the division has room.
                 </p>
-                {team.amount_ngn > 0 && needsContact && (
+                {team.amount_ngn != null && team.amount_ngn > 0 && needsContact && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain email
@@ -613,17 +644,17 @@ export function EventTeamRegistrationsSection({
                 )}
                 <button
                   type="button"
-                  disabled={busyId === 'checkout-' + team.id || team.amount_ngn <= 0}
+                  disabled={busyId === 'checkout-' + team.id || (team.amount_ngn ?? 0) <= 0}
                   onClick={() => handleCheckCheckout(team.id)}
                   className="btn-strong min-h-11 w-full"
                 >
                   {busyId === 'checkout-' + team.id
                     ? 'Opening Paystack…'
-                    : team.amount_ngn > 0
-                      ? 'Pay ' + formatNaira(team.amount_ngn) + ' with Paystack'
+                    : (team.amount_ngn ?? 0) > 0
+                      ? 'Pay ' + formatNaira(team.amount_ngn ?? 0) + ' with Paystack'
                       : 'Awaiting host confirmation'}
                 </button>
-                {team.amount_ngn <= 0 && (
+                {(team.amount_ngn ?? 0) <= 0 && (
                   <p className="type-meta text-muted">This is a free entry — the organizer confirms your spot.</p>
                 )}
                 {divisions.length > 1 && !eventLocked && (
