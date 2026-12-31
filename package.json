@@ -14,7 +14,12 @@
     "icons": "node scripts/gen-icons.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run test:sql && npm run build",
     "test:e2e": "playwright test",
-    "reconcile": "tsx scripts/reconcile-payments.ts"
+    "reconcile": "tsx scripts/reconcile-payments.ts",
+    "check:fast": "node scripts/check-fast.mjs",
+    "check:changed": "node scripts/check-changed.mjs",
+    "db:preflight": "node scripts/db-preflight.mjs",
+    "db:baseline": "node scripts/db-baseline.mjs",
+    "seed:test-event": "node scripts/seed-test-event.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.121.0",

@@ -796,6 +796,7 @@ export function EventTeamRegistrationsSection({
                 aria-label="Division fee NGN"
                 className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
+              <p className="type-meta text-muted">Leave blank to keep current fee. Enter 0 for free.</p>
             </div>
             <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
               <input
