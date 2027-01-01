@@ -129,7 +129,7 @@ export async function verifyPaystackPayment(
     }
     return {
       ok: true,
-      paid: data.paid !== false,
+      paid: data.paid === true,
       updated: data.updated === true,
       duplicate: data.duplicate === true,
       reason: typeof data.reason === 'string' ? data.reason : undefined,

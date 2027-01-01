@@ -379,10 +379,22 @@ async function markFailed(table: SyncTable, it: SyncQueueItem, e: unknown) {
 
 async function clearDirty(items: SyncQueueItem[]) {
   for (const it of items) {
-    if (it.op !== 'upsert' && it.op !== 'void') continue
+    if (it.op !== 'upsert' && it.op !== 'void' && it.op !== 'rpc') continue
     // Only clear _dirty if no other queued ops remain for this record (e.g., pending void after upsert)
     const remaining = await db.sync_queue.where('table').equals(it.table).filter((q) => q.record_id === it.record_id).count()
     if (remaining > 0) continue
+    if (it.op === 'rpc' && it.payload?.fn === 'rename_own_ticket') {
+      const { p_ticket_id, p_name } = it.payload.args as { p_ticket_id: string; p_name: string }
+      const ticket = await db.tickets.get(p_ticket_id)
+      if (ticket) {
+        await db.tickets.update(p_ticket_id, {
+          attendee_name: p_name,
+          updated_at: new Date().toISOString(),
+          _dirty: 0,
+        })
+      }
+      continue
+    }
     switch (it.table) {
       case 'team_members': {
         const key = memberKey(String(it.payload.team_id), String(it.payload.user_id))
@@ -698,6 +710,48 @@ export function installSyncTriggers(canSync: () => boolean, run: () => unknown =
 
 export async function pendingCount(): Promise<number> {
   return db.sync_queue.count()
+}
+
+async function pullEventStaffForEvent(eventId: string) {
+  const sb = getSupabase()
+  if (!sb) return
+  const { data, error } = await sb
+    .from('event_staff')
+    .select('*')
+    .eq('event_id', eventId)
+  if (error) throw error
+  if (!data?.length) return
+  await storeRows('event_staff', data as Record<string, unknown>[])
+}
+
+const inFlightClaim = new Map<string, Promise<void>>()
+
+export async function claimAndRefreshStaff(eventId: string, userId: string) {
+  const key = `${eventId}:${userId}`
+  const existing = inFlightClaim.get(key)
+  if (existing) return existing
+
+  const promise = (async () => {
+    const sb = getSupabase()
+    if (!sb) throw new Error('Supabase not available')
+    const claimed = await sb.rpc('claim_event_staff', { p_event_id: eventId })
+    if (claimed.error) throw claimed.error
+
+    const localHasClaim = await db.event_staff
+      .where('event_id').equals(eventId)
+      .and((r) => r.staff_user_id === userId && !r.deleted_at)
+      .count()
+
+    if ((claimed.data as number) > 0 || !localHasClaim) {
+      const remote = supabaseRemote()
+      if (remote) await pushQueue(remote, BATCH_SIZE, true, userId)
+      await pullEventStaffForEvent(eventId)
+      await syncEventPassesNow(eventId, userId)
+    }
+  })()
+
+  inFlightClaim.set(key, promise)
+  try { await promise } finally { inFlightClaim.delete(key) }
 }
 
 

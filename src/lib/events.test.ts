@@ -343,7 +343,7 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
         attendeeName: 'Tunde',
         hasSnackPack: true,
       })
-      expect(res).toEqual({ ok: true, authorizationUrl: 'https://checkout.paystack.com/abc' })
+      expect(res).toEqual({ ok: true, authorizationUrl: 'https://checkout.paystack.com/abc', status: 200 })
       const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
       expect(url).toBe('/api/paystack/initialize')
       expect((init.headers as Record<string, string>).Authorization).toBe('Bearer jwt-token')
@@ -372,7 +372,7 @@ describe('Event Registration, Co-Organizer Invites & Payouts', () => {
         captainEmail: 'captain@example.com',
         captainPhone: '08031234567',
       })
-      expect(res).toEqual({ ok: false, notConfigured: false, error: 'division_full' })
+      expect(res).toEqual({ ok: false, notConfigured: false, error: 'division_full', status: 409 })
       const body = JSON.parse(String((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body)) as Record<string, unknown>
       expect(body).toMatchObject({ product: 'event_team_registration', registration_id: 'reg-1' })
       expect(body).not.toHaveProperty('amount')

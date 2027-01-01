@@ -131,7 +131,7 @@ export function EventTeamRegistrationsSection({
     } finally {
       setLoading(false)
     }
-  }, [canManageEvent, currentUserId, eventId, filterDivision, filterStatus, newDivision])
+  }, [canManageEvent, currentUserId, eventId, filterDivision, filterStatus])
 
   useEffect(() => {
     void loadData()
@@ -368,7 +368,25 @@ export function EventTeamRegistrationsSection({
   }
 
   async function handleConfirmPayment(regId: string) {
+    const team = orgTeams.find((t) => t.id === regId)
+    const division = divisions.find((d) => d.division === team?.division)
+    const effectiveFee = team?.amount_ngn ?? division?.entry_fee_ngn ?? 0
     const ref = (payRefs[regId] ?? '').trim()
+    if (effectiveFee === 0) {
+      setErrMsg(null)
+      setStatusMsg(null)
+      setBusyId('pay-' + regId)
+      try {
+        await confirmTeamPaymentByOrganizer({ registrationId: regId, paymentReference: '' })
+        setStatusMsg('Free entry confirmed.')
+        await loadData()
+      } catch (err) {
+        setErrMsg(formatTeamRegError(err))
+      } finally {
+        setBusyId(null)
+      }
+      return
+    }
     if (!ref) {
       setErrMsg('Enter a payment reference to confirm payment.')
       return
@@ -505,11 +523,14 @@ export function EventTeamRegistrationsSection({
               className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               required
             >
-              {divisions.map((d) => (
-                <option key={d.id} value={d.division}>
-                  {d.division.toUpperCase()} · {formatNaira(d.entry_fee_ngn ?? 0)} · {d.min_players}–{d.max_players} players
-                </option>
-              ))}
+              {divisions.map((d) => {
+                const taken = orgTeams.filter((t) => t.division === d.division && t.payment_status === 'paid').length
+                return (
+                  <option key={d.id} value={d.division}>
+                    {d.division.toUpperCase()} · {formatNaira(d.entry_fee_ngn ?? 0)} · {d.min_players}–{d.max_players} players · {taken}/{d.team_cap} taken
+                  </option>
+                )
+              })}
             </select>
             <input
               type="text"
@@ -558,7 +579,7 @@ export function EventTeamRegistrationsSection({
             You are not added as a player automatically — join from the invite link after payment.
           </p>
           <button type="submit" disabled={busyId === 'create'} className="btn-strong min-h-11 w-full">
-            {busyId === 'create' ? 'Creating…' : 'Register Team · Pay ' + formatNaira(displayFee)}
+            {busyId === 'create' ? 'Creating…' : displayFee === 0 ? 'Register Team · Free' : 'Register Team · Pay ' + formatNaira(displayFee)}
           </button>
         </form>
       )}
@@ -644,7 +665,7 @@ export function EventTeamRegistrationsSection({
                 )}
                 <button
                   type="button"
-                  disabled={busyId === 'checkout-' + team.id || team.amount_ngn === 0}
+                  disabled={busyId === 'checkout-' + team.id}
                   onClick={() => handleCheckCheckout(team.id)}
                   className="btn-strong min-h-11 w-full"
                 >
@@ -653,12 +674,9 @@ export function EventTeamRegistrationsSection({
                     : team.amount_ngn == null
                       ? 'Pay with Paystack'
                       : team.amount_ngn === 0
-                        ? 'Awaiting host confirmation'
+                        ? 'Confirm free entry'
                         : 'Pay ' + formatNaira(team.amount_ngn) + ' with Paystack'}
                 </button>
-                {team.amount_ngn === 0 && (
-                  <p className="type-meta text-muted">This is a free entry — the organizer confirms your spot.</p>
-                )}
                 {divisions.length > 1 && !eventLocked && (
                   <div className="flex gap-2">
                     <select
@@ -667,9 +685,14 @@ export function EventTeamRegistrationsSection({
                       onChange={(e) => setDivisionDrafts((prev) => ({ ...prev, [team.id]: e.target.value }))}
                       className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
                     >
-                      {divisions.map((d) => (
-                        <option key={d.id} value={d.division}>{d.division.toUpperCase()}</option>
-                      ))}
+                      {divisions.map((d) => {
+                        const taken = orgTeams.filter((t) => t.division === d.division && t.payment_status === 'paid').length
+                        return (
+                          <option key={d.id} value={d.division}>
+                            {d.division.toUpperCase()} · {taken}/{d.team_cap} taken
+                          </option>
+                        )
+                      })}
                     </select>
                     <button
                       type="button"
@@ -897,7 +920,7 @@ export function EventTeamRegistrationsSection({
                         onClick={() => handleConfirmPayment(t.id)}
                         className="btn-secondary min-h-11 px-3"
                       >
-                        Confirm paid
+                        {t.amount_ngn === 0 ? 'Confirm free entry' : 'Confirm paid'}
                       </button>
                     </div>
                   )}

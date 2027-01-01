@@ -3,6 +3,7 @@
 // billing column protection, observability RLS, and function grants.
 import { PGlite } from '@electric-sql/pglite'
 import { readFileSync } from 'node:fs'
+import { PREAMBLE } from './sql-preamble.mjs'
 
 const db = new PGlite()
 let failures = 0
@@ -19,19 +20,7 @@ async function as(role, uid, fn) {
 }
 const rows = (r) => (r && r.rows) || []
 
-await db.exec(`
-create schema auth; create schema extensions;
-create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
-grant usage on schema public to anon, authenticated, service_role;
-grant all on schema public to service_role;
-create table auth.users (id uuid primary key default gen_random_uuid(), email text, raw_user_meta_data jsonb default '{}');
-create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
-create function auth.role() returns text language sql stable as $$ select nullif(current_setting('request.jwt.claim.role', true), '') $$;
-grant usage on schema auth to anon, authenticated, service_role;
-grant execute on function auth.uid() to anon, authenticated, service_role;
-grant execute on function auth.role() to anon, authenticated, service_role;
-create publication supabase_realtime;
-`)
+await db.exec(PREAMBLE)
 
 const migrations = [
   'supabase/migrations/0001_initial_schema.sql',
@@ -1688,13 +1677,14 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
     '0032_editable_event_ticket_prices.sql',
     '0033_event_config_and_captain_contact.sql',
     '0034_relax_constraints_and_remove_defaults.sql',
+    '0035_event_ticket_registration_fixes.sql',
   ]
   for (const f of later) {
     const sql = readFileSync('supabase/migrations/' + f, 'utf8')
     await db.exec(sql)
     await db.exec(sql)
   }
-  ok(true, 'migrations 0027-0034 apply twice cleanly (idempotent)')
+  ok(true, 'migrations 0027-0035 apply twice cleanly (idempotent)')
 
   const anonNewTables = await db.query(`
     select count(*)::int n
@@ -1977,6 +1967,310 @@ ok(res[5][0] && res[5][0].reason === 'network' && Number(res[5][0].failures) ===
   )
   const cm = rows(completeM)[0]?.r
   ok(!completeM.error && cm?.ok === true && cm?.items?.length === 2 && cm?.event_id === rulesEvId, 'multi-item marketplace complete returns order lines + event id')
+}
+
+// ---------------------------------------------------------------------------
+// 0035: event ticket registration fixes
+// ---------------------------------------------------------------------------
+{
+  const mkUser = async (email) => {
+    const r = await db.query('insert into auth.users (email) values ($1) returning id', [email])
+    return r.rows[0].id
+  }
+  const hostId = await mkUser('m35-host@test.local')
+  const ownerId = await mkUser('m35-owner@test.local')
+  const otherUserId = await mkUser('m35-other@test.local')
+  const staffEmailId = await mkUser('m35-staff-email@test.local')
+  const staffHandleId = await mkUser('m35-staff-handle@test.local')
+  const nonMatchUserId = await mkUser('m35-nonmatch@test.local')
+  const delegateId = await mkUser('m35-delegate@test.local')
+
+  await db.query("update public.profiles set handle = 'm35handle' where id = $1", [staffHandleId])
+
+  const evRes = await db.query(
+    `insert into public.events (host_user_id, title, event_code, court_name, event_date, status)
+     values ($1, 'Migration 0035 Event', 'M35T01', 'Test Court', now() + interval '7 days', 'open')
+     returning id`,
+    [hostId],
+  )
+  const eventId = evRes.rows[0].id
+
+  const divRes = await db.query(
+    `insert into public.event_divisions
+       (event_id, division, team_cap, entry_fee_ngn, min_players, max_players, coach_counts_toward_cap)
+     values ($1, 'team-null', 16, null, 7, 10, true)
+     returning id`,
+    [eventId],
+  )
+  const divisionNoFeeId = divRes.rows[0].id
+
+  const teamRegRes = await db.query(
+    `insert into public.event_team_registrations
+       (event_id, division, team_name, delegate_user_id, payment_status, amount_ngn)
+     values ($1, 'team-null', 'Null Fee Team', $2, 'pending', null)
+     returning id`,
+    [eventId, delegateId],
+  )
+  const teamRegUnconfId = teamRegRes.rows[0].id
+
+  const staffEmailRow = await db.query(
+    `insert into public.event_staff (event_id, host_user_id, staff_name, staff_contact)
+     values ($1, $2, 'Email Staff', 'M35-Staff-Email@Test.local') returning id`,
+    [eventId, hostId],
+  )
+  const staffEmailRowId = staffEmailRow.rows[0].id
+  const staffHandleRow = await db.query(
+    `insert into public.event_staff (event_id, host_user_id, staff_name, staff_contact)
+     values ($1, $2, 'Handle Staff', '@m35handle') returning id`,
+    [eventId, hostId],
+  )
+  const staffHandleRowId = staffHandleRow.rows[0].id
+  const staffBlankRow = await db.query(
+    `insert into public.event_staff (event_id, host_user_id, staff_name, staff_contact)
+     values ($1, $2, 'Blank Staff', '   ') returning id`,
+    [eventId, hostId],
+  )
+  const staffBlankRowId = staffBlankRow.rows[0].id
+
+  // (a) free_verified insert accepted by host
+  let freeInsertOk = false
+  await as('authenticated', hostId, async () => {
+    try {
+      await db.query(
+        `insert into public.tickets
+           (id, event_id, user_id, ticket_type, attendee_name,
+            hmac_secret, payload_hmac, payload, issuance_source,
+            payment_status, payment_method)
+         values (gen_random_uuid(), $1, $2, 'SPECTATOR_REG', 'Free Ticket',
+                 's', 'h', gen_random_uuid()::text, 'free_verified',
+                 'paid', 'free')`,
+        [eventId, ownerId],
+      )
+      freeInsertOk = true
+    } catch {}
+  })
+  ok(freeInsertOk, 'free_verified insert accepted by host')
+
+  // (b) duplicate paystack_reference across distinct ticket_ids allowed
+  let multiOk = true
+  await as('authenticated', hostId, async () => {
+    for (let i = 0; i < 2; i++) {
+      try {
+        await db.query(
+          `insert into public.tickets
+             (id, event_id, user_id, ticket_type, attendee_name,
+              hmac_secret, payload_hmac, payload, issuance_source,
+              payment_status, paystack_reference)
+           values (gen_random_uuid(), $1, $2, 'SPECTATOR_REG', $3,
+                   's', 'h', gen_random_uuid()::text, 'paystack_verified',
+                   'paid', 'ref-multi')`,
+          [eventId, ownerId, `Ticket ${i}`],
+        )
+      } catch { multiOk = false }
+    }
+  })
+  ok(multiOk, 'duplicate paystack_reference allowed (multi-ticket order)')
+
+  // (p-before-f) unclaimed staff row hidden from prospective staff
+  const [hiddenBefore] = rows(await as('authenticated', staffEmailId, () =>
+    db.query(
+      `select count(*)::int c from public.event_staff where id=$1`,
+      [staffEmailRowId],
+    ),
+  ))
+  ok(hiddenBefore.c === 0, 'unclaimed staff row hidden by event_staff_select')
+
+  // (c) rename_own_ticket owner success
+  const [ownTicket] = rows(await as('authenticated', ownerId, () =>
+    db.query(
+      `select id from public.tickets
+       where user_id=$1 and deleted_at is null
+         and paystack_reference='ref-multi' limit 1`,
+      [ownerId],
+    ),
+  ))
+  await as('authenticated', ownerId, () =>
+    db.query(`select public.rename_own_ticket($1, $2)`, [ownTicket.id, '  Ada O.  ']),
+  )
+  const [afterRename] = rows(await db.query(
+    `select attendee_name from public.tickets where id=$1`, [ownTicket.id]))
+  ok(afterRename.attendee_name === 'Ada O.', 'owner rename trims + persists')
+
+  // (d) rename_own_ticket non-owner rejected
+  let renameRejected = false
+  await as('authenticated', otherUserId, async () => {
+    try {
+      await db.query(`select public.rename_own_ticket($1, $2)`, [ownTicket.id, 'Hijack'])
+    } catch (e) { renameRejected = /ticket_not_found/.test(String(e)) }
+  })
+  ok(renameRejected, 'non-owner rename rejected')
+  const [afterHijack] = rows(await db.query(
+    `select attendee_name from public.tickets where id=$1`, [ownTicket.id]))
+  ok(afterHijack.attendee_name === 'Ada O.', 'non-owner did not mutate row')
+
+  // (e) rename_own_ticket whitespace-only rejected (matches client .trim())
+  let blankRejected = false
+  await as('authenticated', ownerId, async () => {
+    try { await db.query(`select public.rename_own_ticket($1, $2)`, [ownTicket.id, ' \t\r\n ']) }
+    catch (e) { blankRejected = /invalid_name/.test(String(e)) }
+  })
+  ok(blankRejected, 'whitespace-only name rejected')
+
+  // (f) claim_event_staff via email; updated_at bumped so incremental pulls see it
+  const beforeClaim = rows(await db.query(
+    `select updated_at from public.event_staff where id=$1`, [staffEmailRowId]))[0].updated_at
+  await new Promise((r) => setTimeout(r, 20)) // ensure distinct now()
+  const [claimEmail] = rows(await as('authenticated', staffEmailId, () =>
+    db.query(`select public.claim_event_staff($1) as n`, [eventId])))
+  ok(claimEmail.n === 1, 'claim_event_staff via email returns 1')
+  const emailRow = rows(await db.query(
+    `select staff_user_id, updated_at from public.event_staff where id=$1`, [staffEmailRowId]))[0]
+  ok(emailRow.staff_user_id === staffEmailId, 'email staff row claimed')
+  ok(new Date(emailRow.updated_at) > new Date(beforeClaim),
+    'claim_event_staff bumps updated_at')
+
+  // (p-after-f) row is visible once claimed
+  const [visibleAfter] = rows(await as('authenticated', staffEmailId, () =>
+    db.query(
+      `select count(*)::int c from public.event_staff where id=$1`,
+      [staffEmailRowId],
+    ),
+  ))
+  ok(visibleAfter.c === 1, 'claimed staff row visible after claim_event_staff')
+
+  // (g) claim_event_staff via legacy '@handle' contact
+  const [claimHandle] = rows(await as('authenticated', staffHandleId, () =>
+    db.query(`select public.claim_event_staff($1) as n`, [eventId])))
+  ok(claimHandle.n === 1, 'claim_event_staff via @handle returns 1')
+
+  // (h) claim_event_staff does not touch blank-contact rows
+  const [blankRow] = rows(await db.query(
+    `select staff_user_id from public.event_staff where id=$1`, [staffBlankRowId]))
+  ok(blankRow.staff_user_id === null, 'blank contact row not claimed')
+
+  // (i) claim_event_staff second call returns 0 (idempotent)
+  const [secondClaim] = rows(await as('authenticated', staffEmailId, () =>
+    db.query(`select public.claim_event_staff($1) as n`, [eventId])))
+  ok(secondClaim.n === 0, 'second claim_event_staff returns 0')
+
+  // (j) claim_event_staff non-matching user returns 0, no mutation
+  const [nonMatch] = rows(await as('authenticated', nonMatchUserId, () =>
+    db.query(`select public.claim_event_staff($1) as n`, [eventId])))
+  ok(nonMatch.n === 0, 'non-matching claim_event_staff returns 0')
+  const [nonMatchRow] = rows(await db.query(
+    `select staff_user_id from public.event_staff where id=$1`, [staffEmailRowId]))
+  ok(nonMatchRow.staff_user_id === staffEmailId,
+    'non-matching claim did not overwrite staff_user_id')
+
+  // (k) claimed staff now see event tickets via RLS
+  const [visible] = rows(await as('authenticated', staffEmailId, () =>
+    db.query(`select count(*)::int c from public.tickets where event_id=$1`, [eventId])))
+  ok(visible.c > 0, 'claimed staff can select event tickets')
+
+  // (l) confirm_event_team_payment body contains amount_required
+  //     (PGlite caches replaced bodies within a session — check the def
+  //      directly here; runtime guard coverage is in sql-test-behavioral.mjs)
+  const [fnDef] = rows(await db.query(
+    `select pg_get_functiondef(
+       'public.confirm_event_team_payment(uuid,text,integer)'::regprocedure) as d`))
+  ok(/amount_required/.test(fnDef.d),
+    'confirm_event_team_payment def contains amount_required guard')
+
+  // (m) grants: anon/PUBLIC cannot execute any of the new RPCs
+  const [grants] = rows(await db.query(`
+    select
+      has_function_privilege('anon',      'public.rename_own_ticket(uuid,text)', 'EXECUTE') as r_anon,
+      has_function_privilege('public',    'public.rename_own_ticket(uuid,text)', 'EXECUTE') as r_pub,
+      has_function_privilege('anon',      'public.claim_event_staff(uuid)',      'EXECUTE') as c_anon,
+      has_function_privilege('public',    'public.claim_event_staff(uuid)',      'EXECUTE') as c_pub,
+      has_function_privilege('anon',      'public.event_ticket_issued_counts(uuid)', 'EXECUTE') as s_anon,
+      has_function_privilege('public',    'public.event_ticket_issued_counts(uuid)', 'EXECUTE') as s_pub,
+      has_function_privilege('anon',      'public.confirm_event_team_payment(uuid,text,integer)', 'EXECUTE') as p_anon,
+      has_function_privilege('public',    'public.confirm_event_team_payment(uuid,text,integer)', 'EXECUTE') as p_pub
+  `))
+  ok(!grants.r_anon && !grants.r_pub, 'rename_own_ticket not executable by anon/PUBLIC')
+  ok(!grants.c_anon && !grants.c_pub, 'claim_event_staff not executable by anon/PUBLIC')
+  ok(!grants.s_anon && !grants.s_pub, 'event_ticket_issued_counts not executable by anon/PUBLIC')
+  ok(!grants.p_anon && !grants.p_pub, 'confirm_event_team_payment not executable by anon/PUBLIC')
+
+  // (n) event_ticket_issued_counts snack pack cases:
+  //     SNACK_PACK ticket_type (has_snack_pack=false) AND
+  //     SPECTATOR_REG with has_snack_pack=true both count.
+  await as('authenticated', hostId, async () => {
+    await db.query(
+      `insert into public.tickets
+         (id, event_id, user_id, ticket_type, attendee_name,
+          hmac_secret, payload_hmac, payload, issuance_source,
+          payment_status, payment_method, has_snack_pack)
+       values
+         (gen_random_uuid(), $1, $2, 'SNACK_PACK', 'Snack only',
+          's', 'h', gen_random_uuid()::text, 'paystack_verified',
+          'paid', 'paystack', false),
+         (gen_random_uuid(), $1, $2, 'SPECTATOR_REG', 'Reg with snack',
+          's', 'h', gen_random_uuid()::text, 'paystack_verified',
+          'paid', 'paystack', true)`,
+      [eventId, ownerId],
+    )
+  })
+  const [stock] = rows(await db.query(
+    `select * from public.event_ticket_issued_counts($1)`, [eventId]))
+  const [snackExpected] = rows(await db.query(
+    `select count(*)::int c from public.tickets
+     where event_id=$1 and deleted_at is null
+       and coalesce(payment_status,'paid')<>'refunded'
+       and (ticket_type='SNACK_PACK' or coalesce(has_snack_pack,false))`,
+    [eventId],
+  ))
+  ok(Number(stock.snack_pack) === snackExpected.c,
+    'issued counts snack_pack matches SNACK_PACK OR has_snack_pack')
+
+  // (o) event_ticket_issued_counts excludes refunded and deleted
+  await as('authenticated', hostId, () =>
+    db.query(
+      `update public.tickets set payment_status='refunded'
+       where paystack_reference='ref-multi'`,
+    ),
+  )
+  const [stockAfter] = rows(await db.query(
+    `select * from public.event_ticket_issued_counts($1)`, [eventId]))
+  const [regExpected] = rows(await db.query(
+    `select count(*)::int c from public.tickets
+     where event_id=$1 and ticket_type='SPECTATOR_REG'
+       and deleted_at is null and coalesce(payment_status,'paid')<>'refunded'`,
+    [eventId],
+  ))
+  ok(Number(stockAfter.spectator_reg) === regExpected.c,
+    'issued counts exclude refunded and deleted')
+
+  // (q) issued counts RPC rejects non-staff caller
+  let countsForbidden = false
+  await as('authenticated', nonMatchUserId, async () => {
+    try {
+      await db.query(`select * from public.event_ticket_issued_counts($1)`, [eventId])
+    } catch (e) { countsForbidden = /forbidden/.test(String(e)) }
+  })
+  ok(countsForbidden, 'event_ticket_issued_counts rejects non-staff')
+
+  // (r) organizer free-manual reference is deterministic + idempotent
+  //     Smoke test only for confirm_event_team_payment(…, 0) — runtime
+  //     verification of the new guards lives in sql-test-behavioral.mjs.
+  const orgFreeRef = 'free_manual:' + teamRegUnconfId
+  const [orgFreeFirst] = rows(await as('authenticated', hostId, () =>
+    db.query(
+      `select payment_status, payment_reference, amount_ngn
+         from public.confirm_event_team_payment($1, $2, 0)`,
+      [teamRegUnconfId, orgFreeRef],
+    ),
+  ))
+  ok(orgFreeFirst.payment_status === 'paid', 'organizer free confirm marks paid')
+  ok(orgFreeFirst.amount_ngn === 0, 'organizer free confirm amount is 0')
+  const [orgFreeReplay] = rows(await as('authenticated', hostId, () =>
+    db.query(
+      `select payment_status from public.confirm_event_team_payment($1, $2, 0)`,
+      [teamRegUnconfId, orgFreeRef],
+    ),
+  ))
+  ok(orgFreeReplay.payment_status === 'paid', 'organizer free replay is idempotent')
 }
 
 console.log('\n' + (checks - failures) + '/' + checks + ' checks passed')

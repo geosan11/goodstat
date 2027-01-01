@@ -33,6 +33,12 @@ function makeLookups(overrides: Partial<EventCheckoutLookups> = {}): EventChecko
     checkTeamCheckoutEligibility: async () => ({ eligible: true, block_reason: null, amount_ngn: 50_000 }),
     reserveTicketOrder: async () => ({ ok: true }),
     completeTicketOrder: async () => ({ ok: true }),
+    getDivisionEntryFee: async () => null,
+    getEventTicketOrderByReference: async () => null,
+    listTicketsByOrderId: async () => [],
+    issueVerifiedEventTicket: async () => ({ ticket_id: 'tk-' + crypto.randomUUID() }),
+    confirmEventTeamRegistrationPayment: async () => ({ ok: true }),
+    updateEventRegistrationFreePaid: async () => ({ ok: true }),
     ...overrides,
   }
 }

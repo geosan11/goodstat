@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
+import QRCode from 'qrcode'
 import {
   buildTournamentBackupCsv,
   computeTournamentProgress,
@@ -8,7 +9,6 @@ import {
   eventTicketStockCaps,
   eventTicketStockRemaining,
   eventTicketTierPrices,
-  expandTicketOrderItems,
   formatTicketTierLabel,
   PURCHASABLE_TICKET_TIERS,
   TICKET_TIER_FULL_NAMES,
@@ -16,14 +16,15 @@ import {
   type PurchasableTicketTier,
 } from '../lib/tickets'
 import { formatNaira, startEventTicketCheckout } from '../lib/events'
+import { renameOwnTicket } from '../lib/actions/renameTicket'
 import { useAuth } from '../auth/AuthProvider'
 import {
   addEventStaffLocal,
   issueEventTicketLocal,
   removeEventStaffLocal,
-  updateEventTicketNameLocal,
   updateEventLocal,
 } from '../db/dexie'
+import { syncEventPassesNow } from '../lib/sync'
 import type {
   BracketMatch,
   EventRegistration,
@@ -45,6 +46,7 @@ interface TicketsProps {
   ownRegistrationId: string | null
   defaultAttendeeName: string
   userEmail: string | null
+  viewerUserId: string | null
   actorUserId: string
   isHost: boolean
   canAccessScanner: boolean
@@ -54,18 +56,34 @@ interface TicketsProps {
   openSheetSignal?: number
 }
 
-/** Hide the floating bottom navigation while the focused ticket sheet is open. */
-function notifyTicketSheet(open: boolean) {
-  if (typeof window === 'undefined') return
-  window.dispatchEvent(new CustomEvent('goodstat:ticket-sheet', { detail: { open } }))
+function QrImage({ value, size = 200 }: { value: string; size?: number }) {
+  const [dataUrl, setDataUrl] = useState<string | null>(null)
+  useEffect(() => {
+    QRCode.toDataURL(value, { width: size, margin: 1 })
+      .then(setDataUrl)
+      .catch(() => setDataUrl(null))
+  }, [value, size])
+  if (!dataUrl) return <div className="qr-placeholder" style={{ width: size, height: size }} />
+  return <img src={dataUrl} alt="Pass QR code" width={size} height={size} />
 }
 
-function TicketPasses({
+async function saveToPhotos(payload: string) {
+  const canvas = document.createElement('canvas')
+  await QRCode.toCanvas(canvas, payload, { width: 400 })
+  const link = document.createElement('a')
+  link.download = `pass-${payload.slice(0, 8)}.png`
+  link.href = canvas.toDataURL('image/png')
+  link.click()
+}
+
+export function TicketPasses({
   event,
   ownTickets,
+  viewerUserId,
 }: {
   event: GoodstatEvent
   ownTickets: readonly EventTicket[]
+  viewerUserId: string | null
 }) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draftName, setDraftName] = useState('')
@@ -105,21 +123,27 @@ function TicketPasses({
   }
 
   async function saveName(ticket: EventTicket) {
+    if (!viewerUserId || ticket.user_id !== viewerUserId) {
+      setNotice('You can only rename your own tickets.')
+      return
+    }
     if (!draftName.trim()) {
       setNotice('Enter the pass holder name.')
       return
     }
     setBusyId(ticket.id)
     setNotice(null)
-    try {
-      await updateEventTicketNameLocal({ ticketId: ticket.id, attendeeName: draftName })
+    const result = await renameOwnTicket(ticket.id, draftName)
+    if (result === 'ok') {
       setEditingId(null)
       setNotice('Pass name updated.')
-    } catch (ex) {
-      setNotice(ex instanceof Error ? ex.message : 'Could not update the pass name.')
-    } finally {
-      setBusyId(null)
+    } else if (result === 'queued') {
+      setEditingId(null)
+      setNotice('Saved locally — will sync.')
+    } else {
+      setNotice('Could not save name. Try again.')
     }
+    setBusyId(null)
   }
 
   if (ownTickets.length === 0) return null
@@ -192,22 +216,36 @@ function TicketPasses({
                         <span className="font-extrabold text-fg">{t.attendee_name}</span>
                         <div className="flex items-center gap-2">
                           <span className="font-semibold text-muted tabular-nums">{formatNaira(t.amount_ngn)}</span>
-                          <button
-                            type="button"
-                            onClick={() => { setDraftName(t.attendee_name); setEditingId(t.id) }}
-                            className="text-[11px] font-bold text-brand underline underline-offset-2"
-                            data-testid="edit-pass-name-btn"
-                          >
-                            Edit name
-                          </button>
+                          {!!viewerUserId && t.user_id === viewerUserId && (
+                            <button
+                              type="button"
+                              onClick={() => { setDraftName(t.attendee_name); setEditingId(t.id) }}
+                              className="text-[11px] font-bold text-brand underline underline-offset-2"
+                              data-testid="edit-pass-name-btn"
+                            >
+                              Edit name
+                            </button>
+                          )}
                         </div>
                       </div>
                     )}
                     <div className="rounded-xl border border-line bg-surface-2 px-3 py-2">
                       <p className="text-[10px] font-bold uppercase tracking-wider text-muted">QR Pass Code</p>
+                      <QrImage value={t.payload} size={200} />
                       <p className="mt-0.5 break-all font-mono text-xs font-bold text-fg" data-testid="ticket-qr-payload">
                         {t.payload}
                       </p>
+                      <details className="mt-2">
+                        <summary className="text-[11px] cursor-pointer font-semibold text-brand">Manual entry code</summary>
+                        <code className="block mt-1 break-all text-[10px] font-mono text-muted">{t.payload}</code>
+                      </details>
+                      <button
+                        type="button"
+                        onClick={() => void saveToPhotos(t.payload)}
+                        className="mt-2 btn-secondary min-h-10 w-full text-xs"
+                      >
+                        Save to photos
+                      </button>
                     </div>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
@@ -262,37 +300,64 @@ function TicketPasses({
 export function EventTicketsSection({
   event,
   tickets,
-  ownTickets,
   defaultAttendeeName,
   userEmail,
+  viewerUserId,
   readOnly = false,
   openSheetSignal = 0,
 }: TicketsProps) {
   const { session } = useAuth()
   const [sheetOpen, setSheetOpen] = useState(false)
+  const sheetRef = useRef<HTMLDivElement>(null)
   const [quantities, setQuantities] = useState<Record<PurchasableTicketTier, number>>({
     SPECTATOR_REG: 1,
     SPECTATOR_VIP: 0,
     SNACK_PACK: 0,
   })
+  const [sameNameForAll, setSameNameForAll] = useState(true)
+  const [perUnitNames, setPerUnitNames] = useState<Record<number, string>>({})
   const [buyerEmail, setBuyerEmail] = useState(userEmail ?? '')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const [stock, setStock] = useState<{ spectator_reg: number; spectator_vip: number; snack_pack: number } | null>(null)
+  const [stockLoading, setStockLoading] = useState(false)
+  const idempotencyKeyRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (userEmail && !buyerEmail) setBuyerEmail(userEmail)
   }, [buyerEmail, userEmail])
+
+  // Focus trap + scroll lock
   useEffect(() => {
     if (!sheetOpen) return
-    notifyTicketSheet(true)
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheetOpen(false) }
-    window.addEventListener('keydown', onKey)
+    const el = sheetRef.current
+    if (el) el.focus()
+    document.body.style.overflow = 'hidden'
+    const closeBtn = el?.querySelector<HTMLButtonElement>('[data-close]')
+    closeBtn?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSheetOpen(false)
+      if (e.key === 'Tab' && el) {
+        const focusables = el.querySelectorAll<HTMLElement>(
+          'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])',
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault(); last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault(); first.focus()
+        }
+      }
+    }
+    document.addEventListener('keydown', onKey)
     return () => {
-      window.removeEventListener('keydown', onKey)
-      notifyTicketSheet(false)
+      document.body.style.overflow = ''
+      document.removeEventListener('keydown', onKey)
     }
   }, [sheetOpen])
-  useEffect(() => () => notifyTicketSheet(false), [])
+
   useEffect(() => {
     if (openSheetSignal > 0) {
       setNotice(null)
@@ -300,11 +365,38 @@ export function EventTicketsSection({
     }
   }, [openSheetSignal])
 
+  // Async stock via RPC — hides counts for non-staff spectators
+  useEffect(() => {
+    if (!viewerUserId) return
+    let cancelled = false
+    setStockLoading(true)
+    void (async () => {
+      try {
+        const { data, error } = await (window as any).supabase?.rpc?.('event_ticket_issued_counts', { p_event_id: event.id })
+        if (!cancelled && !error && data) {
+          setStock(data as { spectator_reg: number; spectator_vip: number; snack_pack: number })
+        }
+      } catch { /* non-staff → hidden */ } finally {
+        if (!cancelled) setStockLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [event.id, viewerUserId])
+
   const effectiveName = defaultAttendeeName
-  const remaining = eventTicketStockRemaining(event, tickets)
   const ticketPrices = eventTicketTierPrices(event)
   const maxPerOrder = eventTicketMaxPerOrder(event)
-  const maxForTier = (tier: PurchasableTicketTier) => Math.min(remaining[tier], maxPerOrder)
+  const remainingFromRpc = stock ? {
+    SPECTATOR_REG: stock.spectator_reg,
+    SPECTATOR_VIP: stock.spectator_vip,
+    SNACK_PACK: stock.snack_pack,
+  } : null
+  const maxForTier = (tier: PurchasableTicketTier) => {
+    const rpcRemaining = remainingFromRpc?.[tier as keyof typeof remainingFromRpc]
+    const localRemaining = eventTicketStockRemaining(event, tickets)[tier]
+    const cap = rpcRemaining != null ? rpcRemaining : localRemaining
+    return Math.min(cap, maxPerOrder)
+  }
   const selectedItems = PURCHASABLE_TICKET_TIERS
     .filter((tier) => quantities[tier] > 0 && maxForTier(tier) > 0)
     .map((tier) => ({ tier, qty: quantities[tier] }))
@@ -313,6 +405,21 @@ export function EventTicketsSection({
     ? selectedItems.reduce((sum, item) => sum + ticketPrices[item.tier] * item.qty, 0)
     : 0
   const emailValid = EMAIL_RE.test(buyerEmail.trim())
+
+  // Idempotency key per cart signature — persists until Dexie confirms ticket IDs
+  const cartSignature = useMemo(() =>
+    JSON.stringify(
+      selectedItems.map(i => ({ tier: i.tier, qty: i.qty })).sort((a, b) => a.tier.localeCompare(b.tier)),
+    ),
+    [selectedItems],
+  )
+
+  const idempotencyKey = useMemo(() => {
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = crypto.randomUUID()
+    }
+    return idempotencyKeyRef.current
+  }, [cartSignature])
 
   function changeQty(tier: PurchasableTicketTier, delta: number) {
     setQuantities((prev) => {
@@ -329,20 +436,65 @@ export function EventTicketsSection({
     setBusy(true)
     setNotice(null)
     try {
-      const names = expandTicketOrderItems(selectedItems).map(() => effectiveName.trim())
+      const attendeeNames: string[] = []
+      for (const item of selectedItems) {
+        for (let i = 0; i < item.qty; i++) {
+          const idx = attendeeNames.length
+          if (sameNameForAll) {
+            attendeeNames.push((effectiveName.trim() || 'Player').slice(0, 80))
+          } else {
+            attendeeNames.push((perUnitNames[idx]?.trim() || effectiveName.trim() || 'Player').slice(0, 80))
+          }
+        }
+      }
+
       const res = await startEventTicketCheckout(session?.access_token ?? null, {
         eventId: event.id,
         attendeeName: effectiveName.trim(),
         buyerEmail: buyerEmail.trim(),
         items: selectedItems,
-        attendeeNames: names,
+        attendeeNames,
+        idempotency_key: idempotencyKey,
         callbackUrl: window.location.origin + '/events/' + event.id + '?payment=callback',
       })
+
       if (res.ok && res.authorizationUrl) {
+        sessionStorage.removeItem(`checkout_idem:${event.id}:${cartSignature}`)
         window.location.assign(res.authorizationUrl)
         return
       }
-      setNotice(res.error ?? 'Could not start Paystack checkout. Please try again.')
+
+      if (res.ok && res.free) {
+        setSheetOpen(false)
+        // Clear idempotency key only if Dexie confirms all ticket IDs
+        const existing = await (window as any).db?.tickets?.bulkGet?.(res.ticket_ids ?? [])
+        const allPresentBool = existing?.every(Boolean) ?? false
+        if (allPresentBool) {
+          sessionStorage.removeItem(`checkout_idem:${event.id}:${cartSignature}`)
+        }
+        await syncEventPassesNow(event.id, session?.user?.id ?? null)
+        setNotice('Free tickets confirmed — your passes are ready.')
+        return
+      }
+
+      if (res.status === 409 && res.error === 'idempotency_conflict') {
+        sessionStorage.removeItem(`checkout_idem:${event.id}:${cartSignature}`)
+        idempotencyKeyRef.current = crypto.randomUUID()
+        setNotice('Cart changed — refreshing.')
+        return
+      }
+
+      if (res.status === 409 && (
+        res.error === 'ORDER_FAILED' || res.error === 'ORDER_ABANDONED' || res.error === 'INSUFFICIENT_STOCK'
+      )) {
+        idempotencyKeyRef.current = crypto.randomUUID()
+        setNotice(res.error === 'INSUFFICIENT_STOCK'
+          ? 'Some tickets just sold out — adjust quantities.'
+          : res.error ?? 'Order could not be completed. Start a new order.')
+        return
+      }
+
+      setNotice(res.error ?? 'Could not start checkout. Please try again.')
     } catch (ex) {
       setNotice(ex instanceof Error ? ex.message : 'Could not start checkout. Please try again.')
     } finally {
@@ -354,8 +506,6 @@ export function EventTicketsSection({
 
   return (
     <div className="space-y-4">
-      <TicketPasses event={event} ownTickets={ownTickets} />
-
       {!readOnly && (
         <div className="card space-y-2.5" data-testid="ticket-entry-card">
           {ticketPrices ? (
@@ -366,36 +516,44 @@ export function EventTicketsSection({
                   {anyAvailable ? 'Registration Open' : 'Sold out'}
                 </span>
               </div>
-              <ul className="space-y-1.5">
-                {PURCHASABLE_TICKET_TIERS.map((tier) => {
-                  const left = remaining[tier]
-                  return (
-                    <li key={tier} className="flex items-start justify-between gap-3 text-xs">
-                      <div className="min-w-0">
-                        <p className="font-extrabold text-fg">{formatTicketTierLabel(tier)}</p>
-                        <p className="mt-0.5 text-[11px] leading-snug text-muted">{eventTicketBenefit(event, tier)}</p>
-                      </div>
-                      <div className="shrink-0 text-right">
-                        <p className="font-black tabular-nums text-fg">{formatNaira(ticketPrices[tier])}</p>
-                        {left <= 0 ? (
-                          <p className="text-[10px] font-bold text-danger">Sold out</p>
-                        ) : left <= 10 ? (
-                          <p className="text-[10px] font-bold text-warn">Only {left} left</p>
-                        ) : null}
-                      </div>
-                    </li>
-                  )
-                })}
-              </ul>
-              <button
-                type="button"
-                data-testid="open-ticket-sheet-btn"
-                disabled={!anyAvailable}
-                onClick={() => { setNotice(null); setSheetOpen(true) }}
-                className="btn-primary min-h-12 w-full text-sm"
-              >
-                {anyAvailable ? 'Get Tickets' : 'Tickets sold out'}
-              </button>
+              {stockLoading ? (
+                <p className="text-[11px] text-muted">Loading stock…</p>
+              ) : (
+                <>
+                  <ul className="space-y-1.5">
+                    {PURCHASABLE_TICKET_TIERS.map((tier) => {
+                      const left = maxForTier(tier)
+                      return (
+                        <li key={tier} className="flex items-start justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <p className="font-extrabold text-fg">{formatTicketTierLabel(tier)}</p>
+                            <p className="mt-0.5 text-[11px] leading-snug text-muted">{eventTicketBenefit(event, tier)}</p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="font-black tabular-nums text-fg">{formatNaira(ticketPrices[tier])}</p>
+                            {remainingFromRpc !== null ? (
+                              left <= 0 ? (
+                                <p className="text-[10px] font-bold text-danger">Sold out</p>
+                              ) : left <= 10 ? (
+                                <p className="text-[10px] font-bold text-warn">Only {left} left</p>
+                              ) : null
+                            ) : null}
+                          </div>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                  <button
+                    type="button"
+                    data-testid="open-ticket-sheet-btn"
+                    disabled={!anyAvailable}
+                    onClick={() => { setNotice(null); setSheetOpen(true) }}
+                    className="btn-primary min-h-12 w-full text-sm"
+                  >
+                    {anyAvailable ? 'Get Tickets' : 'Tickets sold out'}
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <div className="space-y-2" role="alert" data-testid="ticket-pricing-error">
@@ -423,12 +581,14 @@ export function EventTicketsSection({
       {sheetOpen && (
         <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/55 sm:items-center sm:p-4" onClick={() => { if (!busy) setSheetOpen(false) }}>
           <div
+            ref={sheetRef}
             role="dialog"
             aria-modal="true"
             aria-labelledby="ticket-sheet-title"
             data-testid="ticket-sheet"
             className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:rounded-3xl"
             onClick={(e) => e.stopPropagation()}
+            tabIndex={-1}
           >
             <div className="flex items-center justify-between gap-2 border-b border-line px-4 py-3">
               <div>
@@ -438,6 +598,7 @@ export function EventTicketsSection({
               <button
                 type="button"
                 aria-label="Close ticket sheet"
+                data-close
                 disabled={busy}
                 onClick={() => setSheetOpen(false)}
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
@@ -474,11 +635,47 @@ export function EventTicketsSection({
                       <p role="alert" className="text-[11px] font-semibold text-danger">Enter a valid email address.</p>
                     )}
 
+                    <label className="block text-xs font-semibold text-muted flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={sameNameForAll}
+                        onChange={(e) => setSameNameForAll(e.target.checked)}
+                      />
+                      Same name for all passes
+                    </label>
+
+                    {!sameNameForAll && (
+                      <div className="space-y-2">
+                        {selectedItems.map((item, itemIdx) => {
+                          const startIdx = selectedItems.slice(0, itemIdx).reduce((s, it) => s + it.qty, 0)
+                          return (
+                            <div key={item.tier} className="space-y-1 text-xs">
+                              <p className="font-extrabold text-fg">{formatTicketTierLabel(item.tier)} × {item.qty}</p>
+                              {Array.from({ length: item.qty }).map((_, uIdx) => {
+                                const globalIdx = startIdx + uIdx
+                                return (
+                                  <input
+                                    key={globalIdx}
+                                    type="text"
+                                    className="input mt-0.5 min-h-10 text-sm"
+                                    placeholder="Attendee name"
+                                    value={perUnitNames[globalIdx] ?? ''}
+                                    onChange={(e) => setPerUnitNames({ ...perUnitNames, [globalIdx]: e.target.value })}
+                                    maxLength={80}
+                                  />
+                                )
+                              })}
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+
                     <div className="space-y-2" data-testid="ticket-tier-steppers">
                       {PURCHASABLE_TICKET_TIERS.map((tier) => {
                         const qty = quantities[tier]
                         const max = maxForTier(tier)
-                        const left = remaining[tier]
+                        const left = remainingFromRpc?.[tier as keyof typeof remainingFromRpc] ?? eventTicketStockRemaining(event, tickets)[tier]
                         const label = formatTicketTierLabel(tier)
                         return (
                           <div
@@ -531,17 +728,9 @@ export function EventTicketsSection({
                       })}
                     </div>
 
-                    <details className="rounded-xl border border-line bg-surface-2/40 px-3 py-2" data-testid="ticket-whats-included">
-                      <summary className="flex min-h-9 cursor-pointer items-center text-xs font-extrabold text-fg">
-                        What&apos;s included
-                      </summary>
-                      <ul className="mt-1.5 list-disc space-y-1 pl-4 text-[11px] leading-relaxed text-muted">
-                        <li>{formatTicketTierLabel('SPECTATOR_REG')}: {eventTicketBenefit(event, 'SPECTATOR_REG')}</li>
-                        <li>{formatTicketTierLabel('SPECTATOR_VIP')}: {eventTicketBenefit(event, 'SPECTATOR_VIP')}</li>
-                        <li>{formatTicketTierLabel('SNACK_PACK')}: {eventTicketBenefit(event, 'SNACK_PACK')}</li>
-                        <li>Each pass has its own QR code for single-use gate check-in.</li>
-                      </ul>
-                    </details>
+                    <p className="text-[10px] text-muted">
+                      Each pass has its own QR code for single-use gate check-in.
+                    </p>
                   </>
                 )}
               </div>
@@ -574,7 +763,9 @@ export function EventTicketsSection({
                       ? 'Opening Paystack…'
                       : totalItems === 0
                         ? 'Choose tickets'
-                        : 'Pay ' + formatNaira(totalPrice) + ' with Paystack'}
+                        : totalPrice === 0
+                          ? 'Claim free tickets'
+                          : 'Pay ' + formatNaira(totalPrice) + ' with Paystack'}
                 </button>
               </div>
             </form>
@@ -602,6 +793,7 @@ export function EventHostToolsSection({
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
 
+  const [manualAttendeeName, setManualAttendeeName] = useState('')
   const [staffName, setStaffName] = useState('')
   const [staffContact, setStaffContact] = useState('')
   const [staffRole, setStaffRole] = useState<EventStaffRole>('staff')
@@ -628,10 +820,10 @@ export function EventHostToolsSection({
   const ticketPrices = eventTicketTierPrices(event)
   const stockCaps = eventTicketStockCaps(event)
   const maxPerOrder = eventTicketMaxPerOrder(event)
-  const effectiveName = defaultAttendeeName || 'Guest'
+  const effectiveName = manualAttendeeName.trim() || defaultAttendeeName || 'Guest'
 
   async function handleHostManualIssue(ticketType: 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK') {
-    if (!isHost || !effectiveName.trim()) return
+    if (!isHost || !manualAttendeeName.trim()) return
     if (!ticketPrices) {
       setNotice('Set ticket prices before issuing passes.')
       return
@@ -655,6 +847,7 @@ export function EventHostToolsSection({
         audit_note: 'Host manual cash/transfer override',
       })
       setNotice('Host issued pass: ' + created.payload)
+      setManualAttendeeName('')
     } catch (ex) {
       setNotice(ex instanceof Error ? ex.message : 'Could not issue ticket.')
     } finally {
@@ -888,15 +1081,25 @@ export function EventHostToolsSection({
           <p className="text-xs text-muted">
             Use only after verifying cash/transfer. Issues an audited QR pass.
           </p>
+          <label className="block text-[11px] font-semibold text-muted">
+            Attendee name
+            <input
+              className="input mt-1 min-h-10 text-sm"
+              value={manualAttendeeName}
+              onChange={(e) => setManualAttendeeName(e.target.value)}
+              placeholder="Walk-in attendee name"
+              maxLength={80}
+            />
+          </label>
           {ticketPrices ? (
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
                 Issue Regular {formatNaira(ticketPrices.SPECTATOR_REG)}
               </button>
-              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
                 Issue VIP {formatNaira(ticketPrices.SPECTATOR_VIP)}
               </button>
-              <button type="button" disabled={busy || !effectiveName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
                 Issue Fuel Pack {formatNaira(ticketPrices.SNACK_PACK)}
               </button>
             </div>

@@ -9,7 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run",
-    "test:sql": "node scripts/sql-test.mjs",
+    "test:sql": "node scripts/sql-test.mjs && node scripts/sql-test-behavioral.mjs",
     "typecheck": "tsc -b",
     "icons": "node scripts/gen-icons.mjs",
     "check": "npm run lint && npm run typecheck && npm test && npm run test:sql && npm run build",
@@ -27,6 +27,7 @@
     "dexie": "^4.4.7",
     "dexie-react-hooks": "^4.4.0",
     "leaflet": "^1.9.4",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"
@@ -51,6 +52,7 @@
     "typescript": "~7.1.2",
     "vite": "^8.4.5",
     "vite-plugin-pwa": "^2.0.0",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@types/qrcode": "^1.5.5"
   }
 }

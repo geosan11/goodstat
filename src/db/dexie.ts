@@ -36,7 +36,7 @@ import {
   type R16SlotRef,
 } from '../lib/bracket'
 import {
-  buildQrPayload, generateTicketHmacSecret, validatePassOffline, type OfflineValidationResult,
+  buildQrPayload, generateTicketHmacSecret, MAX_TICKETS_PER_TIER_PER_ORDER, validatePassOffline, type OfflineValidationResult,
 } from '../lib/tickets'
 import type { TicketIssuanceSource } from '../lib/types'
 import {
@@ -1464,7 +1464,7 @@ export async function createEventLocal(input: {
     ticket_benefit_reg: input.ticket_benefit_reg?.trim() || 'General admission and gate entry.',
     ticket_benefit_vip: input.ticket_benefit_vip?.trim() || 'Front-row seat and priority gate entry.',
     ticket_benefit_snack: input.ticket_benefit_snack?.trim() || 'One court-side fuel pack (snack + drink).',
-    max_tickets_per_order: Math.max(1, Math.min(50, Math.round(Number(input.max_tickets_per_order) || 10))),
+    max_tickets_per_order: Math.max(1, Math.min(MAX_TICKETS_PER_TIER_PER_ORDER, Math.round(Number(input.max_tickets_per_order) || MAX_TICKETS_PER_TIER_PER_ORDER))),
     prize_percent: resolvePrizePercent(input.competition_rules?.prize_percent),
     roster_min_players: rosterBoundsFromRules(input.competition_rules).min,
     roster_max_players: rosterBoundsFromRules(input.competition_rules).max,
@@ -1535,7 +1535,7 @@ export async function updateEventLocal(
       ...(patch.ticket_benefit_reg !== undefined ? { ticket_benefit_reg: patch.ticket_benefit_reg?.trim() || null } : {}),
       ...(patch.ticket_benefit_vip !== undefined ? { ticket_benefit_vip: patch.ticket_benefit_vip?.trim() || null } : {}),
       ...(patch.ticket_benefit_snack !== undefined ? { ticket_benefit_snack: patch.ticket_benefit_snack?.trim() || null } : {}),
-      ...(patch.max_tickets_per_order !== undefined ? { max_tickets_per_order: Math.max(1, Math.min(50, Math.round(Number(patch.max_tickets_per_order ?? 10)))) } : {}),
+      ...(patch.max_tickets_per_order !== undefined ? { max_tickets_per_order: Math.max(1, Math.min(MAX_TICKETS_PER_TIER_PER_ORDER, Math.round(Number(patch.max_tickets_per_order ?? MAX_TICKETS_PER_TIER_PER_ORDER)))) } : {}),
       updated_at: ts,
       _dirty: 1,
     }
@@ -2512,18 +2512,19 @@ export async function updateEventTicketNameLocal(input: {
   ticketId: string
   attendeeName: string
   actorUserId?: string | null
-}): Promise<LocalEventTicket> {
+}): Promise<LocalEventTicket | null> {
   const name = input.attendeeName.trim().slice(0, 80)
-  if (!name) throw new Error('Attendee name is required.')
+  if (!name) return null
   const existing = await db.tickets.get(input.ticketId)
-  if (!existing) throw new Error('Pass not found.')
-  const ts = nowIso()
-  const updated: LocalEventTicket = { ...existing, attendee_name: name, updated_at: ts, _dirty: 1 }
+  if (!existing) return null
   await db.transaction('rw', [db.tickets, db.sync_queue], async () => {
-    await db.tickets.put(updated)
-    await enqueue('tickets', 'upsert', updated.id, stripLocal(updated))
+    await db.tickets.update(input.ticketId, { attendee_name: name, _dirty: 1 })
+    await enqueue('tickets', 'rpc', input.ticketId, {
+      fn: 'rename_own_ticket',
+      args: { p_ticket_id: input.ticketId, p_name: name },
+    })
   })
-  return updated
+  return (await db.tickets.get(input.ticketId)) ?? null
 }
 
 export async function redeemEventTicketLocal(input: {

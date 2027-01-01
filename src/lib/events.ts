@@ -233,9 +233,22 @@ export function matchesOrganizerInvite(
 export interface PaystackCheckoutResult {
   ok: boolean
   authorizationUrl?: string
+  accessCode?: string
+  reference?: string
+  order_id?: string
+  ticket_ids?: string[]
+  registration_id?: string
+  free?: boolean
+  reused?: boolean
   error?: string
   notConfigured?: boolean
-  free?: boolean
+  status?: number
+  kind?: string
+  event_id?: string
+  items?: Array<{ tier: string; qty: number; unit_kobo?: number; amount_kobo?: number }>
+  total_items?: number
+  amount_kobo?: number
+  product?: string
 }
 
 async function postPaystackInitialize(
@@ -251,18 +264,41 @@ async function postPaystackInitialize(
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + accessToken },
       body: JSON.stringify(body),
     })
-    const data = (await res.json().catch(() => ({}))) as { authorization_url?: string; error?: string; code?: string; free?: boolean }
+    const data = (await res.json().catch(() => ({}))) as {
+      authorization_url?: string; access_code?: string; reference?: string; order_id?: string;
+      ticket_ids?: string[]; registration_id?: string; free?: boolean; reused?: boolean;
+      error?: string; code?: string; kind?: string; event_id?: string; items?: unknown;
+      total_items?: number; amount_kobo?: number; product?: string;
+    }
+    const result: PaystackCheckoutResult = { ok: false }
     if (!res.ok) {
-      return {
-        ok: false,
-        notConfigured: res.status === 503 || data.code === 'PAYSTACK_NOT_CONFIGURED',
-        error: data.error ?? 'Could not start Paystack checkout.',
-      }
+      result.notConfigured = res.status === 503 || data.code === 'PAYSTACK_NOT_CONFIGURED'
+      result.error = data.error ?? 'Could not start Paystack checkout.'
+      result.status = res.status
+      return result
     }
     if (!data.authorization_url && !data.free) {
-      return { ok: false, error: 'Paystack did not return a checkout URL.' }
+      result.error = 'Paystack did not return a checkout URL.'
+      result.status = res.status
+      return result
     }
-    return { ok: true, authorizationUrl: data.authorization_url, free: Boolean(data.free) }
+    result.ok = true
+    result.authorizationUrl = data.authorization_url
+    if (data.access_code) result.accessCode = data.access_code
+    if (data.reference) result.reference = data.reference
+    if (data.order_id) result.order_id = data.order_id
+    if (data.ticket_ids) result.ticket_ids = data.ticket_ids
+    if (data.registration_id) result.registration_id = data.registration_id
+    if (data.free) result.free = true
+    if (data.reused) result.reused = true
+    if (data.kind) result.kind = data.kind
+    if (data.event_id) result.event_id = data.event_id
+    if (Array.isArray(data.items)) result.items = data.items
+    if (typeof data.total_items === 'number') result.total_items = data.total_items
+    if (typeof data.amount_kobo === 'number') result.amount_kobo = data.amount_kobo
+    if (typeof data.product === 'string') result.product = data.product
+    result.status = res.status
+    return result
   } catch {
     return { ok: false, error: 'Network error contacting checkout endpoint. Check your connection.' }
   }
@@ -292,29 +328,30 @@ export function startEventTicketCheckout(
     items?: EventCheckoutTicketItem[]
     attendeeNames?: string[]
     callbackUrl?: string
+    idempotency_key?: string
   },
 ): Promise<PaystackCheckoutResult> {
   const callbackUrl = input.callbackUrl ?? window.location.origin + '/events/' + input.eventId + '?payment=callback'
+  const baseBody: Record<string, unknown> = {
+    product: 'event_ticket',
+    event_id: input.eventId,
+    attendee_name: input.attendeeName,
+    buyer_email: input.buyerEmail ?? '',
+    callback_url: callbackUrl,
+    ...(input.idempotency_key ? { idempotency_key: input.idempotency_key } : {}),
+  }
   if (input.items && input.items.length > 0) {
     return postPaystackInitialize(accessToken, {
-      product: 'event_ticket',
-      event_id: input.eventId,
+      ...baseBody,
       items: input.items.map((it) => ({ tier: it.tier, qty: it.qty })),
-      attendee_name: input.attendeeName,
-      buyer_email: input.buyerEmail ?? '',
       attendee_names: input.attendeeNames ?? [],
-      callback_url: callbackUrl,
     })
   }
   return postPaystackInitialize(accessToken, {
-    product: 'event_ticket',
-    event_id: input.eventId,
+    ...baseBody,
     ticket_type: input.ticketType ?? 'TEAM',
-    attendee_name: input.attendeeName,
-    buyer_email: input.buyerEmail ?? '',
     has_snack_pack: Boolean(input.hasSnackPack),
     registration_id: input.registrationId ?? null,
-    callback_url: callbackUrl,
   })
 }
 

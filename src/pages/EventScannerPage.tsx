@@ -5,7 +5,7 @@ import { useAuth } from '../auth/AuthProvider'
 import { BackButton } from '../components/BackButton'
 import { db, getLocalUserId, redeemEventTicketLocal } from '../db/dexie'
 import { matchesOrganizerInvite } from '../lib/events'
-import { syncEventPassesNow } from '../lib/sync'
+import { claimAndRefreshStaff, pendingCount, syncEventPassesNow } from '../lib/sync'
 import {
   formatLagosTimestamp,
   matchesEventStaff,
@@ -29,6 +29,9 @@ export function EventScannerPage() {
   const [cameraNote, setCameraNote] = useState<string | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
+  const [offlinePending, setOfflinePending] = useState(0)
+  const [cameraSupported, setCameraSupported] = useState<boolean | null>(null)
+  const [torchOn, setTorchOn] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 })
@@ -36,6 +39,16 @@ export function EventScannerPage() {
   useEffect(() => {
     void getLocalUserId(user?.id ?? null).then(setLocalUid)
   }, [user?.id])
+
+  useEffect(() => {
+    if (!eventId || !user?.id) return
+    claimAndRefreshStaff(eventId, user.id).catch(console.error)
+    void pendingCount().then(setOfflinePending)
+  }, [eventId, user?.id])
+
+  useEffect(() => {
+    setCameraSupported('BarcodeDetector' in window)
+  }, [])
 
   const uid = user?.id ?? localUid
 
@@ -73,13 +86,12 @@ export function EventScannerPage() {
 
   const canScan = useMemo(() => {
     if (!event) return false
-    if (uid && event.host_user_id === uid) return true
     if (organizers.some((o) => !o.deleted_at && o.invite_status === 'accepted' && matchesOrganizerInvite(o, identity))) {
       return true
     }
     if (staffRows.some((s) => matchesEventStaff(s, identity))) return true
     return false
-  }, [event, uid, organizers, staffRows, identity])
+  }, [event, organizers, staffRows, identity])
 
   const cachedPaidCount = useMemo(
     () => tickets.filter((t) => !t.deleted_at && t.payment_status === 'paid').length,
@@ -95,6 +107,7 @@ export function EventScannerPage() {
       scannerUserId: uid,
     })
     setFlash(res)
+    void pendingCount().then(setOfflinePending)
   }, [eventId, mode, uid])
 
   async function handleManualSubmit(e: FormEvent) {
@@ -103,6 +116,23 @@ export function EventScannerPage() {
     if (!code) return
     await handleValidate(code)
     setManualCode('')
+  }
+
+  async function undoLastScan(ticketId: string) {
+    await db.tickets.update(ticketId, {
+      gate_checked_in: false,
+      gate_checked_in_at: null,
+      snack_redeemed: false,
+      snack_redeemed_at: null,
+    })
+    const logs = await db.scan_logs
+      .where('ticket_id').equals(ticketId)
+      .sortBy('created_at')
+    if (logs[0]) {
+      await db.scan_logs.update(logs[0].id, { voided: true })
+    }
+    setFlash(null)
+    void pendingCount().then(setOfflinePending)
   }
 
   async function handleSyncPasses() {
@@ -157,7 +187,7 @@ export function EventScannerPage() {
     let cancelled = false
 
     const tick = async () => {
-      if (cancelled || !videoRef.current) return
+      if (cancelled || !videoRef.current || flash !== null) return
       try {
         if (videoRef.current.readyState >= 2) {
           const hits = await detector.detect(videoRef.current)
@@ -167,6 +197,7 @@ export function EventScannerPage() {
             if (lastScanRef.current.code !== value || now - lastScanRef.current.at > 2500) {
               lastScanRef.current = { code: value, at: now }
               await handleValidate(value)
+              if (navigator.vibrate) navigator.vibrate(50)
             }
           }
         }
@@ -181,9 +212,15 @@ export function EventScannerPage() {
       cancelled = true
       window.clearTimeout(timer)
     }
-  }, [cameraActive, handleValidate])
+  }, [cameraActive, handleValidate, flash])
 
   useEffect(() => () => stopCamera(), [stopCamera])
+
+  useEffect(() => {
+    if (!flash || flash.outcome !== 'valid') return
+    const t = window.setTimeout(() => setFlash(null), 2500)
+    return () => window.clearTimeout(t)
+  }, [flash])
 
   if (!event || event.deleted_at) {
     return (
@@ -229,11 +266,23 @@ export function EventScannerPage() {
         <span className="overline">Offline Staff Scanner · {event.event_code}</span>
         <h1 className="type-title text-fg">{event.title}</h1>
         <p className="text-xs text-muted">
-          {event.host_user_id === uid
-            ? cachedPaidCount + ' paid passes cached locally for offline validation.'
-            : 'Passes are available locally for offline validation.'}
+          {cachedPaidCount} paid passes cached locally for offline validation.
         </p>
         {syncMsg && <p className="text-xs font-semibold text-fg">{syncMsg}</p>}
+        {/* Offline queue indicator */}
+        {offlinePending > 0 && (
+          <div className="flex items-center gap-2 mt-1">
+            <span className="text-[10px] font-bold text-warn">{offlinePending} scans waiting to sync</span>
+            <button
+              type="button"
+              onClick={handleSyncPasses}
+              disabled={syncBusy}
+              className="text-[10px] font-bold underline text-brand"
+            >
+              Sync now
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Mode Toggle: Gate Check-In | Snack Pickup */}
@@ -283,14 +332,33 @@ export function EventScannerPage() {
           </button>
         </div>
         {cameraActive && (
-          <video
-            ref={videoRef}
-            playsInline
-            muted
-            className="aspect-video w-full rounded-2xl bg-black object-cover"
-          />
+          <div className="relative aspect-video w-full rounded-2xl bg-black object-cover">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="w-full h-full object-cover"
+            />
+            <button
+              type="button"
+              onClick={async () => {
+                const track = streamRef.current?.getVideoTracks()[0]
+                if (!track) return
+                try {
+                  await track.applyConstraints({ advanced: [{ torch: !torchOn }] } as any)
+                  setTorchOn(!torchOn)
+                } catch { /* torch not supported */ }
+              }}
+              className="absolute top-2 right-2 bg-black/60 text-white px-2 py-1 rounded-full text-[10px]"
+            >
+              {torchOn ? 'Torch On' : 'Torch Off'}
+            </button>
+          </div>
         )}
         {cameraNote && <p className="text-xs text-muted">{cameraNote}</p>}
+        {cameraSupported === false && (
+          <p className="text-xs text-muted">Native QR camera scanning is not supported on this device. Use Manual Code Input.</p>
+        )}
       </div>
 
       {/* Manual Code Fallback Input */}
@@ -396,6 +464,15 @@ export function EventScannerPage() {
             <p className="mt-2 text-base font-bold">Invalid Pass</p>
           )}
 
+          {flash.outcome === 'valid' && flash.ticket && (
+            <button
+              type="button"
+              onClick={() => void undoLastScan(flash.ticket!.id)}
+              className="mt-3 min-h-10 rounded-full border border-white/30 bg-white/10 px-3 text-xs font-bold text-white"
+            >
+              Undo scan
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setFlash(null)}

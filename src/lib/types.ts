@@ -556,7 +556,7 @@ export interface BracketMatch {
 }
 
 export type TicketPassType = 'TEAM' | 'SPECTATOR_REG' | 'SPECTATOR_VIP' | 'SNACK_PACK'
-export type TicketIssuanceSource = 'paystack_verified' | 'host_manual_override'
+export type TicketIssuanceSource = 'paystack_verified' | 'host_manual_override' | 'free_verified'
 
 /**
  * Separate tournament ticket / QR pass (never consumes Team Registration slots or appears in Roster).
@@ -619,6 +619,7 @@ export interface EventScanLog {
   scanned_at: string
   created_at: string
   updated_at: string
+  voided?: boolean
 }
 
 export type EventStaffRole = 'staff' | 'table_official'

@@ -1,5 +1,5 @@
-import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto'
-import { createClient } from '@supabase/supabase-js'
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 
 export type SubscriptionStatus = 'free' | 'active' | 'past_due' | 'canceled'
 export type PlanOfferCode =
@@ -131,6 +131,95 @@ export function expandTicketOrderUnits(items: readonly TicketOrderItem[]): Event
 export function deterministicTicketId(reference: string, index: number): string {
   const h = createHash('sha256').update('goodstat-ticket:' + reference + ':' + index).digest('hex')
   return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20, 32)].join('-')
+}
+
+/**
+ * Shared ticket-issuance helper used by both the webhook store and checkout
+ * lookups. Paid path (insert_only: false, default) keeps existing upsert
+ * semantics so existing webhook idempotency tests keep passing. Free path
+ * sets insert_only: true — 23505 means "already exists", verify ownership,
+ * return existing id. Never overwrites an issued pass (would regenerate
+ * HMAC/payload, invalidate a shown QR, and reset redemption flags).
+ */
+export async function issueVerifiedEventTicketWithSupabase(
+  sb: SupabaseClient<any, any, any, any, any>,
+  input: EventTicketWebhookMeta & {
+    paystack_reference: string | null
+    ticket_id?: string
+    order_id?: string | null
+    payment_reference?: string | null
+    issuance_source_override?: 'paystack_verified' | 'free_verified'
+    payment_method_override?: 'paystack' | 'free'
+    insert_only?: boolean
+  },
+): Promise<{ ticket_id: string } | null> {
+  const ticketId = input.ticket_id ?? randomUUID()
+  const hmacSecret = randomBytes(16).toString('hex')
+  const message = 'GS|' + input.event_id + '|' + ticketId + '|' + input.ticket_type
+  const payloadHmac = createHmac('sha256', hmacSecret).update(message).digest('hex')
+  const payload = message + '|' + payloadHmac
+  const amount = Math.max(0, Math.round(input.amount_ngn || 0))
+  const isFree = input.issuance_source_override === 'free_verified' || (input.issuance_source_override === undefined && amount === 0)
+  const source = input.issuance_source_override ?? (isFree ? 'free_verified' : 'paystack_verified')
+  const method = input.payment_method_override ?? (isFree ? 'free' : 'paystack')
+  const paymentRef = input.payment_reference ?? input.paystack_reference
+  const row = {
+    id: ticketId,
+    event_id: input.event_id,
+    user_id: input.user_id ?? null,
+    registration_id: input.registration_id ?? null,
+    attendee_name: input.attendee_name,
+    attendee_email: input.attendee_email ?? null,
+    ticket_type: input.ticket_type,
+    has_snack_pack: Boolean(input.has_snack_pack || input.ticket_type === 'SNACK_PACK'),
+    amount_ngn: amount,
+    payment_status: 'paid',
+    payment_method: method,
+    payment_reference: paymentRef,
+    paystack_reference: input.paystack_reference,
+    order_id: input.order_id ?? null,
+    issuance_source: source,
+    issued_by: null,
+    issued_at: new Date().toISOString(),
+    audit_note: isFree ? 'free order' : 'paystack charge.success',
+    hmac_secret: hmacSecret,
+    payload_hmac: payloadHmac,
+    payload,
+    gate_checked_in: false,
+    snack_redeemed: false,
+    gate_redemption_synced: false,
+    snack_redemption_synced: false,
+    gate_conflict: false,
+    snack_conflict: false,
+  }
+  if (input.insert_only) {
+    const { error } = await sb.from('tickets').insert(row)
+    if (!error) return { ticket_id: ticketId }
+    if ((error as { code?: string }).code !== '23505') return null
+    const { data: existing, error: readErr } = await sb
+      .from('tickets')
+      .select('id, event_id, payment_reference, ticket_type')
+      .eq('id', ticketId)
+      .maybeSingle()
+    if (readErr || !existing) return null
+    const ex = existing as { id: string; event_id: string; payment_reference: string | null; ticket_type: string }
+    if (ex.event_id !== input.event_id) return null
+    if (ex.payment_reference !== paymentRef) return null
+    if (ex.ticket_type !== input.ticket_type) return null
+    return { ticket_id: ex.id }
+  }
+  if (input.ticket_id) {
+    const { error: idErr } = await sb.from('tickets').upsert(row, { onConflict: 'id' }).select('id').maybeSingle()
+    if (idErr) return null
+    return { ticket_id: ticketId }
+  }
+  const { error } = await sb.from('tickets').upsert(row, { onConflict: 'paystack_reference' }).select('id').maybeSingle()
+  if (error) {
+    const ins = await sb.from('tickets').insert(row).select('id').maybeSingle()
+    if (ins.error) return null
+    return { ticket_id: String(ins.data?.id ?? ticketId) }
+  }
+  return { ticket_id: ticketId }
 }
 
 export const MAX_MARKETPLACE_ORDER_QTY = 20
@@ -850,6 +939,8 @@ export interface EventRegistrationLookupRow {
   user_id: string | null
   amount_ngn: number
   payment_status: string
+  payment_reference?: string | null
+  player_name?: string
 }
 
 export interface TeamRegistrationLookupRow {
@@ -861,6 +952,39 @@ export interface TeamRegistrationLookupRow {
   payment_status: string
   captain_email?: string | null
   captain_phone?: string | null
+  payment_reference?: string | null
+}
+
+export interface EventTicketOrderRow {
+  order_id: string
+  reference: string
+  event_id: string
+  user_id: string
+  status: string
+  items: Array<{ tier: string; qty: number; unit_kobo?: number; amount_kobo?: number }>
+  total_kobo: number
+}
+
+export interface OrderTicketRow {
+  id: string
+  event_id: string
+  ticket_type: string
+  payment_reference: string | null
+  payment_status: string
+  deleted_at: string | null
+}
+
+export interface ConfirmTeamRpcResult {
+  ok: boolean
+  error?: string
+}
+
+export interface UpdateRegistrationFreeResult {
+  ok: boolean
+  conflict?: boolean
+  current_payment_status?: string
+  current_payment_reference?: string | null
+  error?: string
 }
 
 export interface TeamCheckoutEligibility {
@@ -902,6 +1026,31 @@ export interface EventCheckoutLookups {
     event_id?: string | null
     pickup_note?: string | null
   }): Promise<{ ok: boolean; error?: string }>
+  /** Read an existing ticket order by reference (for free-order replay/reconcile). */
+  getEventTicketOrderByReference?(reference: string): Promise<EventTicketOrderRow | null>
+  /** Read existing tickets for an order_id (for free-order reconcile). */
+  listTicketsByOrderId?(orderId: string): Promise<OrderTicketRow[]>
+  /** Issue a ticket row (shared helper, supports insert_only + explicit free fields). */
+  issueVerifiedEventTicket?(input: EventTicketWebhookMeta & {
+    paystack_reference: string | null
+    ticket_id?: string
+    order_id?: string | null
+    payment_reference?: string | null
+    issuance_source_override?: 'paystack_verified' | 'free_verified'
+    payment_method_override?: 'paystack' | 'free'
+    insert_only?: boolean
+  }): Promise<{ ticket_id: string } | null>
+  /** Confirm a team registration via the transactional RPC (service-role). */
+  confirmEventTeamRegistrationPayment?(input: {
+    registration_id: string
+    payment_reference: string
+    amount_ngn?: number
+  }): Promise<ConfirmTeamRpcResult>
+  /** Mark a legacy event_registration free-paid via conditional direct update. */
+  updateEventRegistrationFreePaid?(input: {
+    registration_id: string
+    payment_reference: string
+  }): Promise<UpdateRegistrationFreeResult>
 }
 
 function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string): EventCheckoutLookups {
@@ -919,7 +1068,7 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
     async getEventRegistration(registrationId) {
       const { data, error } = await sb
         .from('event_registrations')
-        .select('id, event_id, user_id, amount_ngn, payment_status')
+        .select('id, event_id, user_id, amount_ngn, payment_status, payment_reference, player_name')
         .eq('id', registrationId)
         .maybeSingle()
       if (error || !data) return null
@@ -1014,6 +1163,64 @@ function createSupabaseEventLookups(supabaseUrl: string, serviceRoleKey: string)
       const row = (Array.isArray(data) ? data[0] : data) as { ok?: boolean; error?: string } | null
       if (row && row.ok === false) return { ok: false, error: row.error ?? 'reserve_failed' }
       return { ok: true }
+    },
+    async getEventTicketOrderByReference(reference) {
+      const { data, error } = await sb
+        .from('event_ticket_orders')
+        .select('order_id, reference, event_id, user_id, status, items, total_kobo')
+        .eq('reference', reference)
+        .maybeSingle()
+      if (error || !data) return null
+      return data as EventTicketOrderRow
+    },
+    async listTicketsByOrderId(orderId) {
+      const { data, error } = await sb
+        .from('tickets')
+        .select('id, event_id, ticket_type, payment_reference, payment_status, deleted_at')
+        .eq('order_id', orderId)
+      if (error) return []
+      return (data ?? []) as OrderTicketRow[]
+    },
+    async issueVerifiedEventTicket(input) {
+      return issueVerifiedEventTicketWithSupabase(sb, input)
+    },
+    async confirmEventTeamRegistrationPayment(input) {
+      const { error } = await sb.rpc('confirm_event_team_payment', {
+        p_registration_id: input.registration_id,
+        p_payment_reference: input.payment_reference,
+        p_amount_ngn: input.amount_ngn ?? null,
+      })
+      if (error) return { ok: false, error: error.message }
+      return { ok: true }
+    },
+    async updateEventRegistrationFreePaid(input) {
+      const { data, error } = await sb
+        .from('event_registrations')
+        .update({
+          payment_status: 'paid',
+          payment_method: 'free',
+          payment_reference: input.payment_reference,
+          paid_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', input.registration_id)
+        .eq('payment_status', 'pending')
+        .select('id, payment_status, payment_reference')
+        .maybeSingle()
+      if (error) return { ok: false, error: error.message }
+      if (data) return { ok: true }
+      const { data: current } = await sb
+        .from('event_registrations')
+        .select('payment_status, payment_reference')
+        .eq('id', input.registration_id)
+        .maybeSingle()
+      const cur = current as { payment_status?: string; payment_reference?: string | null } | null
+      return {
+        ok: false,
+        conflict: true,
+        current_payment_status: cur?.payment_status,
+        current_payment_reference: cur?.payment_reference ?? null,
+      }
     },
   }
 }
@@ -1205,6 +1412,65 @@ async function initializePaystackTransaction(args: {
 const PAYSTACK_NOT_CONFIGURED_ERROR =
   'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.'
 
+function completeErrorToResponse(reason: string): HandlerHttpResult {
+  if (reason.includes('order_not_found')) return { status: 500, body: { code: 'ORDER_NOT_FOUND', error: 'Order integrity error.' } }
+  if (reason.includes('order_failed')) return { status: 409, body: { code: 'ORDER_FAILED', error: 'This order could not be completed. Please start a new order.' } }
+  if (reason.includes('order_abandoned')) return { status: 409, body: { code: 'ORDER_ABANDONED', error: 'This order was abandoned. Please start a new order.' } }
+  if (reason.includes('event_closed')) return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+  if (reason.includes('invalid_items')) return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: 'Invalid ticket selection.' } }
+  if (reason.includes('insufficient_stock')) {
+    const tier = reason.split(':')[1]?.trim()
+    const tierName = tier === 'SPECTATOR_REG' ? 'Regular Spectator' : tier === 'SPECTATOR_VIP' ? 'VIP' : tier === 'SNACK_PACK' ? 'Fuel Pack' : 'ticket'
+    return { status: 409, body: { code: 'INSUFFICIENT_STOCK', error: 'Not enough ' + tierName + ' tickets remaining.' } }
+  }
+  if (reason.includes('service_role_required')) return { status: 500, body: { code: 'SERVICE_ROLE_REQUIRED', error: 'Server configuration error.' } }
+  return { status: 502, body: { code: 'COMPLETE_FAILED', error: 'Could not complete your order right now. Please try again.' } }
+}
+
+async function issueFreeTicketUnits(args: {
+  items: TicketOrderItem[]
+  attendeeNames: string[]
+  reference: string
+  orderId: string
+  eventId: string
+  userId: string
+  buyerEmail: string
+  lookups: EventCheckoutLookups
+}): Promise<string[] | null> {
+  if (!args.lookups.issueVerifiedEventTicket) return null
+  const units = expandTicketOrderUnits(args.items)
+  const ids: string[] = []
+  for (let i = 0; i < units.length; i++) {
+    const tier = units[i]
+    const ticketId = deterministicTicketId(args.reference, i)
+    let issued: { ticket_id: string } | null
+    try {
+      issued = await args.lookups.issueVerifiedEventTicket({
+        event_id: args.eventId,
+        ticket_type: tier,
+        attendee_name: args.attendeeNames[i] ?? '',
+        attendee_email: args.buyerEmail,
+        amount_ngn: 0,
+        has_snack_pack: tier === 'SNACK_PACK',
+        registration_id: null,
+        user_id: args.userId,
+        paystack_reference: null,
+        ticket_id: ticketId,
+        order_id: args.orderId,
+        payment_reference: args.reference,
+        issuance_source_override: 'free_verified',
+        payment_method_override: 'free',
+        insert_only: true,
+      })
+    } catch {
+      issued = null
+    }
+    if (!issued) return null
+    ids.push(issued.ticket_id)
+  }
+  return ids
+}
+
 async function initializeEventTicketCheckout(args: {
   input: ProcessInitializeInput
   verifiedUser: VerifiedPaystackUser
@@ -1236,7 +1502,49 @@ async function initializeEventTicketCheckout(args: {
     if (reg.user_id !== verifiedUser.id) {
       return { status: 403, body: { code: 'NOT_REGISTRATION_OWNER', error: 'You can only pay for your own event registration.' } }
     }
+    const legacyFreeRef = 'free_event_registration:' + reg.id
     if (reg.payment_status === 'paid') {
+      if (reg.payment_reference === legacyFreeRef && lookups.issueVerifiedEventTicket) {
+        // Replay: issue any missing deterministic TEAM ticket, then return success
+        const existingTickets = lookups.listTicketsByOrderId
+          ? await lookups.listTicketsByOrderId(reg.id)
+          : []
+        const alreadyIssued = existingTickets.some(t => !t.deleted_at && t.ticket_type === 'TEAM' && t.payment_reference === legacyFreeRef)
+        if (!alreadyIssued) {
+          try {
+            await lookups.issueVerifiedEventTicket({
+              event_id: reg.event_id,
+              ticket_type: 'TEAM',
+              attendee_name: reg.player_name ?? '',
+              attendee_email: buyerEmail,
+              amount_ngn: 0,
+              has_snack_pack: false,
+              registration_id: reg.id,
+              user_id: reg.user_id,
+              paystack_reference: null,
+              ticket_id: deterministicTicketId(legacyFreeRef, 0),
+              order_id: null,
+              payment_reference: legacyFreeRef,
+              issuance_source_override: 'free_verified',
+              payment_method_override: 'free',
+              insert_only: true,
+            })
+          } catch { /* replay best-effort */ }
+        }
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            free: true,
+            reused: true,
+            reference: legacyFreeRef,
+            product: 'event_ticket',
+            registration_id: reg.id,
+            event_id: reg.event_id,
+            amount_kobo: 0,
+          },
+        }
+      }
       return { status: 409, body: { code: 'ALREADY_PAID', error: 'This registration is already paid.' } }
     }
     if (reg.payment_status === 'refunded') {
@@ -1253,32 +1561,87 @@ async function initializeEventTicketCheckout(args: {
       }
     }
     if (reg.amount_ngn === 0) {
-      // Free entry (0 NGN) → no Paystack charge; record a free checkout so the delegate
-      // can confirm the team as paid without a card payment.
-      const reference = generatePaystackReference()
-      const metadata: Record<string, unknown> = {
-        product: 'event_ticket',
-        event_id: reg.event_id,
-        ticket_type: 'TEAM',
-        attendee_name: buyerName,
-        attendee_email: buyerEmail,
-        amount_ngn: 0,
-        has_snack_pack: false,
-        registration_id: registrationId,
-        user_id: verifiedUser.id,
-        free: true,
+      const ev = await lookups.getEvent(reg.event_id)
+      if (!ev) {
+        return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+      }
+      if (!eventIsOpen(ev)) {
+        return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is no longer open for registration payments.' } }
+      }
+      if (!lookups.updateEventRegistrationFreePaid) {
+        return { status: 502, body: { code: 'REGISTRATION_UPDATE_FAILED', error: 'Could not confirm your registration. Please try again.' } }
+      }
+      const upd = await lookups.updateEventRegistrationFreePaid({
+        registration_id: reg.id,
+        payment_reference: legacyFreeRef,
+      })
+      if (!upd.ok) {
+        if (upd.conflict) {
+          if (upd.current_payment_status === 'paid' && upd.current_payment_reference === legacyFreeRef) {
+            return {
+              status: 200,
+              body: {
+                ok: true,
+                free: true,
+                reused: true,
+                reference: legacyFreeRef,
+                product: 'event_ticket',
+                registration_id: reg.id,
+                event_id: reg.event_id,
+                amount_kobo: 0,
+              },
+            }
+          }
+          if (upd.current_payment_status === 'paid') {
+            return { status: 409, body: { code: 'ALREADY_PAID', error: 'This registration is already paid.' } }
+          }
+          if (upd.current_payment_status === 'refunded') {
+            return { status: 409, body: { code: 'REGISTRATION_REFUNDED', error: 'This registration was refunded.' } }
+          }
+        }
+        return { status: 502, body: { code: 'REGISTRATION_UPDATE_FAILED', error: 'Could not confirm your registration. Please try again.' } }
+      }
+      if (!lookups.issueVerifiedEventTicket) {
+        return { status: 502, body: { code: 'TICKET_ISSUANCE_FAILED', error: 'Could not issue your pass. Please contact the organizer.' } }
+      }
+      const ticketId = deterministicTicketId(legacyFreeRef, 0)
+      let issued: { ticket_id: string } | null
+      try {
+        issued = await lookups.issueVerifiedEventTicket({
+          event_id: reg.event_id,
+          ticket_type: 'TEAM',
+          attendee_name: reg.player_name ?? '',
+          attendee_email: buyerEmail,
+          amount_ngn: 0,
+          has_snack_pack: false,
+          registration_id: reg.id,
+          user_id: reg.user_id,
+          paystack_reference: null,
+          ticket_id: ticketId,
+          order_id: null,
+          payment_reference: legacyFreeRef,
+          issuance_source_override: 'free_verified',
+          payment_method_override: 'free',
+          insert_only: true,
+        })
+      } catch {
+        issued = null
+      }
+      if (!issued) {
+        return { status: 502, body: { code: 'TICKET_ISSUANCE_FAILED', error: 'Registration confirmed but pass issuance failed. Retry from the events page.' } }
       }
       return {
         status: 200,
         body: {
           ok: true,
           free: true,
-          reference,
-          product: 'event_team_registration',
-          registration_id: registrationId,
+          reused: false,
+          reference: legacyFreeRef,
+          ticket_id: issued.ticket_id,
+          product: 'event_ticket',
+          registration_id: reg.id,
           event_id: reg.event_id,
           amount_kobo: 0,
-          metadata,
         },
       }
     }
@@ -1375,6 +1738,237 @@ async function initializeEventTicketCheckout(args: {
   const totalKobo = computeTicketOrderTotalKobo(items, ticketPrices)
   const totalItems = items.reduce((n, item) => n + item.qty, 0)
 
+  // ── Free ticket path (totalKobo === 0) ─────────────────────────
+  if (totalKobo === 0) {
+    const rawNames = Array.isArray(body.attendee_names) ? body.attendee_names : []
+    const idempotencyKeyRaw = typeof body.idempotency_key === 'string' ? body.idempotency_key.trim() : ''
+    if (!idempotencyKeyRaw || !/^[A-Za-z0-9_-]{16,128}$/.test(idempotencyKeyRaw)) {
+      return { status: 400, body: { code: 'IDEMPOTENCY_KEY_REQUIRED', error: 'Missing or invalid idempotency_key. Reopen checkout to retry.' } }
+    }
+    const sha = createHash('sha256').update(verifiedUser.id + '|' + eventId + '|' + idempotencyKeyRaw).digest('hex')
+    const reference = 'free_ticket:' + sha.slice(0, 40)
+    const orderId = reference
+
+    const attendeeNames: string[] = []
+    let nameIndex = 0
+    for (const item of items) {
+      for (let i = 0; i < item.qty; i++) {
+        const custom = typeof rawNames[nameIndex] === 'string' ? String(rawNames[nameIndex]).trim() : ''
+        attendeeNames.push((custom || buyerName).slice(0, 80))
+        nameIndex++
+      }
+    }
+
+    if (lookups.getEventTicketOrderByReference) {
+      const existing = await lookups.getEventTicketOrderByReference(reference)
+      if (existing) {
+        const itemsMatch = Array.isArray(existing.items)
+          && existing.items.length === items.length
+          && existing.items.every((it, i) => it.tier === items[i].tier && it.qty === items[i].qty)
+        if (existing.user_id !== verifiedUser.id || existing.event_id !== eventId || !itemsMatch || existing.total_kobo !== 0) {
+          return { status: 409, body: { code: 'IDEMPOTENCY_CONFLICT', error: 'This idempotency key was used for a different order. Reopen checkout to start a new order.' } }
+        }
+        if (existing.status === 'failed') {
+          return { status: 409, body: { code: 'ORDER_FAILED', error: 'This order could not be completed. Please start a new order.' } }
+        }
+        if (existing.status === 'abandoned') {
+          return { status: 409, body: { code: 'ORDER_ABANDONED', error: 'This order was abandoned. Please start a new order.' } }
+        }
+        if (existing.status === 'pending') {
+          if (!lookups.completeTicketOrder) {
+            return { status: 502, body: { code: 'COMPLETE_FAILED', error: 'Could not complete your order. Please try again.' } }
+          }
+          const completion = await lookups.completeTicketOrder({ reference: existing.reference })
+          if (!completion.ok) {
+            const reason = completion.reason ?? 'complete_failed'
+            if (reason.includes('order_not_found')) return { status: 500, body: { code: 'ORDER_NOT_FOUND', error: 'Order integrity error.' } }
+            if (reason.includes('order_failed')) return { status: 409, body: { code: 'ORDER_FAILED', error: 'This order could not be completed. Please start a new order.' } }
+            if (reason.includes('order_abandoned')) return { status: 409, body: { code: 'ORDER_ABANDONED', error: 'This order was abandoned. Please start a new order.' } }
+            if (reason.includes('event_closed')) return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+            if (reason.includes('invalid_items')) return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: 'Invalid ticket selection.' } }
+            if (reason.includes('insufficient_stock')) {
+              const tier = reason.split(':')[1]?.trim()
+              const tierName = tier === 'SPECTATOR_REG' ? 'Regular Spectator' : tier === 'SPECTATOR_VIP' ? 'VIP' : tier === 'SNACK_PACK' ? 'Fuel Pack' : 'ticket'
+              return { status: 409, body: { code: 'INSUFFICIENT_STOCK', error: 'Not enough ' + tierName + ' tickets remaining.' } }
+            }
+            if (reason.includes('service_role_required')) return { status: 500, body: { code: 'SERVICE_ROLE_REQUIRED', error: 'Server configuration error.' } }
+            return { status: 502, body: { code: 'COMPLETE_FAILED', error: 'Could not complete your order right now. Please try again.' } }
+          }
+        }
+        const existingTickets = lookups.listTicketsByOrderId
+          ? await lookups.listTicketsByOrderId(existing.order_id)
+          : []
+        const presentIds = new Set(existingTickets.filter(t => !t.deleted_at && t.payment_status !== 'refunded').map(t => t.id))
+        const units = expandTicketOrderUnits(items)
+        const missing: Array<{ idx: number; tier: EventTicketPriceType }> = []
+        for (let i = 0; i < units.length; i++) {
+          const expected = deterministicTicketId(existing.reference, i)
+          if (!presentIds.has(expected)) missing.push({ idx: i, tier: units[i] })
+        }
+        if (missing.length > 0) {
+          if (!lookups.issueVerifiedEventTicket) {
+            return { status: 502, body: { code: 'TICKET_ISSUANCE_FAILED', error: 'Could not issue tickets. Please try again.' } }
+          }
+          for (const m of missing) {
+            const ticketId = deterministicTicketId(existing.reference, m.idx)
+            let issued: { ticket_id: string } | null
+            try {
+              issued = await lookups.issueVerifiedEventTicket({
+                event_id: existing.event_id,
+                ticket_type: m.tier,
+                attendee_name: attendeeNames[m.idx] ?? '',
+                attendee_email: buyerEmail,
+                amount_ngn: 0,
+                has_snack_pack: m.tier === 'SNACK_PACK',
+                registration_id: null,
+                user_id: verifiedUser.id,
+                paystack_reference: null,
+                ticket_id: ticketId,
+                order_id: existing.order_id,
+                payment_reference: existing.reference,
+                issuance_source_override: 'free_verified',
+                payment_method_override: 'free',
+                insert_only: true,
+              })
+            } catch { issued = null }
+            if (!issued) {
+              return { status: 502, body: { code: 'TICKET_ISSUANCE_FAILED', error: 'Could not issue tickets. Please try again.' } }
+            }
+          }
+        }
+        const finalTickets = lookups.listTicketsByOrderId
+          ? await lookups.listTicketsByOrderId(existing.order_id)
+          : []
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            free: true,
+            reused: true,
+            reference: existing.reference,
+            order_id: existing.order_id,
+            ticket_ids: finalTickets.filter(t => !t.deleted_at).map(t => t.id),
+            product: 'event_ticket',
+            kind: 'order',
+            event_id: existing.event_id,
+            items: items.map((item) => ({ tier: item.tier, qty: item.qty, unit_kobo: ticketPrices[item.tier], amount_kobo: ticketPrices[item.tier] * item.qty })),
+            total_items: units.length,
+            amount_kobo: 0,
+          },
+        }
+      }
+    }
+
+    let reserved: { ok: boolean; error?: string }
+    try {
+      reserved = lookups.reserveTicketOrder
+        ? await lookups.reserveTicketOrder({
+            reference,
+            order_id: orderId,
+            event_id: eventId,
+            user_id: verifiedUser.id,
+            items,
+            total_kobo: 0,
+          })
+        : { ok: false, error: 'stock_check_unavailable' }
+    } catch {
+      reserved = { ok: false, error: 'reserve_failed' }
+    }
+    if (!reserved.ok) {
+      const errText = reserved.error ?? 'reserve_failed'
+      if (errText.includes('duplicate_reference') && lookups.getEventTicketOrderByReference) {
+        const reloaded = await lookups.getEventTicketOrderByReference(reference)
+        if (reloaded) {
+          const itemsMatch = Array.isArray(reloaded.items)
+            && reloaded.items.length === items.length
+            && reloaded.items.every((it, i) => it.tier === items[i].tier && it.qty === items[i].qty)
+          if (reloaded.user_id !== verifiedUser.id || reloaded.event_id !== eventId || !itemsMatch || reloaded.total_kobo !== 0) {
+            return { status: 409, body: { code: 'IDEMPOTENCY_CONFLICT', error: 'This idempotency key was used for a different order. Reopen checkout to start a new order.' } }
+          }
+          const attendeeNames2: string[] = []
+          let ni2 = 0
+          for (const item of items) {
+            for (let i = 0; i < item.qty; i++) {
+              const custom = typeof rawNames[ni2] === 'string' ? String(rawNames[ni2]).trim() : ''
+              attendeeNames2.push((custom || buyerName).slice(0, 80))
+              ni2++
+            }
+          }
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              free: true,
+              reused: true,
+              reference: reloaded.reference,
+              order_id: reloaded.order_id,
+              ticket_ids: [],
+              product: 'event_ticket',
+              kind: 'order',
+              event_id: reloaded.event_id,
+              items: items.map((item) => ({ tier: item.tier, qty: item.qty, unit_kobo: ticketPrices[item.tier], amount_kobo: ticketPrices[item.tier] * item.qty })),
+              total_items: totalItems,
+              amount_kobo: 0,
+            },
+          }
+        }
+      }
+      if (errText.includes('insufficient_stock')) {
+        const tier = errText.split(':')[1]?.trim()
+        const tierName = tier === 'SPECTATOR_REG' ? 'Regular Spectator' : tier === 'SPECTATOR_VIP' ? 'VIP' : tier === 'SNACK_PACK' ? 'Fuel Pack' : 'ticket'
+        return { status: 409, body: { code: 'INSUFFICIENT_TICKET_STOCK', error: 'Not enough ' + tierName + ' tickets remaining.' } }
+      }
+      if (errText.includes('event_closed') || errText.includes('event_started')) {
+        return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for ticket sales.' } }
+      }
+      if (errText.includes('event_not_found')) {
+        return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+      }
+      if (errText.includes('invalid_') || errText.includes('duplicate_')) {
+        return { status: 400, body: { code: 'INVALID_TICKET_ITEMS', error: 'Invalid ticket selection.' } }
+      }
+      if (errText.includes('service_role_required')) {
+        return { status: 500, body: { code: 'SERVICE_ROLE_REQUIRED', error: 'Server configuration error.' } }
+      }
+      return { status: 502, body: { code: 'TICKET_RESERVATION_FAILED', error: 'Could not reserve tickets right now. Please try again.' } }
+    }
+
+    if (!lookups.completeTicketOrder) {
+      return { status: 502, body: { code: 'COMPLETE_FAILED', error: 'Could not complete your order. Please try again.' } }
+    }
+    const completion = await lookups.completeTicketOrder({ reference })
+    if (!completion.ok) return completeErrorToResponse(completion.reason ?? 'complete_failed')
+
+    const ticketIds = await issueFreeTicketUnits({ items, attendeeNames, reference, orderId, eventId, userId: verifiedUser.id, buyerEmail, lookups })
+    if (!ticketIds) {
+      return { status: 502, body: { code: 'TICKET_ISSUANCE_FAILED', error: 'Could not issue tickets. Please try again.' } }
+    }
+
+    const orderItems = items.map((item) => ({
+      tier: item.tier,
+      qty: item.qty,
+      unit_kobo: ticketPrices[item.tier],
+      amount_kobo: ticketPrices[item.tier] * item.qty,
+    }))
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        free: true,
+        reused: false,
+        reference,
+        order_id: orderId,
+        ticket_ids: ticketIds,
+        product: 'event_ticket',
+        kind: 'order',
+        event_id: eventId,
+        items: orderItems,
+        total_items: totalItems,
+        amount_kobo: 0,
+      },
+    }
+  }
+
   const rawNames = Array.isArray(body.attendee_names) ? body.attendee_names : []
   const attendeeNames: string[] = []
   let nameIndex = 0
@@ -1442,6 +2036,9 @@ async function initializeEventTicketCheckout(args: {
     amount_ngn: totalKobo / 100,
     user_id: verifiedUser.id,
   }
+  if (!input.env.PAYSTACK_SECRET_KEY) {
+    return { status: 503, body: { code: 'PAYSTACK_NOT_CONFIGURED', error: 'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.' } }
+  }
   const callbackUrl = sanitizeCallbackUrl(body.callback_url, input.env, '/events/' + eventId + '?payment=callback')
   const payload: Record<string, unknown> = {
     email: buyerEmail,
@@ -1488,7 +2085,23 @@ async function initializeTeamRegistrationCheckout(args: {
   if (reg.delegate_user_id !== verifiedUser.id) {
     return { status: 403, body: { code: 'NOT_TEAM_DELEGATE', error: 'Only the team delegate can pay for this registration.' } }
   }
+  const teamFreeRef = 'free_team:' + reg.id
   if (reg.payment_status === 'paid') {
+    if (reg.payment_reference === teamFreeRef) {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          free: true,
+          reused: true,
+          reference: teamFreeRef,
+          product: 'event_team_registration',
+          registration_id: reg.id,
+          event_id: reg.event_id,
+          amount_kobo: 0,
+        },
+      }
+    }
     return { status: 409, body: { code: 'ALREADY_PAID', error: 'This team registration is already paid.' } }
   }
   if (reg.payment_status === 'refunded') {
@@ -1523,45 +2136,12 @@ async function initializeTeamRegistrationCheckout(args: {
       },
     }
   }
-  if (amountNgn === 0) {
-    // Free entry (0 NGN): no Paystack charge. Record a free checkout so the delegate
-    // can confirm the team as paid without a card payment.
-    const reference = generatePaystackReference()
-    const metadata: Record<string, unknown> = {
-      product: 'event_team_registration',
-      registration_id: registrationId,
-      event_id: reg.event_id,
-      user_id: verifiedUser.id,
-      captain_email: captainEmail,
-      captain_phone: captainPhone,
-      free: true,
-    }
-    return {
-      status: 200,
-      body: {
-        ok: true,
-        free: true,
-        reference,
-        product: 'event_team_registration',
-        registration_id: registrationId,
-        event_id: reg.event_id,
-        amount_kobo: 0,
-        metadata,
-      },
-    }
-  }
-  // Captain contact is optional; validate only when provided.
+  // Captain contact validation + persistence — runs for BOTH free and paid paths.
   if (captainEmail && !isValidCheckoutEmail(captainEmail)) {
-    return {
-      status: 409,
-      body: { code: 'CAPTAIN_EMAIL_INVALID', error: 'Enter a valid captain email address.' },
-    }
+    return { status: 409, body: { code: 'CAPTAIN_EMAIL_INVALID', error: 'Enter a valid captain email address.' } }
   }
   if (captainPhone && !isValidNigerianPhone(captainPhone)) {
-    return {
-      status: 409,
-      body: { code: 'CAPTAIN_PHONE_INVALID', error: 'Enter a valid Nigerian phone number.' },
-    }
+    return { status: 409, body: { code: 'CAPTAIN_PHONE_INVALID', error: 'Enter a valid Nigerian phone number.' } }
   }
   if (lookups.updateTeamRegistrationContact && (bodyEmail !== storedEmail || bodyPhone !== storedPhone) && (captainEmail || captainPhone)) {
     try {
@@ -1570,6 +2150,79 @@ async function initializeTeamRegistrationCheckout(args: {
       /* best-effort; checkout can still proceed with validated contact */
     }
   }
+  if (amountNgn === 0) {
+    // Free entry (0 NGN): confirm via RPC, no Paystack charge.
+    const ev = await lookups.getEvent(reg.event_id)
+    if (!ev) {
+      return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
+    }
+    if (!eventIsOpen(ev)) {
+      return { status: 409, body: { code: 'EVENT_CLOSED', error: 'This event is not open for team registration payments.' } }
+    }
+    const eligibility = await lookups.checkTeamCheckoutEligibility(registrationId)
+    if (!eligibility) {
+      return { status: 502, body: { code: 'ELIGIBILITY_CHECK_FAILED', error: 'Could not verify division room for this team. Try again.' } }
+    }
+    if (!eligibility.eligible) {
+      return {
+        status: 409,
+        body: { code: 'CHECKOUT_BLOCKED', error: eligibility.block_reason ?? 'Team is not eligible for checkout.' },
+      }
+    }
+    if (!lookups.confirmEventTeamRegistrationPayment) {
+      return { status: 502, body: { code: 'TEAM_CONFIRMATION_FAILED', error: 'Could not confirm free entry. Try again.' } }
+    }
+    const confirmed = await lookups.confirmEventTeamRegistrationPayment({
+      registration_id: registrationId,
+      payment_reference: teamFreeRef,
+      amount_ngn: 0,
+    })
+    if (!confirmed.ok) {
+      const errMsg = confirmed.error ?? 'team_payment_confirmation_failed'
+      if (errMsg.includes('already_paid')) {
+        return { status: 409, body: { code: 'ALREADY_PAID', error: 'This team registration is already paid with a different reference.' } }
+      }
+      if (errMsg.includes('registration_refunded')) {
+        return { status: 409, body: { code: 'REGISTRATION_REFUNDED', error: 'This team registration was refunded.' } }
+      }
+      if (errMsg.includes('division_full')) {
+        return { status: 409, body: { code: 'DIVISION_FULL', error: 'This division is now full.' } }
+      }
+      if (errMsg.includes('duplicate_payment_reference')) {
+        return { status: 409, body: { code: 'DUPLICATE_PAYMENT_REFERENCE', error: 'This payment reference has already been used.' } }
+      }
+      if (errMsg.includes('amount_required')) {
+        return { status: 409, body: { code: 'AMOUNT_REQUIRED', error: 'Entry fee is not configured. Contact the organizer.' } }
+      }
+      if (errMsg.includes('registration_not_found')) {
+        return { status: 404, body: { code: 'REGISTRATION_NOT_FOUND', error: 'Team registration not found.' } }
+      }
+      if (errMsg.includes('invalid_payment_reference')) {
+        return { status: 400, body: { code: 'INVALID_PAYMENT_REFERENCE', error: 'Invalid payment reference.' } }
+      }
+      if (errMsg.includes('division_not_found')) {
+        return { status: 500, body: { code: 'DIVISION_NOT_FOUND', error: 'Division configuration missing.' } }
+      }
+      if (errMsg.includes('authentication_required') || errMsg.includes('cannot_self_confirm_payment') || errMsg.includes('payment_confirmation_forbidden')) {
+        return { status: 500, body: { code: 'SERVICE_ROLE_REQUIRED', error: 'Server configuration error.' } }
+      }
+      return { status: 502, body: { code: 'TEAM_CONFIRMATION_FAILED', error: 'Could not confirm free entry. Try again.' } }
+    }
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        free: true,
+        reused: false,
+        reference: teamFreeRef,
+        product: 'event_team_registration',
+        registration_id: registrationId,
+        event_id: reg.event_id,
+        amount_kobo: 0,
+      },
+    }
+  }
+  // Captain contact is optional; validate only when provided (already done above for free path).
   const ev = await lookups.getEvent(reg.event_id)
   if (!ev) {
     return { status: 404, body: { code: 'EVENT_NOT_FOUND', error: 'Event not found.' } }
@@ -1589,6 +2242,9 @@ async function initializeTeamRegistrationCheckout(args: {
   }
 
   const amountKobo = amountNgn * 100
+  if (!input.env.PAYSTACK_SECRET_KEY) {
+    return { status: 503, body: { code: 'PAYSTACK_NOT_CONFIGURED', error: 'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.' } }
+  }
   const reference = generatePaystackReference()
   const metadata: Record<string, unknown> = {
     product: 'event_team_registration',
@@ -1870,6 +2526,9 @@ async function initializeMarketplaceOrderCheckout(args: {
     buyer_email: verifiedUser.email,
     user_id: verifiedUser.id,
   }
+  if (!input.env.PAYSTACK_SECRET_KEY) {
+    return { status: 503, body: { code: 'PAYSTACK_NOT_CONFIGURED', error: 'Paystack is not configured yet. Set PAYSTACK_SECRET_KEY in Vercel environment variables.' } }
+  }
   const payload: Record<string, unknown> = {
     email: verifiedUser.email,
     amount: totalKobo,
@@ -1980,15 +2639,22 @@ export async function processPaystackInitialize(input: ProcessInitializeInput): 
       return { status: 401, body: { code: 'INVALID_SESSION', error: 'Invalid or expired session.' } }
     }
 
+    // Paystack key check relocated to each paid branch — free branches must
+    // succeed without PAYSTACK_SECRET_KEY.
     const isTeamReg = productRaw === 'event_team_registration'
     const isTeamTicket = productRaw === 'event_ticket' && input.body.ticket_type === 'TEAM'
     const needed: (keyof EventCheckoutLookups)[] = isMarketplaceOrder
       ? ['getMarketplaceListing', 'reserveMarketplaceOrder']
       : isTeamReg
-        ? ['getTeamRegistration', 'getEvent', 'checkTeamCheckoutEligibility']
+        ? ['getTeamRegistration', 'getEvent', 'checkTeamCheckoutEligibility',
+           'getDivisionEntryFee', 'updateTeamRegistrationContact',
+           'confirmEventTeamRegistrationPayment']
         : isTeamTicket
-          ? ['getEventRegistration', 'getEvent']
-          : ['getEvent', 'reserveTicketOrder']
+          ? ['getEventRegistration', 'getEvent', 'issueVerifiedEventTicket',
+             'updateEventRegistrationFreePaid']
+          : ['getEvent', 'reserveTicketOrder', 'completeTicketOrder',
+             'getEventTicketOrderByReference', 'listTicketsByOrderId',
+             'issueVerifiedEventTicket']
     const lookups = mergeEventLookups(input.lookups, supabaseUrl, serviceRoleKey, needed)
     if (!lookups) {
       return { status: 503, body: { code: 'SUPABASE_NOT_CONFIGURED', error: 'SUPABASE_SERVICE_ROLE_KEY is required for checkout.' } }
@@ -2281,55 +2947,7 @@ export function createSupabaseWebhookStore(supabaseUrl: string, serviceRoleKey: 
       })
     },
     async issueVerifiedEventTicket(input) {
-      const { randomBytes, createHmac } = await import('node:crypto')
-      const ticketId = input.ticket_id ?? crypto.randomUUID()
-      const hmacSecret = randomBytes(16).toString('hex')
-      const message = 'GS|' + input.event_id + '|' + ticketId + '|' + input.ticket_type
-      const payloadHmac = createHmac('sha256', hmacSecret).update(message).digest('hex')
-      const payload = message + '|' + payloadHmac
-      const row = {
-        id: ticketId,
-        event_id: input.event_id,
-        user_id: input.user_id ?? null,
-        registration_id: input.registration_id ?? null,
-        attendee_name: input.attendee_name,
-        attendee_email: input.attendee_email ?? null,
-        ticket_type: input.ticket_type,
-        has_snack_pack: Boolean(input.has_snack_pack || input.ticket_type === 'SNACK_PACK'),
-        amount_ngn: Math.max(0, Math.round(input.amount_ngn || 0)),
-        payment_status: 'paid',
-        payment_method: (Math.max(0, Math.round(input.amount_ngn || 0)) === 0 ? 'free' : 'paystack'),
-        payment_reference: input.paystack_reference,
-        paystack_reference: input.paystack_reference,
-        order_id: input.order_id ?? null,
-        issuance_source: (Math.max(0, Math.round(input.amount_ngn || 0)) === 0 ? 'free_verified' : 'paystack_verified'),
-        issued_by: null,
-        issued_at: new Date().toISOString(),
-        audit_note: 'paystack charge.success',
-        hmac_secret: hmacSecret,
-        payload_hmac: payloadHmac,
-        payload,
-        gate_checked_in: false,
-        snack_redeemed: false,
-        gate_redemption_synced: false,
-        snack_redemption_synced: false,
-        gate_conflict: false,
-        snack_conflict: false,
-      }
-      if (input.ticket_id) {
-        // Deterministic per-unit ID: retries of the same order upsert the same pass row.
-        const { error: idErr } = await sb.from('tickets').upsert(row, { onConflict: 'id' }).select('id').maybeSingle()
-        if (idErr) return null
-        return { ticket_id: ticketId }
-      }
-      const { error } = await sb.from('tickets').upsert(row, { onConflict: 'paystack_reference' }).select('id').maybeSingle()
-      // Fallback: plain insert if unique on paystack_reference is absent
-      if (error) {
-        const ins = await sb.from('tickets').insert(row).select('id').maybeSingle()
-        if (ins.error) return null
-        return { ticket_id: String(ins.data?.id ?? ticketId) }
-      }
-      return { ticket_id: ticketId }
+      return issueVerifiedEventTicketWithSupabase(sb, input)
     },
     async markRegistrationPaidVerified(input) {
       const { error } = await sb

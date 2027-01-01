@@ -28,7 +28,7 @@ import { registrationPrefillFromProfile } from '../lib/onboarding'
 import { BackButton } from '../components/BackButton'
 import { PendingEventInvitesBanner } from '../components/PendingEventInvitesBanner'
 import { EventBracketTab } from '../components/EventBracketTab'
-import { EventTicketsSection, EventHostToolsSection } from '../components/EventTicketsSection'
+import { EventTicketsSection, EventHostToolsSection, TicketPasses } from '../components/EventTicketsSection'
 import { EventTeamRegistrationsSection } from '../components/EventTeamRegistrationsSection'
 import {
   computeTournamentProgress,
@@ -100,9 +100,10 @@ export function EventDetailPage() {
   )
 
   const [tab, setTab] = useState<DetailTab>('main')
-  const [mode, setMode] = useState<'play' | 'watch'>('play')
+  const [mode, setMode] = useState<'play' | 'watch' | null>(null)
   const [rosterFilter, setRosterFilter] = useState<RosterFilter>('all')
   const [hasMyTeamRegistration, setHasMyTeamRegistration] = useState(false)
+  const [modeDefaulted, setModeDefaulted] = useState(false)
   const [joinTeamOpen, setJoinTeamOpen] = useState(false)
   const [joinTeamInput, setJoinTeamInput] = useState('')
   const [joinTeamErr, setJoinTeamErr] = useState<string | null>(null)
@@ -110,38 +111,46 @@ export function EventDetailPage() {
   const [paystackBusy, setPaystackBusy] = useState(false)
   const [paymentCallbackMsg, setPaymentCallbackMsg] = useState<string | null>(null)
 
-  // Returning from Paystack checkout: verify the reference server-side (covers missed
-  // webhooks), strip the callback params, and pull the verified payment state from Supabase.
+  const [pendingReference, setPendingReference] = useState<string | null>(null)
+
+  // Capture reference from Paystack callback URL.
   useEffect(() => {
     if (searchParams.get('payment') !== 'callback') return
-    const reference = searchParams.get('reference') || searchParams.get('trxref')
-    const next = new URLSearchParams(searchParams)
-    next.delete('payment')
-    next.delete('plan')
-    next.delete('reference')
-    next.delete('trxref')
-    setSearchParams(next, { replace: true })
+    const ref = searchParams.get('reference') || searchParams.get('trxref')
+    if (ref) {
+      setPendingReference(ref)
+      const next = new URLSearchParams(searchParams)
+      next.delete('payment')
+      next.delete('plan')
+      next.delete('reference')
+      next.delete('trxref')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
+
+  // Verify the retained reference server-side (covers missed webhooks).
+  useEffect(() => {
+    if (!pendingReference || !user) return
     setPaymentCallbackMsg('Confirming your payment with Paystack…')
     let alive = true
     void (async () => {
-      if (reference && user) {
-        const res = await verifyPaystackPayment(session?.access_token ?? null, reference)
-        if (!alive) return
-        if (!res.ok) {
-          setPaymentCallbackMsg(res.error ?? 'Could not verify your payment yet. If you were charged, keep reference ' + reference + ' and tap Sync.')
-        } else if (res.paid === false) {
-          setPaymentCallbackMsg('Paystack has not confirmed this payment yet. If you completed payment, your pass will update shortly.')
-        } else if (res.reason === 'amount_mismatch' || res.reason === 'unsupported_currency' || res.reason === 'not_settled') {
-          setPaymentCallbackMsg('Paystack flagged this payment for review. Contact the organizer with reference ' + reference + '.')
-        } else if (res.reason === 'already_paid') {
-          setPaymentCallbackMsg('This registration is already marked paid.')
-        } else if (res.reason === 'division_full') {
-          setPaymentCallbackMsg('Payment received, but this division filled up — contact the organizer for a refund.')
-        } else if (res.updated || res.duplicate) {
-          setPaymentCallbackMsg('Payment confirmed — your pass and registration are updated.')
-        } else {
-          setPaymentCallbackMsg('Payment received — your pass will update shortly.')
-        }
+      const res = await verifyPaystackPayment(session?.access_token ?? null, pendingReference)
+      if (!alive) return
+      setPendingReference(null)
+      if (!res.ok) {
+        setPaymentCallbackMsg(res.error ?? 'Could not verify your payment yet. If you were charged, keep reference ' + pendingReference + ' and tap Sync.')
+      } else if (res.paid === false) {
+        setPaymentCallbackMsg('Paystack has not confirmed this payment yet. If you completed payment, your pass will update shortly.')
+      } else if (res.reason === 'amount_mismatch' || res.reason === 'unsupported_currency' || res.reason === 'not_settled') {
+        setPaymentCallbackMsg('Paystack flagged this payment for review. Contact the organizer with reference ' + pendingReference + '.')
+      } else if (res.reason === 'already_paid') {
+        setPaymentCallbackMsg('This registration is already marked paid.')
+      } else if (res.reason === 'division_full') {
+        setPaymentCallbackMsg('Payment received, but this division filled up — contact the organizer for a refund.')
+      } else if (res.updated || res.duplicate) {
+        setPaymentCallbackMsg('Payment confirmed — your pass and registration are updated.')
+      } else {
+        setPaymentCallbackMsg('Payment received — your pass will update shortly.')
       }
       if (user) {
         try {
@@ -150,7 +159,7 @@ export function EventDetailPage() {
       }
     })()
     return () => { alive = false }
-  }, [searchParams, setSearchParams, user, session])
+  }, [pendingReference, user, session])
 
   // Roster mark-paid reference drawer
   const [payingRegId, setPayingRegId] = useState<string | null>(null)
@@ -265,6 +274,18 @@ export function EventDetailPage() {
       .catch(() => { /* offline */ })
     return () => { alive = false }
   }, [eventId, uid])
+
+  // One-time default mode: host or has team registration → play; else ownTickets > 0 → watch; else play.
+  // Wait until registrations fetch has resolved before applying.
+  useEffect(() => {
+    if (modeDefaulted || !event || !user) return
+    const isHost = event.host_user_id === user.id
+    const hasOwnTickets = ownTickets.length > 0
+    if (isHost || hasMyTeamRegistration) setMode('play')
+    else if (hasOwnTickets) setMode('watch')
+    else setMode('play')
+    setModeDefaulted(true)
+  }, [event, user, ownTickets, hasMyTeamRegistration, modeDefaulted])
 
   const retentionKey = [
     activeRegs.filter((r) => !r.deleted_at && r.payment_status === 'paid' && r.payment_method !== 'free').length,
@@ -505,8 +526,16 @@ export function EventDetailPage() {
         )}
       </div>
 
+      {ownTickets.length > 0 && (
+        <TicketPasses
+          event={event}
+          ownTickets={ownTickets}
+          viewerUserId={session?.user?.id ?? null}
+        />
+      )}
+
         <div className="space-y-4">
-          {mode === 'play' && (
+          {mode !== null && mode === 'play' && (
             <div className="card space-y-3" data-testid="event-play-panel">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -680,7 +709,7 @@ export function EventDetailPage() {
             </div>
           )}
 
-          {mode === 'watch' && (
+          {mode !== null && mode === 'watch' && (
             <div data-testid="event-watch-panel">
               <EventTicketsSection
                 event={event}
@@ -692,6 +721,7 @@ export function EventDetailPage() {
                 ownRegistrationId={ownReg?.id ?? null}
                 defaultAttendeeName={effectivePlayerName}
                 userEmail={user?.email ?? null}
+                viewerUserId={session?.user?.id ?? null}
                 actorUserId={uid ?? 'local'}
                 isHost={isHost}
                 canAccessScanner={canAccessScanner}
@@ -700,23 +730,7 @@ export function EventDetailPage() {
             </div>
           )}
 
-          {isArchived && ownTickets.length > 0 && (
-            <EventTicketsSection
-              event={event}
-              registrations={activeRegs}
-              tickets={eventTickets}
-              matches={bracketMatches}
-              staff={eventStaff}
-              ownTickets={ownTickets}
-              ownRegistrationId={ownReg?.id ?? null}
-              defaultAttendeeName={effectivePlayerName}
-              userEmail={user?.email ?? null}
-              actorUserId={uid ?? 'local'}
-              isHost={isHost}
-              canAccessScanner={canAccessScanner}
-              readOnly
-            />
-          )}
+
 
           <details className="card space-y-2 !p-3.5" data-testid="event-rules-accordion">
             <summary className="flex min-h-11 cursor-pointer items-center justify-between gap-2 text-sm font-extrabold text-fg">
@@ -982,7 +996,10 @@ export function EventDetailPage() {
                       <div className="flex justify-end">
                         <button
                           type="button"
-                          onClick={() => updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded', actorUserId: uid, actorEmail: user?.email ?? null, actorHandle: profile?.handle ?? null, auditNote: 'Host marked refunded' })}
+                          onClick={() => {
+                            setPaymentCallbackMsg('Marked refunded locally. Refund must be processed in Paystack dashboard.')
+                            updateRegistrationPaymentLocal({ registration_id: reg.id, payment_status: 'refunded', actorUserId: uid, actorEmail: user?.email ?? null, actorHandle: profile?.handle ?? null, auditNote: 'Host marked refunded' })
+                          }}
                           className="text-[11px] font-semibold text-muted hover:text-danger"
                         >
                           Mark refunded
@@ -1278,6 +1295,7 @@ export function EventDetailPage() {
             ownRegistrationId={ownReg?.id ?? null}
             defaultAttendeeName={effectivePlayerName}
             userEmail={user?.email ?? null}
+            viewerUserId={session?.user?.id ?? null}
             actorUserId={uid ?? 'local'}
             isHost={isHost}
             canAccessScanner={canAccessScanner}
