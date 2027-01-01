@@ -383,11 +383,11 @@ export function EventDetailPage() {
 
   const tabs: [DetailTab, string][] = []
   if (hasDraw) tabs.push(['bracket', 'Bracket'])
-  if (hasTeams) tabs.push(['roster', 'Teams Entered'])
+  if (hasTeams || canRegisterTeam) tabs.push(['roster', hasTeams ? 'Teams Entered' : 'Register'])
   if (isOrganizer) tabs.push(['organizers', 'Payouts'])
   if (!isArchived && (isOrganizer || Boolean(ownReg) || hasMyTeamRegistration)) tabs.push(['checklist', 'Prep'])
   // Team registration can be opened from the Play button even before the first team exists.
-  const rosterRequested = tab === 'roster' && !isArchived && hasTeams
+  const rosterRequested = tab === 'roster' && (hasTeams || canRegisterTeam)
   const currentTab: DetailTab = tabs.some(([key]) => key === tab) || rosterRequested ? tab : 'main'
 
   async function shareInviteForMe() {
@@ -565,6 +565,50 @@ export function EventDetailPage() {
                   </button>
                 )}
               </div>
+              {isHost && !isArchived && (
+                <div className="flex flex-col gap-2 border-t border-line pt-2">
+                  {event.status === 'open' && (
+                    <button
+                      type="button"
+                      data-testid="close-registration-button"
+                      onClick={() => { void updateEventLocal(event.id, { status: 'closed' }) }}
+                      className="btn-secondary min-h-11 w-full text-sm"
+                    >
+                      Close registration
+                    </button>
+                  )}
+                  {event.status === 'closed' && (
+                    <button
+                      type="button"
+                      data-testid="reopen-registration-button"
+                      onClick={() => { void updateEventLocal(event.id, { status: 'open' }) }}
+                      className="btn-secondary min-h-11 w-full text-sm"
+                    >
+                      Reopen registration
+                    </button>
+                  )}
+                  {!isCancelled && (
+                    <button
+                      type="button"
+                      data-testid="close-event-button"
+                      onClick={() => setCancelConfirmOpen(true)}
+                      className="btn-secondary min-h-11 w-full text-sm"
+                    >
+                      Close event
+                    </button>
+                  )}
+                  {retention && (
+                    <button
+                      type="button"
+                      data-testid="event-retention-inline"
+                      onClick={() => { setRetentionErr(null); setRetentionAction(retention.canDelete ? 'delete' : 'archive') }}
+                      className="btn-secondary min-h-11 w-full text-sm"
+                    >
+                      {retention.canDelete ? 'Delete event' : 'Archive event'}
+                    </button>
+                  )}
+                </div>
+              )}
               {joinTeamOpen && (
                 <form onSubmit={handleJoinTeam} className="space-y-2 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="join-team-form">
                   <label className="block text-[11px] font-semibold text-muted">
@@ -1034,6 +1078,11 @@ export function EventDetailPage() {
               >
                 {rulesEditorOpen ? 'Close rules editor' : 'Edit Rules'}
               </button>
+            </div>
+          )}
+
+          {isHost && !isArchived && (
+            <div className="flex flex-wrap gap-2">
               {isCancelled ? (
                 <button
                   type="button"
@@ -1056,7 +1105,7 @@ export function EventDetailPage() {
             </div>
           )}
 
-          {isOrganizer && !isArchived && retention && (!retention.canDelete || isHost) && (
+          {isHost && !isArchived && retention && (
             <div className="space-y-1.5 rounded-xl border border-line bg-surface-2/50 p-3" data-testid="event-retention-panel">
               <button
                 type="button"
