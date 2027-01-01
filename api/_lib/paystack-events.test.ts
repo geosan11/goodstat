@@ -333,6 +333,8 @@ describe('initialize: event_team_registration', () => {
       }),
     })
     expect(noContact.result.status).toBe(200)
+    // Paystack requires a non-empty customer email; fall back to the verified account email.
+    expect(noContact.sent).toMatchObject({ email: 'baller@example.com' })
 
     const badPhone = await runInitialize({ product: 'event_team_registration', registration_id: 'team-reg-1', captain_email: 'captain@example.com', captain_phone: 'not-a-phone' }, {
       lookups: makeLookups({

@@ -1600,7 +1600,8 @@ async function initializeTeamRegistrationCheckout(args: {
     amount_ngn: amountNgn,
   }
   const payload: Record<string, unknown> = {
-    email: captainEmail,
+    // Paystack requires a non-empty customer email even though captain contact is optional.
+    email: captainEmail || verifiedUser.email,
     amount: amountKobo,
     currency: PAYSTACK_CURRENCY,
     reference,

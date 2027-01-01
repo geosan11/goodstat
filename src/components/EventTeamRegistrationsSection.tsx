@@ -610,9 +610,9 @@ export function EventTeamRegistrationsSection({
             {team.is_delegate && team.payment_status === 'pending' && (
               <div className="space-y-2 rounded-xl border border-line p-3">
                 <p className="type-meta text-muted">
-                  Awaiting payment ({formatNaira(team.amount_ngn ?? 0)}). Your spot is confirmed automatically when payment succeeds and the division has room.
+                  Awaiting payment {team.amount_ngn == null ? '(fee determined at checkout)' : formatNaira(team.amount_ngn)}. Your spot is confirmed automatically when payment succeeds and the division has room.
                 </p>
-                {team.amount_ngn != null && team.amount_ngn > 0 && needsContact && (
+                {(team.amount_ngn == null || team.amount_ngn > 0) && needsContact && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain email
@@ -644,17 +644,19 @@ export function EventTeamRegistrationsSection({
                 )}
                 <button
                   type="button"
-                  disabled={busyId === 'checkout-' + team.id || (team.amount_ngn ?? 0) <= 0}
+                  disabled={busyId === 'checkout-' + team.id || team.amount_ngn === 0}
                   onClick={() => handleCheckCheckout(team.id)}
                   className="btn-strong min-h-11 w-full"
                 >
                   {busyId === 'checkout-' + team.id
                     ? 'Opening Paystack…'
-                    : (team.amount_ngn ?? 0) > 0
-                      ? 'Pay ' + formatNaira(team.amount_ngn ?? 0) + ' with Paystack'
-                      : 'Awaiting host confirmation'}
+                    : team.amount_ngn == null
+                      ? 'Pay with Paystack'
+                      : team.amount_ngn === 0
+                        ? 'Awaiting host confirmation'
+                        : 'Pay ' + formatNaira(team.amount_ngn) + ' with Paystack'}
                 </button>
-                {(team.amount_ngn ?? 0) <= 0 && (
+                {team.amount_ngn === 0 && (
                   <p className="type-meta text-muted">This is a free entry — the organizer confirms your spot.</p>
                 )}
                 {divisions.length > 1 && !eventLocked && (
