@@ -27,7 +27,21 @@ export function AuthPage() {
   const [msg, setMsg] = useState<string | null>(() => takeOAuthCallbackMessage())
   const [busy, setBusy] = useState(false)
   const [postAuthTo, setPostAuthTo] = useState<string | null>(null)
+  const [showPassword, setShowPassword] = useState(false)
+  const emailRef = useRef<HTMLInputElement>(null)
 
+  // Auto-focus email input on mount
+  useEffect(() => {
+    emailRef.current?.focus()
+  }, [])
+
+  // Handle Enter key in inputs to submit form
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      const form = e.currentTarget.closest('form')
+      form?.requestSubmit()
+    }
+  }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault()
@@ -120,20 +134,53 @@ export function AuthPage() {
             ))}
           </div>
           <label className="block text-sm font-semibold">Email
-            <input className="input" type="email" required autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input
+              ref={emailRef}
+              className="input"
+              type="email"
+              required
+              autoComplete="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              onKeyDown={handleKeyDown}
+            />
           </label>
           {mode !== 'magic' && (
-            <label className="block text-sm font-semibold">Password
-              <input className="input" type="password" required minLength={8}
+            <label className="block text-sm font-semibold relative">Password
+              <input
+                className="input pr-12"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={8}
                 autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
-                value={password} onChange={(e) => setPassword(e.target.value)} />
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                onKeyDown={handleKeyDown}
+              />
+              <button
+                type="button"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-fg"
+                onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? 'Hide password' : 'Show password'}
+              >
+                {showPassword ? (
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19M1 1l22 22"/></svg>
+                ) : (
+                  <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                )}
+              </button>
             </label>
           )}
           <button className="btn-brand min-h-12 w-full" disabled={busy} type="submit">
             {busy ? 'Please wait…' : mode === 'magic' ? 'Send magic link' : mode === 'signup' ? 'Create account' : 'Sign in'}
           </button>
         </form>
-          {msg && <p role="alert" className="text-sm">{msg}</p>}
+          {msg && (
+            <p role="alert" className="flex items-center gap-1.5 text-sm font-semibold text-danger">
+              <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+              {msg}
+            </p>
+          )}
         </div>
       )}
       <p className="text-center text-xs text-muted">

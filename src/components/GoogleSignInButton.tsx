@@ -44,7 +44,17 @@ export function GoogleSignInButton({ onError, disabled }: { onError: (msg: strin
       className="flex min-h-12 w-full items-center justify-center gap-3 rounded-[0.625rem] border border-[#747775] bg-white px-4 py-2.5 text-base font-semibold text-[#1f1f1f] shadow-sm transition hover:bg-[#f7f8f8] disabled:opacity-60"
     >
       <GoogleGIcon />
-      <span>{redirecting ? 'Redirecting to Google…' : 'Continue with Google'}</span>
+      {redirecting ? (
+        <>
+          <svg className="w-5 h-5 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" strokeOpacity="0.25" />
+            <path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round" />
+          </svg>
+          <span>Redirecting to Google…</span>
+        </>
+      ) : (
+        <span>Continue with Google</span>
+      )}
     </button>
   )
 }
