@@ -6,11 +6,6 @@ import { useAuth } from '../auth/AuthProvider'
 import { computeCourtPlayerStandings } from '../lib/standings'
 import { PlayerAvatar } from '../components/PlayerAvatar'
 
-function posLabel(pos: string | null | undefined): string | null {
-  if (!pos) return null
-  return pos
-}
-
 export function PlayersPage() {
   const { user } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
@@ -49,10 +44,51 @@ export function PlayersPage() {
 
   const profileByUser = useMemo(() => new Map((profiles ?? []).map((p) => [p.id, p])), [profiles])
 
+  // Build searchable player list including 0-game players from profiles
+  const allSearchablePlayers = useMemo(() => {
+    const playersWithGames = new Set(rows.map(r => r.userId).filter(Boolean))
+    const zeroGameProfiles = (profiles ?? [])
+      .filter(p => p.id && !playersWithGames.has(p.id))
+      .map(p => {
+        const emptyStats: Record<string, { total: number; avg: number }> = {}
+        const statKeys = ['pts', 'ast', 'reb', 'ft', 'threePt', 'twoPt', 'stl', 'blk', 'tov', 'pf'] as const
+        for (const k of statKeys) {
+          emptyStats[k] = { total: 0, avg: 0 }
+        }
+        return {
+          key: p.id,
+          userId: p.id,
+          name: p.display_name?.trim() || p.handle || 'Player',
+          avatarUrl: p.avatar_url ?? null,
+          mp: 0,
+          w: 0,
+          l: 0,
+          ties: 0,
+          pct: 0,
+          totalPts: 0,
+          ppg: 0,
+          fgm: 0,
+          fga: 0,
+          fgPct: null,
+          stats: emptyStats,
+          form: [],
+          rankPct: 0,
+          rankPpg: 0,
+          rankRates: emptyStats,
+          rankFgPct: null,
+          rateBasis: 'per_game' as const,
+          verificationCounts: { self_logged: 0, coach_confirmed: 0, official: 0 },
+          verificationMix: '',
+          confidence: 'low' as const,
+        }
+      })
+    return [...rows, ...zeroGameProfiles]
+  }, [rows, profiles])
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase()
     const filtered = q
-      ? rows.filter((r) => {
+      ? allSearchablePlayers.filter((r) => {
           const team = r.userId ? teamNameByUser.get(r.userId) : undefined
           const prof = r.userId ? profileByUser.get(r.userId) : undefined
           const handle = prof?.handle ? '@' + prof.handle : ''
@@ -64,12 +100,12 @@ export function PlayersPage() {
             position.toLowerCase().includes(q)
           )
         })
-      : rows
+      : allSearchablePlayers
     return [...filtered].sort((a, b) => {
       if (sortBy === 'games') return b.mp - a.mp || b.ppg - a.ppg || a.name.localeCompare(b.name)
       return b.ppg - a.ppg || b.mp - a.mp || a.name.localeCompare(b.name)
     })
-  }, [rows, search, sortBy, teamNameByUser, profileByUser])
+  }, [allSearchablePlayers, search, sortBy, teamNameByUser, profileByUser])
 
   const topScorers = useMemo(
     () => [...rows].sort((a, b) => b.ppg - a.ppg || b.mp - a.mp || a.name.localeCompare(b.name)).slice(0, 5),
@@ -77,7 +113,7 @@ export function PlayersPage() {
   )
 
   return (
-    <section className="space-y-4" data-testid="players-page">
+    <section className="page-scroll-pad space-y-4" data-testid="players-page">
       <div className="flex items-center justify-between gap-2">
         <div>
           <h1 className="page-title">Players</h1>
@@ -174,7 +210,7 @@ export function PlayersPage() {
       {loading ? (
         <p className="text-sm text-muted" data-testid="players-loading">Loading players…</p>
       ) : rows.length === 0 ? (
-        <div className="card space-y-1 py-8 text-center" data-testid="players-empty">
+        <div className="card space-y-2 py-8 text-center" data-testid="players-empty">
           <p className="text-sm font-bold text-fg">No player stats yet</p>
           <p className="text-xs text-muted">Finish a game on the Games tab and players will appear here.</p>
         </div>
@@ -188,7 +224,7 @@ export function PlayersPage() {
           {visible.map((p) => {
             const prof = p.userId ? profileByUser.get(p.userId) : undefined
             const team = p.userId ? teamNameByUser.get(p.userId) : undefined
-            const position = posLabel(prof?.position)
+            const position = prof?.position ?? null
             const meta = [team, position].filter(Boolean).join(' · ')
             return (
               <li key={p.key}>
@@ -204,7 +240,7 @@ export function PlayersPage() {
                   </div>
                   <div className="shrink-0 text-right tabular-nums">
                     <p className="text-sm font-black text-fg">{p.ppg.toFixed(1)} <span className="text-[10px] font-bold text-muted">PPG</span></p>
-                    <p className="text-[11px] font-semibold text-muted">{p.mp} GP · {(p.stats.reb.avg || 0).toFixed(1)} RPG</p>
+                    <p className="text-[11px] font-semibold text-muted">{p.mp} GP · {(p.stats.reb?.avg || 0).toFixed(1)} RPG</p>
                   </div>
                 </Link>
               </li>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   buildTeamInviteUrl,
   changeEventTeamDivision,
@@ -78,6 +78,8 @@ export function EventTeamRegistrationsSection({
 
   // Per-registration contact drafts (prefills from stored contact when available)
   const [contactDrafts, setContactDrafts] = useState<Record<string, { email: string; phone: string }>>({})
+  const emailRefs = useRef<Record<string, HTMLInputElement>>({})
+  const phoneRefs = useRef<Record<string, HTMLInputElement>>({})
 
   // Rename / division draft maps per registration id
   const [renameDrafts, setRenameDrafts] = useState<Record<string, string>>({})
@@ -207,9 +209,12 @@ export function EventTeamRegistrationsSection({
 
   async function handleCheckCheckout(regId: string) {
     const team = myTeams.find((t) => t.id === regId)
+    // Read live values from refs to avoid stale draft state
+    const liveEmail = emailRefs.current[regId]?.value ?? ''
+    const livePhone = phoneRefs.current[regId]?.value ?? ''
     const draft = contactDrafts[regId] ?? { email: '', phone: '' }
-    const email = (draft.email || team?.captain_email || captainEmail || user?.email || '').trim()
-    const phone = normalizePhone(draft.phone || team?.captain_phone || captainPhone || '')
+    const email = (liveEmail || draft.email || team?.captain_email || captainEmail || user?.email || '').trim()
+    const phone = normalizePhone(livePhone || draft.phone || team?.captain_phone || captainPhone || '')
     // Captain contact is optional; validate only if provided
     if (email && !validEmail(email)) {
       setErrMsg('Enter a valid captain email address.')
@@ -633,11 +638,12 @@ export function EventTeamRegistrationsSection({
                 <p className="type-meta text-muted">
                   Awaiting payment {team.amount_ngn == null ? '(fee determined at checkout)' : formatNaira(team.amount_ngn)}. Your spot is confirmed automatically when payment succeeds and the division has room.
                 </p>
-                {(team.amount_ngn == null || team.amount_ngn > 0) && showContactInputs && (
+                {(team.amount_ngn == null || team.amount_ngn >= 0) && showContactInputs && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain email
                       <input
+                        ref={(el) => { if (el) emailRefs.current[team.id] = el }}
                         type="email"
                         inputMode="email"
                         autoComplete="email"
@@ -652,6 +658,7 @@ export function EventTeamRegistrationsSection({
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain phone
                       <input
+                        ref={(el) => { if (el) phoneRefs.current[team.id] = el }}
                         type="tel"
                         inputMode="tel"
                         autoComplete="tel"
