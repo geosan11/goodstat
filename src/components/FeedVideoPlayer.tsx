@@ -4,6 +4,22 @@ import { db, getFeedVideoObjectUrl } from '../db/dexie'
 import { formatFeedVideoDuration } from '../lib/feedVideo'
 import type { LocalFeedPost } from '../db/dexie'
 
+async function downloadVideo(postId: string, fallbackUrl: string | null) {
+  try {
+    const url = await getFeedVideoObjectUrl(postId)
+    const blobUrl = url ?? fallbackUrl
+    if (!blobUrl) return
+    const a = document.createElement('a')
+    a.href = blobUrl
+    a.download = `goodstat-${postId}.mp4`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+  } catch {
+    /* download failed */
+  }
+}
+
 /** Inline 15s Feed video: poster first, muted, metadata preload, tap to play/pause. */
 export function FeedVideoPlayer({ post }: { post: LocalFeedPost }) {
   const videoRef = useRef<HTMLVideoElement | null>(null)
@@ -97,11 +113,23 @@ export function FeedVideoPlayer({ post }: { post: LocalFeedPost }) {
           )}
           <button
             type="button"
-            className="absolute bottom-3 left-2.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-black/65 px-3.5 text-xs font-bold text-white"
+            className="absolute bottom-3 left-2.5 inline-flex min-h-12 min-w-12 items-center justify-center rounded-full bg-black/65 px-3.5 text-xs font-bold text-white"
             aria-label={muted ? 'Unmute video' : 'Mute video'}
             onClick={(e) => { e.stopPropagation(); toggleMute() }}
           >
             {muted ? 'Unmute' : 'Mute'}
+          </button>
+          <button
+            type="button"
+            className="absolute bottom-3 right-2.5 inline-flex min-h-12 min-w-12 items-center justify-center rounded-full bg-black/65 px-3 text-xs font-bold text-white"
+            aria-label="Download video"
+            onClick={(e) => { e.stopPropagation(); void downloadVideo(post.id, src) }}
+          >
+            <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+              <polyline points="7 10 12 15 17 10" />
+              <line x1="12" y1="15" x2="12" y2="3" />
+            </svg>
           </button>
           {duration != null && (
             <span

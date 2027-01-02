@@ -93,3 +93,62 @@ if (typeof realFetch === 'function') {
     return realFetch(input, init)
   }) as typeof fetch
 }
+
+// jsdom polyfills
+Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', {
+  value: function() {},
+  writable: true,
+  configurable: true
+})
+
+Object.defineProperty(HTMLElement.prototype, 'scrollIntoViewIfNeeded', {
+  value: function() {},
+  writable: true,
+  configurable: true
+})
+
+// matchMedia polyfill
+Object.defineProperty(window, 'matchMedia', {
+  value: function(query: string) {
+    return {
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: function() {},
+      removeListener: function() {},
+      addEventListener: function() {},
+      removeEventListener: function() {},
+      dispatchEvent: function() { return true; }
+    }
+  },
+  writable: true,
+  configurable: true
+})
+
+// ResizeObserver polyfill
+class ResizeObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+}
+Object.defineProperty(window, 'ResizeObserver', {
+  value: ResizeObserver,
+  writable: true,
+  configurable: true
+})
+
+// IntersectionObserver polyfill
+class IntersectionObserver {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+  takeRecords() { return [] }
+  thresholds = []
+  root = null
+  rootMargin = ''
+}
+Object.defineProperty(window, 'IntersectionObserver', {
+  value: IntersectionObserver,
+  writable: true,
+  configurable: true
+})

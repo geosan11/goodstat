@@ -520,7 +520,7 @@ export function EventTeamRegistrationsSection({
               aria-label="Division"
               value={newDivision}
               onChange={(e) => setNewDivision(e.target.value)}
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               required
             >
               {divisions.map((d) => {
@@ -540,7 +540,7 @@ export function EventTeamRegistrationsSection({
               maxLength={80}
               required
               aria-label="Team name"
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
             />
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -555,7 +555,7 @@ export function EventTeamRegistrationsSection({
                 placeholder="captain@example.com"
                 required
                 data-testid="team-captain-email"
-                className="input mt-1 min-h-11 text-sm"
+                className="input mt-1 min-h-12 text-sm"
               />
             </label>
             <label className="block text-[11px] font-semibold text-muted">
@@ -569,7 +569,7 @@ export function EventTeamRegistrationsSection({
                 placeholder="0803 123 4567"
                 required
                 data-testid="team-captain-phone"
-                className="input mt-1 min-h-11 text-sm"
+                className="input mt-1 min-h-12 text-sm"
               />
             </label>
           </div>
@@ -578,7 +578,7 @@ export function EventTeamRegistrationsSection({
             {displayMin != null && displayMax != null && <> · Roster {displayMin}–{displayMax} players (coach counts toward cap)</>}.
             You are not added as a player automatically — join from the invite link after payment.
           </p>
-          <button type="submit" disabled={busyId === 'create'} className="btn-strong min-h-11 w-full">
+          <button type="submit" disabled={busyId === 'create'} className="btn-strong min-h-12 w-full">
             {busyId === 'create' ? 'Creating…' : displayFee === 0 ? 'Register Team · Free' : 'Register Team · Pay ' + formatNaira(displayFee)}
           </button>
         </form>
@@ -600,7 +600,7 @@ export function EventTeamRegistrationsSection({
           email: storedEmail || captainEmail || user?.email || '',
           phone: storedPhone || captainPhone || '',
         }
-        const needsContact = !validEmail(draft.email) || !validPhone(draft.phone)
+        const showContactInputs = team.is_delegate && team.payment_status === 'pending' && (team.amount_ngn == null || team.amount_ngn >= 0)
         return (
           <div key={team.id} className="card space-y-3">
             <div className="flex items-start justify-between gap-2">
@@ -633,7 +633,7 @@ export function EventTeamRegistrationsSection({
                 <p className="type-meta text-muted">
                   Awaiting payment {team.amount_ngn == null ? '(fee determined at checkout)' : formatNaira(team.amount_ngn)}. Your spot is confirmed automatically when payment succeeds and the division has room.
                 </p>
-                {(team.amount_ngn == null || team.amount_ngn > 0) && needsContact && (
+                {(team.amount_ngn == null || team.amount_ngn > 0) && showContactInputs && (
                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain email
@@ -645,8 +645,9 @@ export function EventTeamRegistrationsSection({
                         onChange={(e) => setContactDrafts((prev) => ({ ...prev, [team.id]: { ...draft, email: e.target.value } }))}
                         placeholder="captain@example.com"
                         data-testid="team-pay-email"
-                        className="input mt-1 min-h-11 text-sm"
+                        className="input mt-1 min-h-12 text-sm"
                       />
+                      <span className="text-[10px] text-muted text-right block mt-0.5 tabular-nums" aria-hidden="true">{draft.email.length}/80</span>
                     </label>
                     <label className="block text-[11px] font-semibold text-muted">
                       Captain phone
@@ -658,8 +659,9 @@ export function EventTeamRegistrationsSection({
                         onChange={(e) => setContactDrafts((prev) => ({ ...prev, [team.id]: { ...draft, phone: e.target.value } }))}
                         placeholder="0803 123 4567"
                         data-testid="team-pay-phone"
-                        className="input mt-1 min-h-11 text-sm"
+                        className="input mt-1 min-h-12 text-sm"
                       />
+                      <span className="text-[10px] text-muted text-right block mt-0.5 tabular-nums" aria-hidden="true">{draft.phone.length}/20</span>
                     </label>
                   </div>
                 )}
@@ -667,7 +669,7 @@ export function EventTeamRegistrationsSection({
                   type="button"
                   disabled={busyId === 'checkout-' + team.id}
                   onClick={() => handleCheckCheckout(team.id)}
-                  className="btn-strong min-h-11 w-full"
+                  className="btn-strong min-h-12 w-full"
                 >
                   {busyId === 'checkout-' + team.id
                     ? 'Opening Paystack…'
@@ -683,7 +685,7 @@ export function EventTeamRegistrationsSection({
                       aria-label="Change division"
                       value={divisionDrafts[team.id] ?? team.division}
                       onChange={(e) => setDivisionDrafts((prev) => ({ ...prev, [team.id]: e.target.value }))}
-                      className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                      className="min-h-12 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
                     >
                       {divisions.map((d) => {
                         const taken = orgTeams.filter((t) => t.division === d.division && t.payment_status === 'paid').length
@@ -698,7 +700,7 @@ export function EventTeamRegistrationsSection({
                       type="button"
                       disabled={busyId === 'div-' + team.id}
                       onClick={() => handleChangeDivision(team.id)}
-                      className="btn-secondary min-h-11 px-3"
+                      className="btn-secondary min-h-12 px-3"
                     >
                       Change division
                     </button>
@@ -713,7 +715,7 @@ export function EventTeamRegistrationsSection({
                 <button
                   type="button"
                   onClick={() => handleCopyInvite(team.invite_token!)}
-                  className="btn-secondary min-h-11 flex-1"
+                  className="btn-secondary min-h-12 flex-1"
                 >
                   Copy invite link
                 </button>
@@ -721,7 +723,7 @@ export function EventTeamRegistrationsSection({
                   type="button"
                   disabled={busyId === 'regen-' + team.id}
                   onClick={() => handleRegenerateInvite(team.id)}
-                  className="btn-quiet min-h-11 px-3"
+                  className="btn-quiet min-h-12 px-3"
                 >
                   Regenerate link
                 </button>
@@ -735,14 +737,14 @@ export function EventTeamRegistrationsSection({
                   value={renameDrafts[team.id] ?? team.team_name}
                   onChange={(e) => setRenameDrafts((prev) => ({ ...prev, [team.id]: e.target.value }))}
                   maxLength={80}
-                  className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                  className="min-h-12 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
                   aria-label="Rename team"
                 />
                 <button
                   type="button"
                   disabled={busyId === 'rename-' + team.id}
                   onClick={() => handleRename(team.id)}
-                  className="btn-secondary min-h-11 px-3"
+                  className="btn-secondary min-h-12 px-3"
                 >
                   Rename
                 </button>
@@ -752,7 +754,7 @@ export function EventTeamRegistrationsSection({
             {team.members.length > 0 && (
               <ul className="divide-y divide-line">
                 {team.members.map((m) => (
-                  <li key={m.id} className="flex min-h-11 items-center justify-between gap-2 py-2">
+                  <li key={m.id} className="flex min-h-12 items-center justify-between gap-2 py-2">
                     <span className="type-body text-fg">
                       {m.display_name}{' '}
                       <span className="type-meta uppercase text-muted">· {m.role}</span>
@@ -762,7 +764,7 @@ export function EventTeamRegistrationsSection({
                         type="button"
                         disabled={busyId === 'rm-' + team.id + '-' + m.user_id}
                         onClick={() => handleRemoveMember(team.id, m.user_id)}
-                        className="btn-quiet min-h-11 px-2 text-bad"
+                        className="btn-quiet min-h-12 px-2 text-bad"
                       >
                         Remove
                       </button>
@@ -777,7 +779,7 @@ export function EventTeamRegistrationsSection({
                 type="button"
                 disabled={busyId === 'leave-' + team.id}
                 onClick={() => handleLeaveRoster(team.id)}
-                className="btn-secondary min-h-11 w-full"
+                className="btn-secondary min-h-12 w-full"
               >
                 Leave roster{team.is_delegate ? ' (keep manager rights)' : ''}
               </button>
@@ -799,7 +801,7 @@ export function EventTeamRegistrationsSection({
                 placeholder="Division (e.g. male)"
                 maxLength={40}
                 required
-                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
               <input
                 type="number"
@@ -810,7 +812,7 @@ export function EventTeamRegistrationsSection({
                 placeholder="Team cap"
                 aria-label="Division team cap"
                 required
-                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
               <input
                 type="number"
@@ -819,7 +821,7 @@ export function EventTeamRegistrationsSection({
                 onChange={(e) => setFeeInput(e.target.value)}
                 placeholder="Fee (NGN, empty clears)"
                 aria-label="Division fee NGN"
-                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
               <p className="type-meta text-muted">Leave blank to keep current fee. Enter 0 for free.</p>
             </div>
@@ -833,7 +835,7 @@ export function EventTeamRegistrationsSection({
                 placeholder="Min players"
                 aria-label="Division min players"
                 required
-                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
               <input
                 type="number"
@@ -844,9 +846,9 @@ export function EventTeamRegistrationsSection({
                 placeholder="Max players"
                 aria-label="Division max players"
                 required
-                className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
               />
-              <label className="flex min-h-11 items-center gap-2 px-1 type-meta text-fg">
+              <label className="flex min-h-12 items-center gap-2 px-1 type-meta text-fg">
                 <input
                   type="checkbox"
                   checked={coachCountsInput}
@@ -855,7 +857,7 @@ export function EventTeamRegistrationsSection({
                 Coach counts in cap
               </label>
             </div>
-            <button type="submit" disabled={busyId === 'div-save'} className="btn-strong min-h-11 w-full">
+            <button type="submit" disabled={busyId === 'div-save'} className="btn-strong min-h-12 w-full">
               Save division
             </button>
           </form>
@@ -865,7 +867,7 @@ export function EventTeamRegistrationsSection({
               aria-label="Filter by division"
               value={filterDivision}
               onChange={(e) => setFilterDivision(e.target.value)}
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
             >
               <option value="">All divisions</option>
               {divisions.map((d) => (
@@ -876,7 +878,7 @@ export function EventTeamRegistrationsSection({
               aria-label="Filter by payment state"
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value as TeamPaymentStatus | '')}
-              className="min-h-11 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+              className="min-h-12 rounded-xl border border-line bg-surface px-3 type-body text-fg"
             >
               <option value="">All payment states</option>
               <option value="pending">Pending</option>
@@ -912,13 +914,13 @@ export function EventTeamRegistrationsSection({
                         value={payRefs[t.id] ?? ''}
                         onChange={(e) => setPayRefs((prev) => ({ ...prev, [t.id]: e.target.value }))}
                         placeholder="Payment reference"
-                        className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                        className="min-h-12 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
                       />
                       <button
                         type="button"
                         disabled={busyId === 'pay-' + t.id}
                         onClick={() => handleConfirmPayment(t.id)}
-                        className="btn-secondary min-h-11 px-3"
+                        className="btn-secondary min-h-12 px-3"
                       >
                         {t.amount_ngn === 0 ? 'Confirm free entry' : 'Confirm paid'}
                       </button>
@@ -932,13 +934,13 @@ export function EventTeamRegistrationsSection({
                       onChange={(e) => setNotes((prev) => ({ ...prev, [t.id]: e.target.value }))}
                       placeholder="Exception note (dispute, duplicate, roster conflict)"
                       maxLength={500}
-                      className="min-h-11 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
+                      className="min-h-12 flex-1 rounded-xl border border-line bg-surface px-3 type-body text-fg"
                     />
                     <button
                       type="button"
                       disabled={busyId === 'note-' + t.id}
                       onClick={() => handleSaveNote(t.id)}
-                      className="btn-quiet min-h-11 px-3"
+                      className="btn-quiet min-h-12 px-3"
                     >
                       Save note
                     </button>

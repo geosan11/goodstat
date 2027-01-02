@@ -54,14 +54,22 @@ export function PlayersPage() {
     const filtered = q
       ? rows.filter((r) => {
           const team = r.userId ? teamNameByUser.get(r.userId) : undefined
-          return r.name.toLowerCase().includes(q) || (team ?? '').toLowerCase().includes(q)
+          const prof = r.userId ? profileByUser.get(r.userId) : undefined
+          const handle = prof?.handle ? '@' + prof.handle : ''
+          const position = prof?.position ? prof.position : ''
+          return (
+            r.name.toLowerCase().includes(q) ||
+            (team ?? '').toLowerCase().includes(q) ||
+            handle.toLowerCase().includes(q) ||
+            position.toLowerCase().includes(q)
+          )
         })
       : rows
     return [...filtered].sort((a, b) => {
       if (sortBy === 'games') return b.mp - a.mp || b.ppg - a.ppg || a.name.localeCompare(b.name)
       return b.ppg - a.ppg || b.mp - a.mp || a.name.localeCompare(b.name)
     })
-  }, [rows, search, sortBy, teamNameByUser])
+  }, [rows, search, sortBy, teamNameByUser, profileByUser])
 
   const topScorers = useMemo(
     () => [...rows].sort((a, b) => b.ppg - a.ppg || b.mp - a.mp || a.name.localeCompare(b.name)).slice(0, 5),

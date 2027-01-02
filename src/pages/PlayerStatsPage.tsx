@@ -423,10 +423,23 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const feedPosts = useLiveQuery(() => db.feed_posts.orderBy('created_at').reverse().toArray(), [], [])
   let routeKey = params.playerId
   if (routeKey) { try { routeKey = decodeURIComponent(routeKey) } catch { /* already decoded / literal % */ } }
-  const explicitKey = playerKey ?? routeKey
-  const key = explicitKey ?? (selfId ? 'u:' + selfId : undefined)
 
-  const loading = !games || !players || !events || !teams || !profiles || !members || (!explicitKey && selfId === null)
+  // Raw key from URL or prop (for display in empty state)
+  const explicitKey = playerKey ?? routeKey
+
+  
+  // Resolve player key: supports u:<id>, @handle, gp:<gamePlayerId>
+  const resolvedKey = useMemo(() => {
+    const raw = explicitKey
+    if (!raw) return selfId ? 'u:' + selfId : undefined
+    if (raw.startsWith('@')) return 'n:' + raw.slice(1)  // handle lookup
+    if (raw.startsWith('u:') || raw.startsWith('n:') || raw.startsWith('gp:')) return raw
+    // Assume it's a user ID if no prefix
+    return 'u:' + raw
+  }, [explicitKey, selfId])
+
+  const key = resolvedKey
+  const loading = !games || !players || !events || !teams || !profiles || !members || !key
 
   const data = useMemo(() => {
     if (loading || !key) return null
@@ -455,14 +468,20 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   const openAchievements = () => {
     if (pane !== 'stats') setPane('stats')
     window.setTimeout(() => {
-      document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      const el = document.getElementById('achievements')
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
     }, 120)
   }
 
   useEffect(() => {
     if (pane === 'stats' && location.hash === '#achievements') {
       const id = window.setTimeout(() => {
-        document.getElementById('achievements')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+        const el = document.getElementById('achievements')
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
       }, 120)
       return () => window.clearTimeout(id)
     }
@@ -507,8 +526,23 @@ export function PlayerStatsPage({ playerKey }: PlayerStatsPageProps = {}) {
   }
 
 
-  if (loading || !data || !showcase) {
+  if (loading) {
     return <p className="text-sm text-muted" data-testid="player-stats-loading">Loading player stats…</p>
+  }
+  if (!data || !showcase) {
+    return (
+      <section className="page-scroll-pad space-y-4" data-testid="player-not-found">
+        <div className="card space-y-3 py-8 text-center">
+          <p className="type-section text-fg">Player not found</p>
+          <p className="text-sm text-muted">
+            No player matches “{explicitKey ?? 'unknown'}”. Check the handle or ID.
+          </p>
+          <Link to="/players" className="btn-secondary min-h-12 inline-flex w-full max-w-xs mx-auto">
+            Browse all players
+          </Link>
+        </div>
+      </section>
+    )
   }
 
   const h = data.header
