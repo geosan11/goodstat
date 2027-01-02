@@ -176,11 +176,11 @@ export function TicketPasses({
                   data-testid="ticket-pass-card"
                   className={'overflow-hidden rounded-2xl border border-line bg-surface ' + (multi ? 'w-[88%] shrink-0 snap-center' : 'w-full')}
                 >
-                  <div className="flex items-center justify-between bg-[#131313] px-4 py-2 text-white">
+                  <div className="flex items-center justify-between bg-brand-ink px-4 py-2 text-white">
                     <span className="text-[11px] font-extrabold uppercase tracking-wider">
                       {TICKET_TIER_FULL_NAMES[t.ticket_type]}
                     </span>
-                    <span className="rounded-full bg-[#C62A27] px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
+                    <span className="rounded-full bg-brand-fill px-2.5 py-0.5 text-[10px] font-extrabold uppercase text-white">
                       {TICKET_TIER_LABELS[t.ticket_type]}
                     </span>
                   </div>
@@ -206,7 +206,7 @@ export function TicketPasses({
                           >
                             {busyId === t.id ? 'Saving…' : 'Save name'}
                           </button>
-                          <button type="button" onClick={() => setEditingId(null)} className="btn-ghost min-h-11 px-3 text-xs">
+                          <button type="button" onClick={() => setEditingId(null)} className="btn-ghost min-h-12 px-3 text-xs">
                             Cancel
                           </button>
                         </div>
@@ -242,7 +242,7 @@ export function TicketPasses({
                       <button
                         type="button"
                         onClick={() => void saveToPhotos(t.payload)}
-                        className="mt-2 btn-secondary min-h-10 w-full text-xs"
+                        className="mt-2 btn-secondary min-h-12 w-full text-xs"
                       >
                         Save to photos
                       </button>
@@ -270,7 +270,7 @@ export function TicketPasses({
                               window.setTimeout(() => setCopiedId((prev) => (prev === t.id ? null : prev)), 1500)
                             } catch { /* clipboard unavailable */ }
                           }}
-                          className="btn-secondary min-h-11 px-3 text-xs"
+                          className="btn-secondary min-h-12 px-3 text-xs"
                         >
                           {copiedId === t.id ? 'Copied ✓' : 'Copy Code'}
                         </button>
@@ -278,7 +278,7 @@ export function TicketPasses({
                           type="button"
                           data-testid="share-ticket-pass"
                           onClick={() => void shareTicket(t)}
-                          className="btn-secondary min-h-11 px-3 text-xs"
+                          className="btn-secondary min-h-12 px-3 text-xs"
                         >
                           Share Pass
                         </button>
@@ -319,6 +319,7 @@ export function EventTicketsSection({
   const [buyerEmail, setBuyerEmail] = useState(userEmail ?? '')
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | null>(null)
+  const noticeRef = useRef<HTMLParagraphElement>(null)
   const [stock, setStock] = useState<{ spectator_reg: number; spectator_vip: number; snack_pack: number } | null>(null)
   const [stockLoading, setStockLoading] = useState(false)
   const idempotencyKeyRef = useRef<string | null>(null)
@@ -326,6 +327,14 @@ export function EventTicketsSection({
   useEffect(() => {
     if (userEmail && !buyerEmail) setBuyerEmail(userEmail)
   }, [buyerEmail, userEmail])
+
+  // Auto-focus error notice when it appears
+  useEffect(() => {
+    if (notice && noticeRef.current) {
+      noticeRef.current.focus()
+      noticeRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    }
+  }, [notice])
 
   // Focus trap + scroll lock
   useEffect(() => {
@@ -365,6 +374,13 @@ export function EventTicketsSection({
     }
   }, [openSheetSignal])
 
+  // Reset shared attendee name when sheet opens or default changes
+  useEffect(() => {
+    if (sheetOpen) {
+      setSharedAttendeeName(defaultAttendeeName)
+    }
+  }, [sheetOpen, defaultAttendeeName])
+
   // Async stock via RPC — hides counts for non-staff spectators
   useEffect(() => {
     if (!viewerUserId) return
@@ -383,7 +399,9 @@ export function EventTicketsSection({
     return () => { cancelled = true }
   }, [event.id, viewerUserId])
 
-  const effectiveName = defaultAttendeeName
+  const [sharedAttendeeName, setSharedAttendeeName] = useState(defaultAttendeeName)
+  const effectiveName = sharedAttendeeName || defaultAttendeeName
+  const setEffectiveName = setSharedAttendeeName
   const ticketPrices = eventTicketTierPrices(event)
   const maxPerOrder = eventTicketMaxPerOrder(event)
   const remainingFromRpc = stock ? {
@@ -513,7 +531,14 @@ export function EventTicketsSection({
               <div className="flex items-center justify-between gap-2">
                 <h3 className="type-section text-fg">Spectator Tickets</h3>
                 <span className="rounded-full bg-surface-2 px-2.5 py-0.5 text-[11px] font-bold text-muted">
-                  {anyAvailable ? 'Registration Open' : 'Sold out'}
+                  {anyAvailable
+                    ? PURCHASABLE_TICKET_TIERS.map((tier) => {
+                        const left = maxForTier(tier)
+                        return left > 0 ? (
+                          <span key={tier} className="mr-1">{formatTicketTierLabel(tier).split(' ')[0]}: {left}</span>
+                        ) : null
+                      })
+                    : 'Sold out'}
                 </span>
               </div>
               {stockLoading ? (
@@ -534,9 +559,9 @@ export function EventTicketsSection({
                             {remainingFromRpc !== null ? (
                               left <= 0 ? (
                                 <p className="text-[10px] font-bold text-danger">Sold out</p>
-                              ) : left <= 10 ? (
-                                <p className="text-[10px] font-bold text-warn">Only {left} left</p>
-                              ) : null
+                              ) : (
+                                <p className="text-[10px] font-bold text-warn">{left} left</p>
+                              )
                             ) : null}
                           </div>
                         </li>
@@ -601,20 +626,24 @@ export function EventTicketsSection({
                 data-close
                 disabled={busy}
                 onClick={() => setSheetOpen(false)}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
+                className="flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-fg"
               >
                 ✕
               </button>
             </div>
 
             <form id="spectator-ticket-section" onSubmit={handleBuy} data-testid="spectator-ticket-form" className="flex min-h-0 flex-1 flex-col">
-              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+              <div className="min-h-0 flex-1 max-h-[calc(92dvh-180px)] space-y-3 overflow-y-auto px-4 py-3">
                 {!ticketPrices ? (
-                  <p role="alert" className="text-xs font-semibold text-danger" data-testid="ticket-pricing-error">
+                  <p role="alert" className="text-xs font-semibold text-danger flex items-center gap-1" data-testid="ticket-pricing-error">
+                    <svg className="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
                     Ticket prices are not configured for this event yet. Checkout is disabled.
                   </p>
                 ) : !anyAvailable ? (
-                  <p role="alert" className="text-xs font-semibold text-danger">All ticket tiers are sold out.</p>
+                  <p role="alert" className="text-xs font-semibold text-danger flex items-center gap-1">
+                    <svg className="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                    All ticket tiers are sold out.
+                  </p>
                 ) : (
                   <>
                     <label className="block text-xs font-semibold text-muted">
@@ -632,7 +661,10 @@ export function EventTicketsSection({
                       />
                     </label>
                     {buyerEmail.length > 0 && !emailValid && (
-                      <p role="alert" className="text-[11px] font-semibold text-danger">Enter a valid email address.</p>
+                      <p role="alert" className="text-[11px] font-semibold text-danger flex items-center gap-1">
+                        <svg className="w-3 h-3 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg>
+                        Enter a valid email address.
+                      </p>
                     )}
 
                     <label className="block text-xs font-semibold text-muted flex items-center gap-2">
@@ -644,6 +676,21 @@ export function EventTicketsSection({
                       Same name for all passes
                     </label>
 
+                    {sameNameForAll && (
+                      <label className="block text-xs font-semibold text-muted mt-2 space-y-1">
+                        <span>Attendee name for all passes</span>
+                        <input
+                          type="text"
+                          className="input mt-0.5 min-h-10 text-sm"
+                          placeholder="Attendee name"
+                          value={effectiveName}
+                          onChange={(e) => setEffectiveName(e.target.value)}
+                          maxLength={80}
+                        />
+                        <span className="text-[10px] text-muted text-right block tabular-nums" aria-hidden="true">{effectiveName.length}/80</span>
+                      </label>
+                    )}
+
                     {!sameNameForAll && (
                       <div className="space-y-2">
                         {selectedItems.map((item, itemIdx) => {
@@ -653,16 +700,19 @@ export function EventTicketsSection({
                               <p className="font-extrabold text-fg">{formatTicketTierLabel(item.tier)} × {item.qty}</p>
                               {Array.from({ length: item.qty }).map((_, uIdx) => {
                                 const globalIdx = startIdx + uIdx
+                                const name = perUnitNames[globalIdx] ?? ''
                                 return (
-                                  <input
-                                    key={globalIdx}
-                                    type="text"
-                                    className="input mt-0.5 min-h-10 text-sm"
-                                    placeholder="Attendee name"
-                                    value={perUnitNames[globalIdx] ?? ''}
-                                    onChange={(e) => setPerUnitNames({ ...perUnitNames, [globalIdx]: e.target.value })}
-                                    maxLength={80}
-                                  />
+                                  <div key={globalIdx} className="space-y-0.5">
+                                    <input
+                                      type="text"
+                                      className="input mt-0.5 min-h-10 text-sm"
+                                      placeholder="Attendee name"
+                                      value={name}
+                                      onChange={(e) => setPerUnitNames({ ...perUnitNames, [globalIdx]: e.target.value })}
+                                      maxLength={80}
+                                    />
+                                    <span className="text-[10px] text-muted text-right block tabular-nums" aria-hidden="true">{name.length}/80</span>
+                                  </div>
                                 )
                               })}
                             </div>
@@ -691,9 +741,7 @@ export function EventTicketsSection({
                                 <p className="mt-1 text-[10px] font-semibold text-muted tabular-nums" data-testid={'ticket-stock-' + tier}>
                                   {left <= 0
                                     ? 'Sold out'
-                                    : left <= 10
-                                      ? 'Only ' + left + ' left'
-                                      : 'Registration open'}
+                                    : left + ' left'}
                                   {qty >= max && max > 0 ? ' · Order limit reached (' + max + ')' : ''}
                                 </p>
                               </div>
@@ -737,17 +785,17 @@ export function EventTicketsSection({
 
               <div className="border-t border-line bg-surface px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3">
                 {ticketPrices && (
-                  <div data-testid="ticket-order-total" className="mb-2 flex items-center justify-between rounded-xl bg-[#131313] px-3.5 py-2.5 text-white">
+                  <div data-testid="ticket-order-total" className="mb-2 flex items-center justify-between rounded-xl bg-brand-ink px-3.5 py-2.5 text-white">
                     <span className="text-xs font-bold tabular-nums" data-testid="ticket-total-count">
                       {totalItems} item{totalItems === 1 ? '' : 's'}
                     </span>
-                    <span className="text-sm font-black tabular-nums text-[#FF6B68]" data-testid="ticket-total-price">
+                    <span className="text-sm font-black tabular-nums text-brand-strong" data-testid="ticket-total-price">
                       {formatNaira(totalPrice)}
                     </span>
                   </div>
                 )}
                 {notice && (
-                  <p role="alert" className="mb-2 text-xs font-semibold text-danger">
+                  <p ref={noticeRef} tabIndex={-1} role="alert" className="mb-2 text-xs font-semibold text-danger">
                     {notice}
                   </p>
                 )}
@@ -1066,7 +1114,7 @@ export function EventHostToolsSection({
                 </label>
               </div>
               {pricingError && <p className="text-xs font-semibold text-danger" role="alert">{pricingError}</p>}
-              <button type="submit" disabled={pricingSaving} data-testid="save-ticket-pricing-btn" className="btn-brand min-h-10 w-full text-xs">
+              <button type="submit" disabled={pricingSaving} data-testid="save-ticket-pricing-btn" className="btn-brand min-h-12 w-full text-xs">
                 {pricingSaving ? 'Saving…' : 'Save ticket prices & caps'}
               </button>
             </form>
@@ -1090,16 +1138,17 @@ export function EventHostToolsSection({
               placeholder="Walk-in attendee name"
               maxLength={80}
             />
+            <span className="text-[10px] text-muted text-right block mt-0.5 tabular-nums" aria-hidden="true">{manualAttendeeName.length}/80</span>
           </label>
           {ticketPrices ? (
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-11 text-xs">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_REG')} className="btn-secondary min-h-12 text-xs">
                 Issue Regular {formatNaira(ticketPrices.SPECTATOR_REG)}
               </button>
-              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-11 text-xs">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SPECTATOR_VIP')} className="btn-secondary min-h-12 text-xs">
                 Issue VIP {formatNaira(ticketPrices.SPECTATOR_VIP)}
               </button>
-              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-11 text-xs col-span-2">
+              <button type="button" disabled={busy || !manualAttendeeName.trim()} onClick={() => void handleHostManualIssue('SNACK_PACK')} className="btn-secondary min-h-12 text-xs col-span-2">
                 Issue Fuel Pack {formatNaira(ticketPrices.SNACK_PACK)}
               </button>
             </div>
@@ -1117,7 +1166,7 @@ export function EventHostToolsSection({
             <Link
               to={'/events/' + event.id + '/scan'}
               data-testid="open-qr-scanner-link"
-              className="btn-strong inline-flex min-h-11 flex-1 items-center justify-center px-4 text-xs"
+              className="btn-strong inline-flex min-h-12 flex-1 items-center justify-center px-4 text-xs"
             >
               Open QR Gate &amp; Snack Scanner
             </Link>
@@ -1127,7 +1176,7 @@ export function EventHostToolsSection({
               type="button"
               data-testid="export-tournament-csv-btn"
               onClick={handleExportCsv}
-              className="btn-secondary min-h-11 flex-1 px-4 text-xs"
+              className="btn-secondary min-h-12 flex-1 px-4 text-xs"
             >
               Export Paid List &amp; Bracket (CSV)
             </button>
@@ -1139,14 +1188,14 @@ export function EventHostToolsSection({
             <p className="text-xs font-extrabold text-fg">Gate &amp; Table Staff</p>
             <form onSubmit={handleAddStaff} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               <input
-                className="input min-h-11 text-xs"
+                className="input min-h-12 text-xs"
                 placeholder="Staff name"
                 value={staffName}
                 onChange={(e) => setStaffName(e.target.value)}
                 required
               />
               <input
-                className="input min-h-11 text-xs"
+                className="input min-h-12 text-xs"
                 placeholder="Email or @handle"
                 value={staffContact}
                 onChange={(e) => setStaffContact(e.target.value)}
@@ -1155,14 +1204,14 @@ export function EventHostToolsSection({
               <div className="flex gap-2">
                 <select
                   aria-label="Staff role"
-                  className="input min-h-11 flex-1 text-xs"
+                  className="input min-h-12 flex-1 text-xs"
                   value={staffRole}
                   onChange={(e) => setStaffRole(e.target.value as EventStaffRole)}
                 >
                   <option value="staff">Gate Staff</option>
                   <option value="table_official">Table Official</option>
                 </select>
-                <button type="submit" className="btn-secondary min-h-11 px-3 text-xs">Add</button>
+                <button type="submit" className="btn-secondary min-h-12 px-3 text-xs">Add</button>
               </div>
             </form>
             {staffErr && <p className="text-xs text-danger">{staffErr}</p>}
@@ -1179,7 +1228,7 @@ export function EventHostToolsSection({
                     <button
                       type="button"
                       onClick={() => removeEventStaffLocal(s.id)}
-                      className="min-h-11 px-2 text-xs font-bold text-danger"
+                      className="min-h-12 px-2 text-xs font-bold text-danger"
                     >
                       Remove
                     </button>

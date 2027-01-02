@@ -29,11 +29,15 @@ export function EventScannerPage() {
   const [cameraNote, setCameraNote] = useState<string | null>(null)
   const [syncBusy, setSyncBusy] = useState(false)
   const [syncMsg, setSyncMsg] = useState<string | null>(null)
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null)
   const [offlinePending, setOfflinePending] = useState(0)
   const [cameraSupported, setCameraSupported] = useState<boolean | null>(null)
   const [torchOn, setTorchOn] = useState(false)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const streamRef = useRef<MediaStream | null>(null)
+  const manualInputRef = useRef<HTMLInputElement | null>(null)
+  const flashOverlayRef = useRef<HTMLDivElement | null>(null)
+  const flashPrimaryBtnRef = useRef<HTMLButtonElement | null>(null)
   const lastScanRef = useRef<{ code: string; at: number }>({ code: '', at: 0 })
 
   useEffect(() => {
@@ -49,6 +53,56 @@ export function EventScannerPage() {
   useEffect(() => {
     setCameraSupported('BarcodeDetector' in window)
   }, [])
+
+  // Load last sync timestamp on mount
+  useEffect(() => {
+    if (!eventId) return
+    const stored = (window as any).localStorage?.getItem?.('passes_sync_at:' + eventId)
+    if (stored) setLastSyncAt(stored)
+  }, [eventId])
+
+  // Auto-focus manual input when native camera scanning is unsupported
+  useEffect(() => {
+    if (cameraSupported === false && manualInputRef.current) {
+      manualInputRef.current.focus()
+    }
+  }, [cameraSupported])
+
+  // Focus trap + auto-focus for flash overlay
+  useEffect(() => {
+    if (!flash || !flashOverlayRef.current) return
+    const overlay = flashOverlayRef.current
+    const focusables = overlay.querySelectorAll<HTMLElement>(
+      'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+    )
+    if (focusables.length === 0) return
+    const first = focusables[0]
+    const last = focusables[focusables.length - 1]
+    // Auto-focus primary action (Undo scan if valid, else Tap to Scan Next)
+    if (flashPrimaryBtnRef.current) {
+      flashPrimaryBtnRef.current.focus()
+    } else {
+      first.focus()
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Tab') {
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault()
+          last.focus()
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault()
+          first.focus()
+        }
+      }
+      if (e.key === 'Escape') {
+        setFlash(null)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [flash])
 
   const uid = user?.id ?? localUid
 
@@ -142,6 +196,11 @@ export function EventScannerPage() {
     try {
       const res = await syncEventPassesNow(eventId, user?.id ?? null)
       setSyncMsg(res.message)
+      if (res.ok) {
+        const now = new Date().toISOString()
+        setLastSyncAt(now)
+        await (window as any).localStorage?.setItem?.('passes_sync_at:' + eventId, now)
+      }
     } finally {
       setSyncBusy(false)
     }
@@ -256,8 +315,9 @@ export function EventScannerPage() {
           data-testid="sync-passes-btn"
           disabled={syncBusy}
           onClick={handleSyncPasses}
-          className="btn-secondary min-h-11 px-3.5 text-xs"
+          className="btn-secondary min-h-12 px-3.5 text-xs flex items-center gap-1.5"
         >
+          {syncBusy && <svg className="w-4 h-4 animate-spin" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="10" strokeOpacity="0.25"/><path d="M12 2a10 10 0 0 1 10 10" strokeLinecap="round"/></svg>}
           {syncBusy ? 'Syncing…' : 'Sync / Refresh Passes'}
         </button>
       </div>
@@ -269,8 +329,14 @@ export function EventScannerPage() {
           {cachedPaidCount} paid passes cached locally for offline validation.
         </p>
         {syncMsg && <p className="text-xs font-semibold text-fg">{syncMsg}</p>}
-        {/* Offline queue indicator */}
-        {offlinePending > 0 && (
+        {lastSyncAt && !syncBusy && (
+          <p className="text-[10px] text-muted flex items-center gap-1">
+            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>
+            Last sync: {new Date(lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+          </p>
+        )}
+        {/* Offline queue indicator - only show when there are pending scans AND not currently syncing */}
+        {offlinePending > 0 && !syncBusy && (
           <div className="flex items-center gap-2 mt-1">
             <span className="text-[10px] font-bold text-warn">{offlinePending} scans waiting to sync</span>
             <button
@@ -298,11 +364,12 @@ export function EventScannerPage() {
           aria-selected={mode === 'gate'}
           onClick={() => setMode('gate')}
           className={
-            'min-h-11 rounded-xl px-3 text-xs font-extrabold transition-colors ' +
-            (mode === 'gate' ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
+            'min-h-12 rounded-xl px-3 text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5' +
+            (mode === 'gate' ? ' bg-brand-fill text-white shadow-sm' : ' text-muted hover:text-fg')
           }
         >
-          Gate Check-In
+          <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M15 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/><path d="M3 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H3"/><path d="M9 3v18"/></svg>
+          <span>Gate Check-In</span>
         </button>
         <button
           type="button"
@@ -311,11 +378,12 @@ export function EventScannerPage() {
           aria-selected={mode === 'snack'}
           onClick={() => setMode('snack')}
           className={
-            'min-h-11 rounded-xl px-3 text-xs font-extrabold transition-colors ' +
-            (mode === 'snack' ? 'bg-brand-fill text-white shadow-sm' : 'text-muted hover:text-fg')
+            'min-h-12 rounded-xl px-3 text-xs font-extrabold transition-colors flex items-center justify-center gap-1.5' +
+            (mode === 'snack' ? ' bg-brand-fill text-white shadow-sm' : ' text-muted hover:text-fg')
           }
         >
-          Snack Pickup
+          <svg className="w-4 h-4 flex-shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 3v18"/><path d="M18 9a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6"/><path d="M6 9h12"/></svg>
+          <span>Snack Pickup</span>
         </button>
       </div>
 
@@ -326,7 +394,7 @@ export function EventScannerPage() {
           <button
             type="button"
             onClick={cameraActive ? stopCamera : startCamera}
-            className="btn-strong min-h-11 px-4 text-xs"
+            className="btn-strong min-h-12 px-4 text-xs"
           >
             {cameraActive ? 'Stop Camera' : 'Start Camera'}
           </button>
@@ -349,9 +417,12 @@ export function EventScannerPage() {
                   setTorchOn(!torchOn)
                 } catch { /* torch not supported */ }
               }}
-              className="absolute top-2 right-2 bg-black/60 text-white px-2 py-1 rounded-full text-[10px]"
+              className="absolute top-2 right-2 bg-black/60 text-white rounded-full min-w-[48px] min-h-[48px] flex items-center justify-center px-3 py-2"
+              aria-label={torchOn ? 'Turn off torch' : 'Turn on torch'}
             >
-              {torchOn ? 'Torch On' : 'Torch Off'}
+              <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M12 3v18"/><path d="M18 9a6 6 0 0 1-6 6H6a6 6 0 0 1-6-6"/><path d="M6 9h12"/>
+              </svg>
             </button>
           </div>
         )}
@@ -369,17 +440,21 @@ export function EventScannerPage() {
         </p>
         <div className="flex gap-2">
           <input
+            ref={manualInputRef}
             data-testid="manual-scan-input"
-            className="input min-h-11 flex-1 font-mono text-xs"
+            className="input min-h-12 flex-1 font-mono text-xs"
             placeholder="GS|eventId|ticketId|SPECTATOR_VIP|hmac"
             value={manualCode}
             onChange={(e) => setManualCode(e.target.value)}
             required
+            inputMode="text"
+            autoCapitalize="off"
+            autoComplete="off"
           />
           <button
             type="submit"
             data-testid="manual-scan-submit"
-            className="btn-primary min-h-11 px-4 text-xs"
+            className="btn-primary min-h-12 px-4 text-xs"
           >
             Verify
           </button>
@@ -419,6 +494,7 @@ export function EventScannerPage() {
       {/* Full-Screen Validation Flash Overlay */}
       {flash && (
         <div
+          ref={flashOverlayRef}
           data-testid="scan-result-flash"
           data-outcome={flash.outcome}
           role="alertdialog"
@@ -426,7 +502,7 @@ export function EventScannerPage() {
           onClick={() => setFlash(null)}
           className={
             'fixed inset-0 z-50 flex flex-col items-center justify-center p-6 text-center text-white ' +
-            (flash.outcome === 'valid' ? 'bg-emerald-600' : 'bg-[#E63D3A]')
+            (flash.outcome === 'valid' ? 'bg-ok' : 'bg-brand-fill')
           }
         >
           <p className="text-xs font-extrabold uppercase tracking-widest opacity-90">
@@ -466,17 +542,19 @@ export function EventScannerPage() {
 
           {flash.outcome === 'valid' && flash.ticket && (
             <button
+              ref={flashPrimaryBtnRef}
               type="button"
               onClick={() => void undoLastScan(flash.ticket!.id)}
-              className="mt-3 min-h-10 rounded-full border border-white/30 bg-white/10 px-3 text-xs font-bold text-white"
+              className="mt-3 min-h-12 rounded-full border border-white/30 bg-white/10 px-3 text-xs font-bold text-white"
             >
               Undo scan
             </button>
           )}
           <button
+            ref={flash.outcome !== 'valid' || !flash.ticket ? flashPrimaryBtnRef : undefined}
             type="button"
             onClick={() => setFlash(null)}
-            className="mt-8 min-h-11 rounded-full bg-white px-6 text-sm font-extrabold text-[#131313]"
+            className="mt-8 min-h-12 rounded-full bg-surface px-6 text-sm font-extrabold text-brand-ink"
           >
             Tap to Scan Next
           </button>
