@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useLiveQuery } from 'dexie-react-hooks'
 import { Link, useSearchParams } from 'react-router-dom'
+import { useLiveQuery } from 'dexie-react-hooks'
 import { db, getLocalUserId, nowIso, saveProfileLocal } from '../db/dexie'
 import { useAuth } from '../auth/AuthProvider'
 import { normalizeHandle, validateHandle } from '../lib/invites'
@@ -41,15 +41,16 @@ export function ProfilePage() {
   const { user, session, configured } = useAuth()
   const [uid, setUid] = useState<string | null>(null)
   useEffect(() => { void getLocalUserId(user?.id ?? null).then(setUid) }, [user?.id])
+
   const profile = useLiveQuery(() => (uid ? db.profiles.get(uid) : undefined), [uid])
-  const games = useLiveQuery(() => db.games.toArray(), [], [])
-  const gamePlayers = useLiveQuery(() => db.game_players.toArray(), [], [])
-  const gameEvents = useLiveQuery(() => db.game_events.toArray(), [], [])
-  const teams = useLiveQuery(() => db.teams.toArray(), [], [])
-  const teamMembers = useLiveQuery(() => db.team_members.toArray(), [], [])
-  const events = useLiveQuery(() => db.events.toArray(), [], [])
-  const eventRegs = useLiveQuery(() => db.event_registrations.toArray(), [], [])
-  const myTickets = useLiveQuery(() => db.tickets.toArray(), [], [])
+  const games = useLiveQuery(() => db.games.toArray(), []) ?? []
+  const gamePlayers = useLiveQuery(() => db.game_players.toArray(), []) ?? []
+  const gameEvents = useLiveQuery(() => db.game_events.toArray(), []) ?? []
+  const teams = useLiveQuery(() => db.teams.toArray(), []) ?? []
+  const teamMembers = useLiveQuery(() => db.team_members.toArray(), []) ?? []
+  const events = useLiveQuery(() => db.events.toArray(), []) ?? []
+  const eventRegs = useLiveQuery(() => db.event_registrations.toArray(), [], []) ?? []
+  const myTickets = useLiveQuery(() => db.tickets.toArray(), [], []) ?? []
 
   const [handle, setHandle] = useState('')
   const [displayName, setDisplayName] = useState('')
@@ -332,7 +333,7 @@ export function ProfilePage() {
             <div className="min-w-0">
               <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Team</p>
               {myTeamRows.length > 0 ? (
-                <p className="truncate text-sm font-extrabold text-fg">{myTeamRows.map((t) => t.name).join(', ')}</p>
+                <p className="truncate text-sm font-extrabold text-fg">{myTeamRows.slice(0, 3).map((t) => t.name).join(', ')}{myTeamRows.length > 3 ? ' +' + (myTeamRows.length - 3) : ''}</p>
               ) : (
                 <p className="text-xs text-muted">No team yet.</p>
               )}
@@ -341,12 +342,17 @@ export function ProfilePage() {
           </div>
 
           <div className="border-t border-line pt-3" id="passes" data-testid="profile-my-passes">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Pass</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Pass</p>
+              {myPassRows.length > 3 && (
+                <Link to="/profile?tab=passes" className="link-quiet shrink-0 text-xs">View all →</Link>
+              )}
+            </div>
             {myPassRows.length === 0 ? (
               <p className="mt-0.5 text-xs text-muted">No event pass yet. Register a team to get one.</p>
             ) : (
               <ul className="mt-1 space-y-1">
-                {myPassRows.map((r) => (
+                {myPassRows.slice(0, 3).map((r) => (
                   <li key={r.id}>
                     <Link to={'/events/' + r.event_id} className="flex min-h-10 items-center justify-between gap-2 text-xs">
                       <span className="min-w-0">
@@ -359,17 +365,27 @@ export function ProfilePage() {
                     </Link>
                   </li>
                 ))}
+                {myPassRows.length > 3 && (
+                  <li>
+                    <Link to="/profile?tab=passes" className="link-quiet text-xs">+ {myPassRows.length - 3} more passes →</Link>
+                  </li>
+                )}
               </ul>
             )}
           </div>
 
           <div className="border-t border-line pt-3" id="tickets" data-testid="profile-my-tickets">
-            <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Tickets</p>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-muted">My Tickets</p>
+              {myTicketRows.length > 3 && (
+                <Link to="/profile?tab=tickets" className="link-quiet shrink-0 text-xs">View all →</Link>
+              )}
+            </div>
             {myTicketRows.length === 0 ? (
               <p className="mt-0.5 text-xs text-muted">No event tickets yet.</p>
             ) : (
               <ul className="mt-1 space-y-1">
-                {myTicketRows.map((t) => (
+                {myTicketRows.slice(0, 3).map((t) => (
                   <li key={t.id}>
                     <Link to={'/events/' + t.event_id} className="flex min-h-10 items-center justify-between gap-2 text-xs">
                       <span className="min-w-0">
@@ -380,53 +396,82 @@ export function ProfilePage() {
                     </Link>
                   </li>
                 ))}
+                {myTicketRows.length > 3 && (
+                  <li>
+                    <Link to="/profile?tab=tickets" className="link-quiet text-xs">+ {myTicketRows.length - 3} more tickets →</Link>
+                  </li>
+                )}
               </ul>
             )}
           </div>
         </div>
       </section>
 
-      <PlayerShareCard
-        name={displayName || (handle ? '@' + handle : 'You')}
-        username={handle || profile?.handle}
-        jerseyNumber={jersey === '' ? profile?.jersey_number ?? null : Number(jersey)}
-        position={position || profile?.position}
-        role={profile?.role}
-        heightCm={heightCm ?? profile?.height_cm}
-        weightKg={profile?.weight_kg}
-        homeCourt={profile?.home_court}
-        state={profile?.state}
-        photoUrl={avatar ?? profile?.avatar_url}
-        courtRank={shareRanks.courtRank}
-        stateRank={shareRanks.stateRank}
-        ppg={c?.gamesPlayed ? c.averages.pts : null}
-        rpg={c?.gamesPlayed ? c.averages.reb : null}
-        apg={c?.gamesPlayed ? c.averages.ast : null}
-        onPhoto={async (dataUrl) => {
-          setAvatar(dataUrl)
-          if (!uid) return
-          const ts = nowIso()
-          await saveProfileLocal({
-            ...(profile ?? {}),
-            id: uid,
-            handle: profile?.handle ?? (handle ? handle : null),
-            display_name: profile?.display_name ?? (displayName.trim() || null),
-            position: profile?.position ?? (position || null),
-            jersey_number: profile?.jersey_number ?? null,
-            height_cm: profile?.height_cm ?? heightCm,
-            bio: profile?.bio ?? null,
-            avatar_url: dataUrl,
-            plan_tier: profile?.plan_tier ?? 'free',
-            subscription_status: profile?.subscription_status ?? 'free',
-            paystack_customer_code: profile?.paystack_customer_code ?? null,
-            paystack_subscription_code: profile?.paystack_subscription_code ?? null,
-            subscription_updated_at: profile?.subscription_updated_at ?? null,
-            created_at: profile?.created_at ?? ts,
-            updated_at: ts,
-          })
-        }}
-      />
-      <details className="card group" open={isEmpty || undefined} data-testid="profile-edit-details">
+      <div className="card flex items-center justify-between gap-3" data-testid="profile-share-card-link">
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-fg">Share your player card</p>
+          <p className="text-[11px] text-muted">Your 9:16 story-ready card with stats, ranks & photo</p>
+        </div>
+        <Link
+          to={uid ? '/players/' + encodeURIComponent('u:' + uid) : '/players'}
+          className="btn-secondary min-h-10 shrink-0 px-3 text-xs"
+          data-testid="profile-view-share-card"
+        >
+          View Share Card →
+        </Link>
+      </div>
+      <details className="card group" data-testid="profile-share-card-disclosure">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Share your player card</p>
+            <p className="text-[11px] text-muted">Your 9:16 story-ready card with stats, ranks & photo</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3">
+          <PlayerShareCard
+            name={displayName || (handle ? '@' + handle : 'You')}
+            username={handle || profile?.handle}
+            jerseyNumber={jersey === '' ? profile?.jersey_number ?? null : Number(jersey)}
+            position={position || profile?.position}
+            role={profile?.role}
+            heightCm={heightCm ?? profile?.height_cm}
+            weightKg={profile?.weight_kg}
+            homeCourt={profile?.home_court}
+            state={profile?.state}
+            photoUrl={avatar ?? profile?.avatar_url}
+            courtRank={shareRanks.courtRank}
+            stateRank={shareRanks.stateRank}
+            ppg={c?.gamesPlayed ? c.averages.pts : null}
+            rpg={c?.gamesPlayed ? c.averages.reb : null}
+            apg={c?.gamesPlayed ? c.averages.ast : null}
+            onPhoto={async (dataUrl) => {
+              setAvatar(dataUrl)
+              if (!uid) return
+              const ts = nowIso()
+              await saveProfileLocal({
+                ...(profile ?? {}),
+                id: uid,
+                handle: profile?.handle ?? (handle ? handle : null),
+                display_name: profile?.display_name ?? (displayName.trim() || null),
+                position: profile?.position ?? (position || null),
+                jersey_number: profile?.jersey_number ?? null,
+                height_cm: profile?.height_cm ?? heightCm,
+                bio: profile?.bio ?? null,
+                avatar_url: dataUrl,
+                plan_tier: profile?.plan_tier ?? 'free',
+                subscription_status: profile?.subscription_status ?? 'free',
+                paystack_customer_code: profile?.paystack_customer_code ?? null,
+                paystack_subscription_code: profile?.paystack_subscription_code ?? null,
+                subscription_updated_at: profile?.subscription_updated_at ?? null,
+                created_at: profile?.created_at ?? ts,
+                updated_at: ts,
+              })
+            }}
+          />
+        </div>
+      </details>
+      <details className="card group" data-testid="profile-edit-details">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
           <div>
             <p className="text-sm font-bold text-fg">Edit profile details</p>
@@ -461,13 +506,18 @@ export function ProfilePage() {
         </form>
       </details>
 
-      <div className="card flex items-center justify-between gap-3" data-testid="profile-appearance">
-        <div>
-          <p className="text-sm font-bold text-fg">Appearance</p>
-          <p className="text-[11px] text-muted">Light or dark theme for the whole app.</p>
+      <details className="card group" data-testid="profile-appearance-disclosure">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Appearance</p>
+            <p className="text-[11px] text-muted">Light or dark theme for the whole app.</p>
+          </div>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3">
+          <ThemeToggle />
         </div>
-        <ThemeToggle />
-      </div>
+      </details>
 
       <details className="card group" data-testid="profile-organizer-tools">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
@@ -498,34 +548,45 @@ export function ProfilePage() {
         </div>
       )}
 
-      <div className="card flex flex-wrap items-center justify-between gap-3" data-testid="profile-billing-card">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-1.5">
-            <p className={'text-xs font-extrabold ' + (pro || organizer ? 'text-ok' : 'text-fg')}>
-              Plan: {planSummaryLabel(profile)}
-            </p>
-            {pro && (
-              <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand">
-                Verified Hooper
-              </span>
-            )}
+      <details className="card group" data-testid="profile-billing-disclosure">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 select-none">
+          <div>
+            <p className="text-sm font-bold text-fg">Plan &amp; Upgrade</p>
+            <p className="text-[11px] text-muted">View your plan, manage subscription &amp; upgrade options.</p>
           </div>
-          <p className="mt-0.5 text-[11px] text-muted">
-            {pro || organizer
-              ? 'Active paid perks unlocked alongside free unlimited pickup tracking.'
-              : 'Unlimited pickup Quick-Log, full game history & 9:16 Share Cards are Free forever.'}
-          </p>
+          <span aria-hidden className="text-xs text-muted transition-transform group-open:rotate-180">▾</span>
+        </summary>
+        <div className="mt-3">
+          <div className="card flex flex-wrap items-center justify-between gap-3" data-testid="profile-billing-card">
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <p className={'text-xs font-extrabold ' + (pro || organizer ? 'text-ok' : 'text-fg')}>
+                  Plan: {planSummaryLabel(profile)}
+                </p>
+                {pro && (
+                  <span className="inline-flex items-center rounded-full bg-brand-soft px-2 py-0.5 text-[10px] font-extrabold text-brand">
+                    Verified Hooper
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-[11px] text-muted">
+                {pro || organizer
+                  ? 'Active paid perks unlocked alongside free unlimited pickup tracking.'
+                  : 'Unlimited pickup Quick-Log, full game history &amp; 9:16 Share Cards are Free forever.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              data-testid="open-upgrade-sheet-btn"
+              onClick={() => setUpgradeOpen(true)}
+              className="btn-brand min-h-9 shrink-0 px-3.5 text-xs font-black"
+            >
+              {pro && organizer ? 'Manage Plans' : 'View Plans &amp; Upgrade'}
+            </button>
+          </div>
+          <UpgradeSheet open={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
         </div>
-        <button
-          type="button"
-          data-testid="open-upgrade-sheet-btn"
-          onClick={() => setUpgradeOpen(true)}
-          className="btn-brand min-h-9 shrink-0 px-3.5 text-xs font-black"
-        >
-          {pro && organizer ? 'Manage Plans' : 'View Plans & Upgrade'}
-        </button>
-      </div>
-      <UpgradeSheet open={upgradeOpen} onClose={() => setUpgradeOpen(false)} />
+      </details>
 
       {/* Progressive disclosure for secondary settings so /profile stays calm and scannable */}
       <details className="card group" data-testid="profile-alerts-disclosure">
