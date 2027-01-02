@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { CompetitionRulesBlock } from '../components/CompetitionRulesBlock'
 import { CompetitionRulesFields } from '../components/CompetitionRulesFields'
 import { EventBannerField } from '../components/EventBannerField'
-import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useLiveQuery } from 'dexie-react-hooks'
 import {
   addChecklistItemLocal,
@@ -901,7 +901,7 @@ export function EventDetailPage() {
             <div className="card py-6 text-center text-xs text-muted">No registrations match this filter.</div>
           ) : (
             <ul className="space-y-2.5">
-              {visibleRoster.map((reg) => {
+              {visibleRoster.slice(0, 5).map((reg) => {
                 const isPaying = payingRegId === reg.id
                 return (
                   <li key={reg.id} className="card space-y-2.5 p-3.5">
@@ -1011,6 +1011,15 @@ export function EventDetailPage() {
               })}
             </ul>
           )}
+
+
+            {visibleRoster.length > 5 && (
+              <div className="pt-2 text-center">
+                <Link to={`/events/${event.id}?tab=roster`} className="link-quiet text-xs">
+                  View all {visibleRoster.length} teams →
+                </Link>
+              </div>
+            )}
 
           <div className="pt-2" id="team-registration-section">
             <EventTeamRegistrationsSection
